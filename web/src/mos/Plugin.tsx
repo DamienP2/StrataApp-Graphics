@@ -197,8 +197,20 @@ export function MosPlugin() {
       </header>
       <div className="mos-templates">
         {project?.templates.map((tpl) => (
-          <button key={tpl.id} className={tpl.id === templateId ? 'on' : ''} onClick={() => setTemplateId(tpl.id)}>
-            <img src={`${apiUrl(thumbnailUrl(project.id, tpl))}&key=${encodeURIComponent(key ?? '')}`} alt="" loading="lazy" />
+          <button
+            key={tpl.id}
+            className={tpl.id === templateId ? 'on' : ''}
+            onClick={() => setTemplateId(tpl.id)}
+            draggable
+            onDragStart={(e) => {
+              // A template dragged as is: the open one with its fields, another with its defaults.
+              const x = tpl.id === templateId && xml ? xml : itemXml(info, project, tpl, defaultData(tpl), tpl.name, '');
+              e.dataTransfer.setData('text', `<mos><ncsItem>${x}</ncsItem></mos>`);
+              e.dataTransfer.setData('text/plain', `<mos><ncsItem>${x}</ncsItem></mos>`);
+              e.dataTransfer.effectAllowed = 'copy';
+            }}
+          >
+            <img src={`${apiUrl(thumbnailUrl(project.id, tpl))}&key=${encodeURIComponent(key ?? '')}`} alt="" loading="lazy" draggable={false} />
             <span>{tpl.name}</span>
           </button>
         ))}
