@@ -28,6 +28,7 @@ pub fn routes() -> Router<Shared> {
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
         .route("/strata/mos/objects", get(mos_objects))
+        .route("/strata/mos/channels", get(mos_channels))
         .route("/api/core/sources", get(core_sources))
         .route("/api/core/destinations", get(core_destinations))
 }
@@ -74,6 +75,19 @@ async fn access(headers: HeaderMap) -> Json<Value> {
 async fn mos_objects(State(s): State<Shared>) -> Json<Value> {
     let projects: Vec<_> = s.library.read().await.list().cloned().collect();
     Json(crate::mos::objects(&projects))
+}
+
+/// The channels, for the control rooms of the newsroom (the Core lists them
+/// with the connectors).
+async fn mos_channels(State(s): State<Shared>) -> Json<Value> {
+    let mut list: Vec<Value> = s
+        .channel_infos()
+        .await
+        .into_iter()
+        .map(|c| serde_json::json!({ "id": c.id, "name": c.name }))
+        .collect();
+    list.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Json(serde_json::json!({ "channels": list }))
 }
 
 /// Rights or groups changed in the Core: open pages reconnect with what

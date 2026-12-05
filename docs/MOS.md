@@ -48,6 +48,11 @@ Rouvrir un élément existant recharge ses valeurs, et le bouton devient **Mettr
 - les éléments suivent l'ordre des sujets ;
 - les autres éléments MOS (vidéo, prompteur…) sont ignorés ;
 - un conducteur supprimé dans la rédaction quitte le projet.
+- le sujet à l'antenne dans la rédaction est marqué « À l'antenne » dans la playlist, qui le garde visible.
+
+**Régies** (Strata Newsroom) : Graphics déclare ses canaux au Core (`[mos] kind = "cg"`, `channels = "/strata/mos/channels"`). Le conducteur d'une régie va au projet chargé sur un des canaux Graphics de cette régie ; sans régie, au projet habituel.
+
+**Test d'un habillage** depuis la rédaction : la page `/embed/preview` joue l'entrée ou la sortie sur `postMessage({ type: 'pcg-play', projectId, templateId, data, action: 'in' | 'out' })` et répond `{ type: 'pcg-state', phase }` (`in`, `on`, `out`, `off`).
 
 ## Format des éléments
 

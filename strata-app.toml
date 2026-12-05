@@ -18,6 +18,8 @@ public = ["/output/", "/mos/", "/static/", "/assets/", "/fonts/", "/api/fonts/fi
 [mos]
 objects = "/strata/mos/objects"
 plugin = "/mos/plugin"
+kind = "cg"
+channels = "/strata/mos/channels"
 
 [outputs]
 name = "Sorties"

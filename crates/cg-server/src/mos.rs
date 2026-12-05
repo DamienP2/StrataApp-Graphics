@@ -14,7 +14,7 @@
 //! - The state of the items (READY, NOT READY, PLAY, STOP) goes back to the
 //!   newsroom system through the Core (`POST /api/mos/stat`).
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -65,7 +65,23 @@ pub struct RunningOrder {
     pub id: String,
     pub slug: String,
     pub stories: Vec<Story>,
+    /// Our channels of the control room that produces it (none: no control room).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<String>,
 }
+
+/// Where the newsroom is in a running order: the story on air.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Air {
+    pub ro: String,
+    pub room: String,
+    /// The story on air ("" = none).
+    pub air: String,
+    pub ready: bool,
+}
+
+/// By playlist id.
+static AIR: Mutex<Option<HashMap<String, Air>>> = Mutex::new(None);
 
 /// Reads our payload (`<strata project=… template=… zone=…><field key=…>…`,
 /// `<pulsecg>` in items made before the rename) anywhere in `xml` (the inner
@@ -111,6 +127,11 @@ pub struct CoreRo {
     pub id: String,
     pub slug: String,
     pub stories: Vec<CoreStory>,
+    pub air: String,
+    pub ready: bool,
+    /// The control room that produces it, and its channels by plugin.
+    pub room: String,
+    pub channels: HashMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -174,6 +195,7 @@ impl CoreRo {
         RunningOrder {
             id: self.id,
             slug: self.slug,
+            channels: self.channels.get("graphics").cloned().unwrap_or_default(),
             stories: self
                 .stories
                 .into_iter()
@@ -417,6 +439,7 @@ pub fn info(state: &Shared) -> Value {
         "enabled": enabled,
         "projectId": state.config.load().mos.project_id,
         "schema": SCHEMA,
+        "air": AIR.lock().ok().and_then(|a| a.clone()).unwrap_or_default(),
     })
 }
 
@@ -529,7 +552,21 @@ pub async fn run(state: Shared) {
 /// Project receiving a running order: the one of the settings, else the
 /// project of its first Strata item, else the first project.
 async fn target_project(state: &Shared, ro: &RunningOrder) -> Option<String> {
+    // The project loaded on a channel of its control room.
+    let on_channel = if ro.channels.is_empty() {
+        None
+    } else {
+        state
+            .channel_infos()
+            .await
+            .into_iter()
+            .filter(|c| ro.channels.contains(&c.id))
+            .find_map(|c| c.project_id)
+    };
     let lib = state.library.read().await;
+    if let Some(p) = on_channel.filter(|p| lib.get(p).is_some()) {
+        return Some(p);
+    }
     let chosen = state.config.load().mos.project_id.clone();
     if !chosen.is_empty() && lib.get(&chosen).is_some() {
         return Some(chosen);
@@ -551,6 +588,22 @@ async fn sync(state: &Shared, feed: Feed) {
     // MOS off in the Core: the playlists stay as they are.
     if !feed.enabled {
         return;
+    }
+    if let Ok(mut a) = AIR.lock() {
+        *a = Some(
+            feed.running_orders
+                .iter()
+                .map(|r| {
+                    let air = Air {
+                        ro: r.id.clone(),
+                        room: r.room.clone(),
+                        air: r.air.clone(),
+                        ready: r.ready,
+                    };
+                    (playlist_id(&r.id), air)
+                })
+                .collect(),
+        );
     }
     let ros: Vec<RunningOrder> = feed
         .running_orders
@@ -802,6 +855,7 @@ mod tests {
             id: "RO1".into(),
             slug: String::new(),
             stories: vec![story.clone()],
+            channels: Vec::new(),
         };
         assert_eq!(
             stat(&ro, &story, &item, "PLAY"),

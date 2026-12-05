@@ -275,6 +275,23 @@ const PHASE_TITLES: Record<Phase, string> = {
   outHold: 'On air · outHold',
 };
 
+/** Where the newsroom is in the running order of a playlist (`mos-…`), read every 2 s. */
+function useNewsAir(playlist: string | null): { ro: string; room: string; air: string; ready: boolean } | undefined {
+  const [air, setAir] = useState<Record<string, { ro: string; room: string; air: string; ready: boolean }>>({});
+  useEffect(() => {
+    if (!playlist) return;
+    let gone = false;
+    const read = () =>
+      api<{ air?: typeof air }>('GET', '/api/mos/info')
+        .then((i) => !gone && setAir(i.air ?? {}))
+        .catch(() => {});
+    read();
+    const timer = setInterval(read, 2000);
+    return () => (clearInterval(timer), void (gone = true));
+  }, [playlist]);
+  return playlist ? air[playlist] : undefined;
+}
+
 export function Operator({ channelId }: { channelId: string | null }) {
   const { project, command: send, saveRundown, auth, channels, toast } = useApp(useShallow((s) => ({ project: s.project, command: s.command, saveRundown: s.saveRundown, auth: s.auth, channels: s.channels, toast: s.toast })));
   const allSources = useSources();
@@ -367,6 +384,12 @@ export function Operator({ channelId }: { channelId: string | null }) {
   const playable = (id: string) => !!project?.templates.find((t) => t.id === id)?.layers.some((l) => l.visible !== false);
   const items = rundown.filter((r) => (r.playlist === activeList || !playlists.some((p) => p.id === r.playlist)) && playable(r.templateId));
   const activePl = playlists.find((p) => p.id === activeList);
+  // The newsroom's story on air, for a playlist that is one of its running orders.
+  const news = useNewsAir(activeList.startsWith('mos-') ? activeList : null);
+  const newsItems = news?.air ? `mos:${news.ro}:${news.air}:` : null;
+  useEffect(() => {
+    if (newsItems) document.querySelector('.opx-gr.news')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [newsItems]);
   // The outputs of the channel: the antenne and its own (Flux sorties); a playlist goes to some of them.
   const outputs = useMemo(
     () => [{ id: 'main', name: t('Antenna'), bus: 0 }, ...(channelInfo?.renditions ?? []).filter((r) => (r.bus ?? 0) > 0).map((r) => ({ id: r.id, name: r.name, bus: r.bus ?? 0 }))],
@@ -687,6 +710,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
                 item={r}
                 zone={zoneOf(r)}
                 air={onAirByItem.get(r.id)}
+                news={!!newsItems && r.id.startsWith(newsItems)}
                 liveAt={liveState?.at ?? 0}
                 selected={r.id === cued}
                 cue={r.id === nextTarget?.id}
@@ -1626,6 +1650,8 @@ function GraphicRow(props: {
   item: RundownItem;
   zone?: Zone;
   air?: PlayoutItem;
+  /** Its story is on air in the newsroom. */
+  news?: boolean;
   /** When the channel state was received (client ms). */
   liveAt: number;
   selected: boolean;
@@ -1668,7 +1694,7 @@ function GraphicRow(props: {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   return (
     <div
-      className={`opx-gr ${props.selected ? 'on' : ''} ${props.cue ? 'cue' : ''} ${air ? 'air' : ''} ${props.lockedBy ? 'opl-locked' : ''} ${props.drag.over ? `drop-${props.drag.over}` : ''}`}
+      className={`opx-gr ${props.selected ? 'on' : ''} ${props.cue ? 'cue' : ''} ${air ? 'air' : ''} ${props.news ? 'news' : ''} ${props.lockedBy ? 'opl-locked' : ''} ${props.drag.over ? `drop-${props.drag.over}` : ''}`}
       onClick={props.onSelect}
       onContextMenu={(e) => (e.preventDefault(), props.onSelect(), setMenu({ x: e.clientX, y: e.clientY }))}
       onDragOver={props.drag.onOver}
@@ -1730,6 +1756,7 @@ function GraphicRow(props: {
           <span className="opx-zpill" style={{ ['--zc' as string]: zone?.color ?? '#6b7090' }}>
             {zone?.name ?? t('no zone')}
           </span>
+          {props.news && <span className="opx-news">{t('On air')}</span>}
           <span className="opx-gr-tpl">{tpl?.name ?? t('missing template')}</span>
           {props.autoNext && item.autoSecs !== undefined && <span className="opx-auto"> · {t('next {n} s', { n: item.autoSecs })}</span>}
         </span>

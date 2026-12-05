@@ -18402,6 +18402,19 @@ input.lc-pal-name:focus {
   background: color-mix(in srgb, var(--zc) 18%, transparent);
   border: 1px solid color-mix(in srgb, var(--zc) 38%, transparent);
 }
+.opx-news {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border, #3a3d52);
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.opx-gr.news {
+  box-shadow: inset 3px 0 0 var(--text, #e8e9f0);
+}
 .opx-gr-tpl {
   min-width: 0;
   overflow: hidden;
