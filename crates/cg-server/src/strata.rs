@@ -152,6 +152,8 @@ fn doc(cfg: &ServerConfig, projects: &[(String, String)], fr: bool) -> Value {
         },
         {
             "id": "mos",
+            // Shown by the Core on the Graphics row of Settings › Newsroom.
+            "place": "newsroom/connectors",
             "name": "MOS",
             "icon": "newspaper",
             "cards": [{
