@@ -316,6 +316,25 @@ pub fn objects(projects: &[Arc<Project>]) -> Value {
     for p in projects {
         for t in &p.templates {
             let fields: Vec<&str> = t.fields.iter().map(|f| f.label.as_str()).collect();
+            // Each field with its label, its kind and its default: the newsroom system shows
+            // them in the story and lets them be changed there.
+            let payload_fields: String = t
+                .fields
+                .iter()
+                .map(|f| {
+                    let kind = serde_json::to_value(f.kind)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_string))
+                        .unwrap_or_default();
+                    format!(
+                        "<field key=\"{}\" label=\"{}\" kind=\"{}\">{}</field>",
+                        esc(&f.key),
+                        esc(&f.label),
+                        esc(&kind),
+                        esc(&f.default)
+                    )
+                })
+                .collect();
             out.push(json!({
                 "objID": format!("{OBJ_PREFIX}{}/{}", p.id, t.id),
                 "objSlug": format!("{} — {}", p.name, t.name),
@@ -328,10 +347,11 @@ pub fn objects(projects: &[Arc<Project>]) -> Value {
                 "mosExternalMetadata": [{
                     "mosSchema": SCHEMA,
                     "mosPayload": format!(
-                        "<strata project=\"{}\" template=\"{}\" zone=\"{}\"/>",
+                        "<strata project=\"{}\" template=\"{}\" zone=\"{}\">{}</strata>",
                         esc(&p.id),
                         esc(&t.id),
-                        esc(&t.zone)
+                        esc(&t.zone),
+                        payload_fields
                     ),
                 }],
             }));

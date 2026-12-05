@@ -66,7 +66,8 @@ function itemXml(info: Info, project: Project, t: Template, data: Data, slug: st
     .filter(Boolean)
     .slice(0, 3)
     .join(' / ');
-  const fields = t.fields.map((f) => `<field key="${esc(f.key)}">${esc(data[f.key] ?? '')}</field>`).join('');
+  // Labels and kinds too: the newsroom system shows the fields and lets them be changed in the story.
+  const fields = t.fields.map((f) => `<field key="${esc(f.key)}" label="${esc(f.label)}" kind="${esc(f.kind)}">${esc(data[f.key] ?? '')}</field>`).join('');
   return (
     `<item>` +
     (itemId ? `<itemID>${esc(itemId)}</itemID>` : '') +
