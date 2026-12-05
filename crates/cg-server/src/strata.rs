@@ -1,7 +1,10 @@
 //! What Graphics tells the Core (docs/APPLIS.md of the Core): whether
 //! someone may open it (`GET /strata/access`), its own settings shown in
-//! Strata Core › Graphics (`GET`/`PUT /strata/settings`), and the Core saying
-//! that rights or groups changed (`POST /strata/changed`).
+//! Strata Core › Graphics (`GET`/`PUT /strata/settings`), the Core saying
+//! that rights or groups changed (`POST /strata/changed`), and the templates
+//! as MOS objects for the Core's MOS device (`GET /strata/mos/objects`).
+//! The Core's relay never forwards `/strata/…` from a browser: only the
+//! Core, on this machine, reaches these.
 
 use axum::{
     extract::State,
@@ -24,6 +27,7 @@ pub fn routes() -> Router<Shared> {
         .route("/strata/access", get(access))
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
+        .route("/strata/mos/objects", get(mos_objects))
         .route("/api/core/sources", get(core_sources))
         .route("/api/core/destinations", get(core_destinations))
 }
@@ -65,6 +69,13 @@ async fn access(headers: HeaderMap) -> Json<Value> {
     Json(json!({ "access": ok }))
 }
 
+/// The templates of every project as MOS objects (the Core's MOS device
+/// lists them to the newsroom system).
+async fn mos_objects(State(s): State<Shared>) -> Json<Value> {
+    let projects: Vec<_> = s.library.read().await.list().cloned().collect();
+    Json(crate::mos::objects(&projects))
+}
+
 /// Rights or groups changed in the Core: open pages reconnect with what
 /// each may do now.
 async fn changed(State(s): State<Shared>) -> StatusCode {
@@ -80,8 +91,11 @@ fn w(fr: bool, en: &'static str, fr_text: &'static str) -> &'static str {
     }
 }
 
-fn doc(cfg: &ServerConfig, fr: bool) -> Value {
+/// `projects`: (id, name) of each, for the project of the running orders.
+fn doc(cfg: &ServerConfig, projects: &[(String, String)], fr: bool) -> Value {
     let c = &cfg.control;
+    let mut targets = vec![json!({ "value": "", "label": w(fr, "Automatic", "Automatique") })];
+    targets.extend(projects.iter().map(|(id, name)| json!({ "value": id, "label": name })));
     json!({ "sections": [
         {
             "id": "general",
@@ -122,7 +136,31 @@ fn doc(cfg: &ServerConfig, fr: bool) -> Value {
                 ],
             }],
         },
+        {
+            "id": "mos",
+            "name": "MOS",
+            "icon": "newspaper",
+            "cards": [{
+                "title": w(fr, "Running orders", "Conducteurs"),
+                "icon": "list-ordered",
+                "fields": [
+                    { "key": "mos.projectId", "type": "select",
+                      "label": w(fr, "Project", "Projet"),
+                      "options": targets,
+                      "value": cfg.mos.project_id },
+                ],
+            }],
+        },
     ]})
+}
+
+async fn projects_of(s: &Shared) -> Vec<(String, String)> {
+    s.library
+        .read()
+        .await
+        .list()
+        .map(|p| (p.id.clone(), p.name.clone()))
+        .collect()
 }
 
 fn speaks_french(me: &User) -> bool {
@@ -134,7 +172,7 @@ async fn get_settings(
     CurrentUser(me): CurrentUser,
 ) -> ApiResult<Json<Value>> {
     require(me.is_admin())?;
-    Ok(Json(doc(&s.config.load(), speaks_french(&me))))
+    Ok(Json(doc(&s.config.load(), &projects_of(&s).await, speaks_french(&me))))
 }
 
 #[derive(Deserialize)]
@@ -170,6 +208,7 @@ async fn put_settings(
         match k.as_str() {
             "publicOutputs" => cfg.public_outputs = v.as_bool().unwrap_or(cfg.public_outputs),
             "timezone" => cfg.timezone = text(),
+            "mos.projectId" => cfg.mos.project_id = text(),
             "control.oscEnabled" => {
                 cfg.control.osc_enabled = v.as_bool().unwrap_or(cfg.control.osc_enabled)
             }
@@ -206,5 +245,5 @@ async fn put_settings(
     }
     s.changed("config");
     tracing::info!("settings changed by {} (in the Core)", me.username);
-    Ok(Json(doc(&cfg, speaks_french(&me))))
+    Ok(Json(doc(&cfg, &projects_of(&s).await, speaks_french(&me))))
 }

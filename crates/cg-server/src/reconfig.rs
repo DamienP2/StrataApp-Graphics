@@ -4,7 +4,8 @@
 //!
 //! In place: the video inputs and the tracked cameras (each started again
 //! alone when its settings changed), and a channel's outputs (destinations
-//! of the Core, HTML5: the flows stay, only what is sent where changes).
+//! of the Core, HTML5: the flows stay, only what is sent where changes), and
+//! the project of the running orders (MOS).
 //! Anything else (formats, frame rates, renditions…) starts the engine
 //! again.
 
@@ -27,6 +28,8 @@ pub fn plan(before: &ServerConfig, after: &ServerConfig) -> Plan {
     let mut same = before.clone();
     let inputs = same.inputs != after.inputs;
     same.inputs = after.inputs.clone();
+    // The project of the running orders: the MOS task follows the settings.
+    same.mos = after.mos.clone();
     if same.channels.len() != after.channels.len() {
         return Plan::Restart;
     }

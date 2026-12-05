@@ -11,7 +11,7 @@ export const splitAddr = (a?: string | null): [string, string] => {
 export const joinAddr = (ip: string, port: string) => `${ip.trim()}:${port.trim()}`;
 
 /**
- * The server's settings being edited (Settings and MOS pages): saving
+ * The server's settings being edited (Settings pages): saving
  * applies them and restarts the engine.
  */
 export function useServerConfig(page: string) {

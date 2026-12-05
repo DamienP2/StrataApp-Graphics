@@ -8,6 +8,7 @@ import { Scene, Viewport } from '../engine/Scene';
 import type { Data, Project, ProjectSummary, Template } from '../engine/types';
 import { FieldInput } from '../operator/Operator';
 import { api, setApiKey, thumbnailUrl } from '../store';
+import { apiUrl } from '../publicPage';
 import { t } from '../i18n';
 
 /*
@@ -17,11 +18,15 @@ import { t } from '../i18n';
  * by dragging it into the script. Opening an existing item fills the form
  * back from its payload.
  *
- * URL: /mos/plugin?key=pcg_… (API key of an operator account: the plugin
- * cannot use the web app's login cookie inside another application).
+ * URL: <Graphics' address in Strata Core>/mos/plugin?key=pcg_… (API key of
+ * an operator account: the plugin cannot use a session inside another
+ * application). It reads the API by `/mos/_/…` (publicPage.ts). The MOS
+ * device is Strata Core: `mosId` is its MOS ID.
  */
 
 const SCHEMA = 'https://stratagraphics.io/mos/v1';
+/** Our objects in the Core (crates/cg-server/src/mos.rs, OBJ_PREFIX). */
+const OBJ_PREFIX = 'graphics:';
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 interface Info {
@@ -66,7 +71,7 @@ function itemXml(info: Info, project: Project, t: Template, data: Data, slug: st
     `<item>` +
     (itemId ? `<itemID>${esc(itemId)}</itemID>` : '') +
     `<itemSlug>${esc(slug)}</itemSlug>` +
-    `<objID>${esc(`${project.id}/${t.id}`)}</objID>` +
+    `<objID>${esc(`${OBJ_PREFIX}${project.id}/${t.id}`)}</objID>` +
     `<mosID>${esc(info.mosId)}</mosID>` +
     `<mosAbstract>${esc(`${t.name}${summary ? `: ${summary}` : ''}`)}</mosAbstract>` +
     `<objDur>${Math.round(t.duration)}</objDur><objTB>${Math.round(fps)}</objTB>` +
@@ -193,7 +198,7 @@ export function MosPlugin() {
       <div className="mos-templates">
         {project?.templates.map((tpl) => (
           <button key={tpl.id} className={tpl.id === templateId ? 'on' : ''} onClick={() => setTemplateId(tpl.id)}>
-            <img src={`${thumbnailUrl(project.id, tpl)}&key=${encodeURIComponent(key ?? '')}`} alt="" loading="lazy" />
+            <img src={`${apiUrl(thumbnailUrl(project.id, tpl))}&key=${encodeURIComponent(key ?? '')}`} alt="" loading="lazy" />
             <span>{tpl.name}</span>
           </button>
         ))}

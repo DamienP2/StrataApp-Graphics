@@ -95,6 +95,40 @@ fn strata_access_says_who_may_open_graphics() {
 }
 
 #[test]
+fn the_mos_plugin_reads_with_its_key_only() {
+    let w = World::new();
+    let (secret, _) = w.key("saga-plugin", "operator", "operator");
+    let anon = w.server.anonymous();
+    // Through the relay: no identity, the key as Bearer or in the address.
+    anon.get("/mos/_/api/mos/info").expect(401, "no key");
+    anon.get("/mos/_/api/fonts").expect(401, "no key, even for a public read");
+    anon.with_key("pcg_wrong").get("/mos/_/api/projects").expect(401, "a wrong key");
+    let plugin = anon.with_key(&secret);
+    let info = plugin.get_json("/mos/_/api/mos/info");
+    assert_eq!(info["schema"], "https://stratagraphics.io/mos/v1", "{info}");
+    let list = plugin.get_json("/mos/_/api/projects");
+    assert!(list.as_array().is_some_and(|l| !l.is_empty()), "{list}");
+    plugin
+        .get(&format!("/mos/_/api/projects/{}", w.show.project))
+        .expect(200, "the project");
+    anon.get(&format!("/mos/_/api/projects?key={secret}"))
+        .expect(200, "the key in the address");
+    // Nothing else.
+    plugin.get("/mos/_/api/keys").expect(404, "not for the plugin");
+    plugin
+        .put(&format!("/mos/_/api/projects/{}/rundown", w.show.project), json!([]))
+        .expect(404, "no writes");
+    // The Core asks for the templates as MOS objects.
+    let objects = anon.get_json("/strata/mos/objects");
+    let first = &objects["objects"][0];
+    assert!(first["objID"].as_str().unwrap().starts_with("graphics:"), "{objects}");
+    assert_eq!(
+        first["mosExternalMetadata"][0]["mosSchema"],
+        "https://stratagraphics.io/mos/v1"
+    );
+}
+
+#[test]
 fn rights_changed_in_the_core_apply_at_once() {
     let w = World::new();
     let op = &w.operator;

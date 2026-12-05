@@ -105,9 +105,6 @@ fn matrix_admin_only_routes() {
             let id = station_id(w);
             c.delete(&format!("/api/stations/{id}"))
         }),
-        row("GET /api/mos/status", ADMIN, |_, c, _| {
-            c.get("/api/mos/status")
-        }),
         row("GET /strata/settings", ADMIN, |_, c, _| {
             c.get("/strata/settings")
         }),

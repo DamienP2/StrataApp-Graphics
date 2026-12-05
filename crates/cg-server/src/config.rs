@@ -350,59 +350,14 @@ impl ChannelConfig {
 
 }
 
-/// MOS 2.8 device settings (newsroom systems: Saga, iNews, ENPS, Octopus…).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Newsroom systems (MOS): the device is Strata Core; older settings
+/// (ports, NCS address…) are ignored when read.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MosConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    /// Our MOS ID, as declared in the newsroom system (e.g. "strata.mos").
-    #[serde(default = "default_mos_id")]
-    pub mos_id: String,
-    /// The newsroom system's ID (informational; any NCS is accepted).
-    #[serde(default)]
-    pub ncs_id: String,
-    /// Profile 0/1 port (objects).
-    #[serde(default = "default_lower_port")]
-    pub lower_port: u16,
-    /// Profile 2+ port (running orders).
-    #[serde(default = "default_upper_port")]
-    pub upper_port: u16,
     /// Project receiving the running orders ("" = the project of the items).
     #[serde(default)]
     pub project_id: String,
-    /// The newsroom system's address, where the state of its items is sent
-    /// (ready, on air, out: `roElementStat`); "" = none sent.
-    #[serde(default)]
-    pub ncs_host: String,
-    /// Its upper port (profile 2).
-    #[serde(default = "default_upper_port")]
-    pub ncs_port: u16,
-}
-
-fn default_mos_id() -> String {
-    "strata.mos".into()
-}
-fn default_lower_port() -> u16 {
-    10540
-}
-fn default_upper_port() -> u16 {
-    10541
-}
-
-impl Default for MosConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            mos_id: default_mos_id(),
-            ncs_id: String::new(),
-            lower_port: default_lower_port(),
-            upper_port: default_upper_port(),
-            project_id: String::new(),
-            ncs_host: String::new(),
-            ncs_port: default_upper_port(),
-        }
-    }
 }
 
 /// OSC (UDP) and TCP text control of the playout (`crate::apiv1`): no
@@ -674,17 +629,6 @@ impl ServerConfig {
         if self.channels.is_empty() {
             return Err("at least one channel is required".into());
         }
-        if self.mos.enabled {
-            if self.mos.mos_id.trim().is_empty() {
-                return Err("MOS: the MOS ID cannot be empty".into());
-            }
-            if self.mos.lower_port == 0
-                || self.mos.upper_port == 0
-                || self.mos.lower_port == self.mos.upper_port
-            {
-                return Err("MOS: two different ports are needed".into());
-            }
-        }
         let mut loc_ids = HashSet::new();
         for l in &self.locations {
             if l.id.trim().is_empty() || !loc_ids.insert(l.id.as_str()) {
@@ -786,6 +730,17 @@ impl ServerConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_mos_settings_still_read() {
+        let c: ServerConfig = serde_json::from_value(serde_json::json!({
+            "mos": {"enabled": true, "mosId": "strata.mos", "lowerPort": 10540, "upperPort": 10541,
+                    "projectId": "news", "ncsHost": "10.0.0.20", "ncsPort": 10541}
+        }))
+        .unwrap();
+        assert_eq!(c.mos.project_id, "news");
+        assert_eq!(serde_json::to_value(&c.mos).unwrap(), serde_json::json!({"projectId": "news"}));
+    }
 
     #[test]
     fn a_destination_of_the_core_takes_one_picture() {

@@ -221,7 +221,6 @@ pub fn router() -> Router<Shared> {
         .route("/api/system/config", put(put_system_config))
         .route("/api/timecode", get(get_timecode))
         .route("/api/outputs/status", get(outputs_status))
-        .route("/api/mos/status", get(mos_status))
         .route("/api/data/sources", get(list_sources).post(create_source))
         .route(
             "/api/data/sources/{id}",
@@ -3065,17 +3064,7 @@ async fn get_timecode(
 
 /// What the HTML5 MOS plugin needs to build items.
 async fn mos_info(State(s): State<Shared>, CurrentUser(_): CurrentUser) -> Json<serde_json::Value> {
-    Json(
-        serde_json::json!({ "mosId": s.config.load().mos.mos_id, "enabled": s.config.load().mos.enabled, "projectId": s.config.load().mos.project_id, "schema": crate::mos::SCHEMA }),
-    )
-}
-
-async fn mos_status(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-) -> ApiResult<Json<crate::mos::Status>> {
-    require(me.is_admin())?;
-    Ok(Json(crate::mos::status(&s.mos)))
+    Json(crate::mos::info(&s))
 }
 
 // ------------------------------------------------------------------ data ----

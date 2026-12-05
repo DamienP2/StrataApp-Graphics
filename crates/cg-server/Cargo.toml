@@ -26,7 +26,6 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
 rust-embed = { version = "8", features = ["mime-guess", "include-exclude"] }
-gethostname = "1"
 jiff = "0.2"
 uuid.workspace = true
 # Web pages, data sources and the Core's API.

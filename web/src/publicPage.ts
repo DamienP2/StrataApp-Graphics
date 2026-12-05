@@ -2,17 +2,35 @@
 // signing in (`[relay] public = ["/output/", …]` in strata-app.toml): what
 // it reads of the API goes by `/output/_/…`, the only part of it the relay
 // lets through without a session (the server maps it back, read-only).
+// The HTML5 MOS plugin (`/mos/plugin?key=pcg_…`) likewise reads by
+// `/mos/_/…`, with its API key (crates/cg-server/src/guard.rs).
 
 export const onOutputPage = location.pathname.startsWith('/output/');
+export const onMosPage = location.pathname.startsWith('/mos/');
+
+/** The API key of the MOS plugin (`?key=`). */
+const mosKey = onMosPage ? new URLSearchParams(location.search).get('key') : null;
+
+/** Public through the relay as they are. */
+const PUBLIC = ['/api/fonts/file/', '/api/qr', '/api/v1/'];
 
 /** The address of an API read (`/api/…`, `/ws`) as this page may reach it. */
 export function apiUrl(url: string): string {
+  if (onMosPage) return url.startsWith('/api/') && !PUBLIC.some((p) => url.startsWith(p)) ? `/mos/_${url}` : url;
   if (!onOutputPage) return url;
   return url.startsWith('/api/') || url === '/ws' || url.startsWith('/ws?') ? `/output/_${url}` : url;
 }
 
-if (onOutputPage) {
+if (onOutputPage || onMosPage) {
   const fetch0 = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit) =>
-    fetch0(typeof input === 'string' ? apiUrl(input) : input, init);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof input !== 'string') return fetch0(input, init);
+    const url = apiUrl(input);
+    if (mosKey && url.startsWith('/mos/_/')) {
+      const headers = new Headers(init?.headers);
+      if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${mosKey}`);
+      init = { ...init, headers };
+    }
+    return fetch0(url, init);
+  };
 }

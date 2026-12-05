@@ -40,7 +40,7 @@ Linux. Installé, lancé, mis à jour et protégé par Strata Core : comptes, dr
 - L'**Opérateur** joue les modèles publiés sur une chaîne : conducteur, zones d'écran, take, continue, out, mise à jour à chaud.
 - Les **Données** alimentent les modèles : API JSON, CSV, Google Sheets, RSS, XML, valeurs poussées par l'automation, et les messages validés des réseaux sociaux.
 - La **Diffusion** règle les chaînes, leurs formats et les destinations du Core qu'elles alimentent, ainsi que les sources du Core en entrée.
-- L'**Automatisation** journalise l'antenne et regroupe les postes de production, les clés d'API et le MOS.
+- L'**Automatisation** journalise l'antenne et regroupe les postes de production et les clés d'API.
 
 ### 1.2 Les pages
 
@@ -51,9 +51,9 @@ Linux. Installé, lancé, mis à jour et protégé par Strata Core : comptes, dr
 | **Ressources** | médias partagés | images, vidéos, sons et polices communs à tous les projets |
 | **Données** | sources partagées | connecteurs de données et connexions aux réseaux sociaux |
 | **Diffusion** | Sorties · Entrées · Tracking | chaînes, formats, destinations du Core et HTML5 ; sources du Core ; tracking caméra |
-| **Automatisation** | Journal d'antenne · Postes · Clés d'API · MOS · API | as-run, postes de production, automation, rédaction |
+| **Automatisation** | Journal d'antenne · Postes · Clés d'API · API | as-run, postes de production, automation |
 
-Les réglages de Graphics (sorties publiques, fuseau, contrôle OSC / TCP) sont dans **Strata Core › Applications › Graphics**.
+Les réglages de Graphics (sorties publiques, fuseau, contrôle OSC / TCP, projet des conducteurs MOS) sont dans **Strata Core › Applications › Graphics**.
 
 Un projet s'ouvre dans son propre onglet du navigateur et a ses pages : **Designer**, **Opérateur**, **Social**, **Données**, **Ressources** et **Paramètres**.
 
@@ -63,7 +63,7 @@ Les comptes et les groupes sont ceux de Strata Core ; les droits de Graphics se 
 
 | Droit | Rôle | Peut |
 | --- | --- | --- |
-| admin du Core ou `graphics.admin` | **Admin** | tout : chaînes, sorties, entrées, clés d'API, MOS |
+| admin du Core ou `graphics.admin` | **Admin** | tout : chaînes, sorties, entrées, clés d'API |
 | `graphics.design` | **Designer** | créer et modifier les projets et les modèles, modérer, opérer |
 | `graphics.operate` | **Operator** | charger un projet sur une chaîne, jouer les habillages, modérer, modifier le conducteur et ses données |
 | `graphics.access` | **Viewer** | consulter les projets et les moniteurs programme |
@@ -329,7 +329,7 @@ Les **postes de production** (ordinateurs d'opérateurs) et les **clés d'API** 
 
 ### 11.1 Rédaction (MOS)
 
-Strata est un **MOS device 2.8** pour Saga (Fonn Group), iNews, ENPS, Octopus… Les journalistes placent les habillages dans leurs sujets avec le plugin HTML5 `/mos/plugin` ; chaque conducteur envoyé devient une playlist du projet. Réglages et état dans *Diffusion › MOS*. Mise en service : [`docs/MOS.md`](docs/MOS.md).
+Le **MOS device** (MOS 2.8) est Strata Core (*Strata Core › MOS*), pour Saga (Fonn Group), iNews, ENPS, Octopus… Graphics lui donne ses templates comme objets MOS ; les journalistes placent les habillages dans leurs sujets avec le plugin HTML5 `<adresse de Graphics>/mos/plugin?key=pcg_…` ; chaque conducteur reçu par le Core devient une playlist du projet. Mise en service : [`docs/MOS.md`](docs/MOS.md).
 
 ### 11.2 Post-production (Adobe Premiere Pro)
 

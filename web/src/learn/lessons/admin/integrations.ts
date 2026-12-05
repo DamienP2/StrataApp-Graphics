@@ -4,9 +4,6 @@ import { onPage, shown, withText } from '../../probe';
 
 /** Unsaved changes on the page (its bar « Discard / Apply »). */
 const dirty = () => !!shown('.save-bar.show');
-/** A tab of the page, by its label; open or not. */
-const tab = (label: string) => withText('.sys-tabs [role=tab]', label);
-const tabOn = (label: string) => !!withText('.sys-tabs [role=tab][aria-selected=true]', label);
 
 /** admin › integrations. */
 export const lessons: Lesson[] = [
@@ -36,40 +33,6 @@ export const lessons: Lesson[] = [
         say: { fr: 'Ici, Annuler : rien n’est créé.', en: 'Here, Cancel: nothing is created.' },
         at: '.settings-head .btn:not(.primary):not(.danger)',
         done: () => !shown('.kind-picker'),
-      },
-    ],
-  },
-  {
-    id: 'admin.integrations.mos',
-    cat: 'admin',
-    chapter: 'integrations',
-    title: { fr: 'MOS et conducteur', en: 'MOS and running order' },
-    setup: { kind: 'page', path: '/system/mos' },
-    steps: [
-      {
-        say: { fr: 'Activé, la rédaction (ENPS, iNews…) se connecte à Strata.', en: 'On, the newsroom (ENPS, iNews…) connects to Strata.' },
-        at: '.set-card .check',
-        done: 'next',
-      },
-      {
-        say: { fr: 'Projet : celui dont les journalistes choisissent les modèles.', en: 'Project: the one whose templates the journalists pick.' },
-        at: () => shown(`.set-card .dd-btn[title="${t('Project')}"]`),
-        done: 'next',
-      },
-      {
-        say: { fr: 'Cliquez Conducteurs.', en: 'Click Running orders.' },
-        at: () => tab(t('Running orders')),
-        done: () => tabOn(t('Running orders')),
-      },
-      {
-        say: { fr: 'Les conducteurs reçus : sujets et graphiques.', en: 'The running orders received: stories and graphics.' },
-        at: '.user-table, .empty',
-        done: 'next',
-      },
-      {
-        say: { fr: 'Cliquez Plugin journaliste : son adresse va dans la rédaction.', en: 'Click Journalist plugin: its address goes in the newsroom.' },
-        at: () => tab(t('Journalist plugin')),
-        done: () => tabOn(t('Journalist plugin')),
       },
     ],
   },

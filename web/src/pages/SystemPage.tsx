@@ -1,4 +1,4 @@
-import { Braces, ClipboardList, KeyRound, Monitor, Newspaper } from 'lucide-react';
+import { Braces, ClipboardList, KeyRound, Monitor } from 'lucide-react';
 import { lazy, Suspense } from 'react';
 import { t } from '../i18n';
 import { navigate, systemPath, type SystemSection } from '../router';
@@ -8,7 +8,6 @@ import { EmbeddedNav, NavItem, NavSection, PageHead } from './SidePage';
 const AsRun = lazy(() => import('./AsRun').then((m) => ({ default: m.AsRun })));
 const StationsPage = lazy(() => import('../settings/Stations').then((m) => ({ default: m.StationsPage })));
 const ApiPage = lazy(() => import('./ApiPage').then((m) => ({ default: m.ApiPage })));
-const MosPage = lazy(() => import('../mos/MosPage').then((m) => ({ default: m.MosPage })));
 
 type Item = { id: SystemSection; icon: React.ReactNode; label: string; admin: boolean };
 
@@ -29,7 +28,6 @@ function groups(): { title: string; items: Item[] }[] {
     {
       title: t('Integrations'),
       items: [
-        { id: 'mos', icon: <Newspaper size={15} />, label: 'MOS', admin: true },
         { id: 'api', icon: <Braces size={15} />, label: t('API and Bitfocus'), admin: false },
       ],
     },
@@ -49,10 +47,8 @@ function Section({ id }: { id: SystemSection }) {
       );
     case 'keys':
       return <ApiPage part="keys" />;
-    case 'api':
-      return <ApiPage part="docs" />;
     default:
-      return <MosPage />;
+      return <ApiPage part="docs" />;
   }
 }
 

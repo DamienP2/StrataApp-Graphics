@@ -13,7 +13,11 @@ core = ">=0.5.92, <1"
 command = "bin/strata-graphics"
 
 [relay]
-public = ["/output/", "/static/", "/assets/", "/fonts/", "/api/fonts/file/", "/api/qr", "/api/v1/", "/api/social/hook/"]
+public = ["/output/", "/mos/", "/static/", "/assets/", "/fonts/", "/api/fonts/file/", "/api/qr", "/api/v1/", "/api/social/hook/"]
+
+[mos]
+objects = "/strata/mos/objects"
+plugin = "/mos/plugin"
 
 [outputs]
 name = "Sorties"

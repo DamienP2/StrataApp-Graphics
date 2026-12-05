@@ -1,5 +1,4 @@
 import type { FrameRate, Track } from '../engine/types';
-import type { MosConfig } from '../mos/MosPage';
 
 /** Mirrors crates/cg-server/src/config.rs, inputs.rs and strata.rs. */
 
@@ -225,7 +224,8 @@ export interface ServerConfig {
   timezone: string;
   locations?: Location[];
   channels: ChannelConfig[];
-  mos: MosConfig;
+  /** Project of the running orders ("": automatic), set in Strata Core › Graphics. */
+  mos: { projectId: string };
   /** Live video inputs (sources of the Core, camera tracking). */
   inputs?: InputConfig[];
   /** OSC and TCP control (Bitfocus Buttons), see crates/cg-server/src/apiv1. */

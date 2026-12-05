@@ -1,5 +1,5 @@
 /*
- * The layout of the main pages (Projects, Assets, Users, API, MOS,
+ * The layout of the main pages (Projects, Assets, Users, API,
  * Settings): a list on the left, the page on the right.
  */
 import { createContext, useContext } from 'react';

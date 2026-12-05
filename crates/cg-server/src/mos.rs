@@ -1,33 +1,36 @@
-//! MOS 2.8 device: lets a newsroom system (Saga by Fonn Group, iNews, ENPS,
-//! Octopus…) drive Strata.
+//! Newsroom systems (Saga by Fonn Group, iNews, ENPS, Octopus…), through
+//! Strata Core: the Core is the MOS device, Graphics gives it its objects
+//! and plays its running orders.
 //!
 //! - Journalists add graphics to their stories with the HTML5 MOS plugin
 //!   (`/mos/plugin`): it produces MOS items whose payload names a template
 //!   and its field values.
-//! - The newsroom system sends its running orders on the upper port
-//!   (roCreate, roReplace, roElementAction, roDelete…). Each running order
-//!   becomes a playlist of the project, with one rundown item per graphic,
-//!   in story order; the operator takes them from the operator page or an
-//!   automation system.
-//! - The lower port answers heartbeats, machine info and template lists.
-//!
-//! Messages are XML, UCS-2 / UTF-16 big-endian on the wire (UTF-8 accepted),
-//! acknowledged on the socket they arrived on.
+//! - The Core asks for the templates as MOS objects (`/strata/mos/objects`,
+//!   see [`objects`]).
+//! - Graphics follows the running orders the Core received
+//!   (`GET /api/mos/running-orders`, long poll): each one becomes a playlist
+//!   of the project, with one rundown item per graphic, in story order; the
+//!   operator takes them from the operator page or an automation system.
+//! - The state of the items (READY, NOT READY, PLAY, STOP) goes back to the
+//!   newsroom system through the Core (`POST /api/mos/stat`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use cg_core::{Project, RundownItem};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use serde_json::{json, Value};
 
-use crate::config::MosConfig;
 use crate::state::Shared;
 
 /// Schema of our item payloads (also used by the HTML5 plugin).
 pub const SCHEMA: &str = "https://stratagraphics.io/mos/v1";
+
+/// What the ids of our MOS objects start with (the Core holds those of
+/// several plugins).
+pub const OBJ_PREFIX: &str = "graphics:";
 
 // ------------------------------------------------------------- the model ----
 
@@ -64,210 +67,125 @@ pub struct RunningOrder {
     pub stories: Vec<Story>,
 }
 
-fn child<'a>(n: roxmltree::Node<'a, 'a>, name: &str) -> Option<roxmltree::Node<'a, 'a>> {
-    n.children().find(|c| c.has_tag_name(name))
+/// Reads our payload (`<strata project=… template=… zone=…><field key=…>…`,
+/// `<pulsecg>` in items made before the rename) anywhere in `xml` (the inner
+/// XML of a `<mosPayload>`, or a whole item). False: none there.
+fn read_payload(xml: &str, item: &mut MosItem) -> bool {
+    let wrapped = format!("<r>{xml}</r>");
+    let Ok(doc) = roxmltree::Document::parse(&wrapped) else {
+        return false;
+    };
+    let ours = |d: &roxmltree::Node| d.has_tag_name("strata") || d.has_tag_name("pulsecg");
+    let Some(p) = doc.descendants().find(ours) else {
+        return false;
+    };
+    item.project = p.attribute("project").unwrap_or("").into();
+    item.template = p.attribute("template").unwrap_or("").into();
+    item.zone = p.attribute("zone").unwrap_or("").into();
+    for f in p.children().filter(|c| c.has_tag_name("field")) {
+        if let Some(k) = f.attribute("key") {
+            item.data
+                .insert(k.into(), f.text().unwrap_or("").to_string());
+        }
+    }
+    true
 }
 
-fn text(n: roxmltree::Node, name: &str) -> String {
-    child(n, name)
-        .and_then(|c| c.text())
-        .unwrap_or("")
-        .trim()
-        .to_string()
+// ------------------------------------------------- what the Core gives ----
+
+/// `GET /api/mos/running-orders` of the Core.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Feed {
+    pub rev: Value,
+    pub unchanged: bool,
+    pub enabled: bool,
+    /// The Core's MOS ID (the device the newsroom system knows).
+    pub mos_id: String,
+    pub running_orders: Vec<CoreRo>,
 }
 
-fn parse_item(n: roxmltree::Node) -> MosItem {
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CoreRo {
+    pub id: String,
+    pub slug: String,
+    pub stories: Vec<CoreStory>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CoreStory {
+    pub id: String,
+    pub slug: String,
+    pub items: Vec<CoreItem>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CoreItem {
+    pub id: String,
+    pub slug: String,
+    pub mos_id: String,
+    pub obj_id: String,
+    pub channel: String,
+    pub metadata: Vec<CoreMetadata>,
+    /// The whole `<item>`.
+    pub xml: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CoreMetadata {
+    pub schema: String,
+    /// The inner XML of its `<mosPayload>`.
+    pub payload: String,
+}
+
+/// One of our items, or None: neither our schema nor for the Core's device.
+fn item_of(c: CoreItem, device: &str) -> Option<MosItem> {
     let mut item = MosItem {
-        id: text(n, "itemID"),
-        slug: text(n, "itemSlug"),
-        mos_id: text(n, "mosID"),
-        obj_id: text(n, "objID"),
-        channel: text(n, "itemChannel"),
+        id: c.id,
+        slug: c.slug,
+        mos_id: c.mos_id,
+        obj_id: c.obj_id,
+        channel: c.channel,
         ..Default::default()
     };
-    // Our payload: <strata project=… template=… zone=…><field key=…>…</field></strata>
-    // (<pulsecg> in items made before the rename).
-    let ours = |d: &roxmltree::Node| d.has_tag_name("strata") || d.has_tag_name("pulsecg");
-    if let Some(p) = n.descendants().find(ours) {
-        item.project = p.attribute("project").unwrap_or("").into();
-        item.template = p.attribute("template").unwrap_or("").into();
-        item.zone = p.attribute("zone").unwrap_or("").into();
-        for f in p.children().filter(|c| c.has_tag_name("field")) {
-            if let Some(k) = f.attribute("key") {
-                item.data
-                    .insert(k.into(), f.text().unwrap_or("").to_string());
-            }
-        }
-    }
-    item
+    let schema = c.metadata.iter().any(|m| m.schema.trim() == SCHEMA);
+    let mut metadata: Vec<&CoreMetadata> = c.metadata.iter().collect();
+    // Ours first.
+    metadata.sort_by_key(|m| m.schema.trim() != SCHEMA);
+    let read = metadata.iter().any(|m| read_payload(&m.payload, &mut item))
+        || (!c.xml.is_empty() && read_payload(&c.xml, &mut item));
+    let device = !item.mos_id.is_empty() && item.mos_id.eq_ignore_ascii_case(device);
+    (schema || read || device).then_some(item)
 }
 
-fn parse_story(n: roxmltree::Node) -> Story {
-    Story {
-        id: text(n, "storyID"),
-        slug: text(n, "storySlug"),
-        items: n
-            .children()
-            .filter(|c| c.has_tag_name("item"))
-            .map(parse_item)
-            .collect(),
-    }
-}
-
-fn parse_ro(n: roxmltree::Node) -> RunningOrder {
-    RunningOrder {
-        id: text(n, "roID"),
-        slug: text(n, "roSlug"),
-        stories: n
-            .children()
-            .filter(|c| c.has_tag_name("story"))
-            .map(parse_story)
-            .collect(),
-    }
-}
-
-/// Position before `target` ("" or unknown = end).
-fn index_before<T>(list: &[T], target: &str, id: impl Fn(&T) -> &str) -> usize {
-    if target.is_empty() {
-        return list.len();
-    }
-    list.iter()
-        .position(|x| id(x) == target)
-        .unwrap_or(list.len())
-}
-
-impl RunningOrder {
-    /// roElementAction (MOS 2.8): INSERT, REPLACE, MOVE, DELETE, SWAP of
-    /// stories or items.
-    pub fn element_action(&mut self, n: roxmltree::Node) -> Result<(), String> {
-        let op = n.attribute("operation").unwrap_or("").to_ascii_uppercase();
-        let target = child(n, "element_target");
-        let t_story = target.map(|t| text(t, "storyID")).unwrap_or_default();
-        let t_item = target.map(|t| text(t, "itemID")).unwrap_or_default();
-        let source = child(n, "element_source").ok_or("element_source missing")?;
-        let src_stories: Vec<Story> = source
-            .children()
-            .filter(|c| c.has_tag_name("story"))
-            .map(parse_story)
-            .collect();
-        let src_items: Vec<MosItem> = source
-            .children()
-            .filter(|c| c.has_tag_name("item"))
-            .map(parse_item)
-            .collect();
-        let src_story_ids: Vec<String> = source
-            .children()
-            .filter(|c| c.has_tag_name("storyID"))
-            .filter_map(|c| c.text())
-            .map(|t| t.trim().to_string())
-            .collect();
-        let src_item_ids: Vec<String> = source
-            .children()
-            .filter(|c| c.has_tag_name("itemID"))
-            .filter_map(|c| c.text())
-            .map(|t| t.trim().to_string())
-            .collect();
-        // Item operations name their story in the target.
-        let on_items = !src_items.is_empty() || !src_item_ids.is_empty();
-        if on_items {
-            let story = self
+impl CoreRo {
+    /// The running order as Graphics keeps it (`device`: the Core's MOS ID).
+    pub fn into_model(self, device: &str) -> RunningOrder {
+        RunningOrder {
+            id: self.id,
+            slug: self.slug,
+            stories: self
                 .stories
-                .iter_mut()
-                .find(|s| s.id == t_story)
-                .ok_or_else(|| format!("unknown story {t_story}"))?;
-            let items = &mut story.items;
-            match op.as_str() {
-                "INSERT" => {
-                    let at = index_before(items, &t_item, |i| &i.id);
-                    items.splice(at..at, src_items);
-                }
-                "REPLACE" => {
-                    let at = items
-                        .iter()
-                        .position(|i| i.id == t_item)
-                        .ok_or_else(|| format!("unknown item {t_item}"))?;
-                    items.splice(at..=at, src_items);
-                }
-                "MOVE" => {
-                    let moved: Vec<MosItem> = src_item_ids
-                        .iter()
-                        .filter_map(|id| {
-                            items
-                                .iter()
-                                .position(|i| &i.id == id)
-                                .map(|p| items.remove(p))
-                        })
-                        .collect();
-                    let at = index_before(items, &t_item, |i| &i.id);
-                    items.splice(at..at, moved);
-                }
-                "DELETE" => items.retain(|i| !src_item_ids.contains(&i.id)),
-                "SWAP" => {
-                    let (a, b) = match src_item_ids.as_slice() {
-                        [a, b] => (a, b),
-                        _ => return Err("SWAP needs two items".into()),
-                    };
-                    let ia = items
-                        .iter()
-                        .position(|i| &i.id == a)
-                        .ok_or("unknown item")?;
-                    let ib = items
-                        .iter()
-                        .position(|i| &i.id == b)
-                        .ok_or("unknown item")?;
-                    items.swap(ia, ib);
-                }
-                _ => return Err(format!("unknown operation {op}")),
-            }
-            return Ok(());
+                .into_iter()
+                .map(|s| Story {
+                    id: s.id,
+                    slug: s.slug,
+                    items: s
+                        .items
+                        .into_iter()
+                        .filter_map(|i| item_of(i, device))
+                        .collect(),
+                })
+                .collect(),
         }
-        let stories = &mut self.stories;
-        match op.as_str() {
-            "INSERT" => {
-                let at = index_before(stories, &t_story, |s| &s.id);
-                stories.splice(at..at, src_stories);
-            }
-            "REPLACE" => {
-                let at = stories
-                    .iter()
-                    .position(|s| s.id == t_story)
-                    .ok_or_else(|| format!("unknown story {t_story}"))?;
-                stories.splice(at..=at, src_stories);
-            }
-            "MOVE" => {
-                let moved: Vec<Story> = src_story_ids
-                    .iter()
-                    .filter_map(|id| {
-                        stories
-                            .iter()
-                            .position(|s| &s.id == id)
-                            .map(|p| stories.remove(p))
-                    })
-                    .collect();
-                let at = index_before(stories, &t_story, |s| &s.id);
-                stories.splice(at..at, moved);
-            }
-            "DELETE" => stories.retain(|s| !src_story_ids.contains(&s.id)),
-            "SWAP" => {
-                let (a, b) = match src_story_ids.as_slice() {
-                    [a, b] => (a, b),
-                    _ => return Err("SWAP needs two stories".into()),
-                };
-                let ia = stories
-                    .iter()
-                    .position(|s| &s.id == a)
-                    .ok_or("unknown story")?;
-                let ib = stories
-                    .iter()
-                    .position(|s| &s.id == b)
-                    .ok_or("unknown story")?;
-                stories.swap(ia, ib);
-            }
-            _ => return Err(format!("unknown operation {op}")),
-        }
-        Ok(())
     }
 }
+
+// --------------------------------------------------------- the playlist ----
 
 /// Playlist id of a running order. Ids that had to be cleaned get a short
 /// hash of the original, so "RO.1" and "RO/1" stay two playlists.
@@ -299,8 +217,9 @@ fn legacy_playlist_id(ro_id: &str) -> String {
 }
 
 /// Writes a running order into a project: one playlist, one rundown item
-/// per Strata graphic of the stories, in order. Returns the number of items.
-pub fn apply_to_project(p: &mut Project, ro: &RunningOrder, mos_id: &str) -> usize {
+/// per graphic of the stories whose template the project has, in order.
+/// Returns the number of items.
+pub fn apply_to_project(p: &mut Project, ro: &RunningOrder) -> usize {
     let pl = playlist_id(&ro.id);
     // A playlist made by an older version under the cleaned id: it is this one.
     let old = legacy_playlist_id(&ro.id);
@@ -340,13 +259,10 @@ pub fn apply_to_project(p: &mut Project, ro: &RunningOrder, mos_id: &str) -> usi
         .stories
         .iter()
         .flat_map(|s| s.items.iter().map(move |i| (s, i)))
-        .filter(|(_, i)| {
-            (i.mos_id.is_empty() || i.mos_id.eq_ignore_ascii_case(mos_id))
-                && p.template(&i.template).is_some()
-        })
+        .filter(|(_, i)| p.template(&i.template).is_some())
         .map(|(s, i)| RundownItem {
             read: Default::default(),
-            id: format!("mos:{}:{}:{}", ro.id, s.id, i.id),
+            id: rundown_id(ro, s, i),
             name: if i.slug.is_empty() {
                 s.slug.clone()
             } else {
@@ -375,102 +291,53 @@ pub fn remove_from_project(p: &mut Project, ro_id: &str) {
     p.ensure_playlists();
 }
 
-// ------------------------------------------------------------ messages ----
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+/// The rundown item a MOS item became (see [`apply_to_project`]).
+fn rundown_id(ro: &RunningOrder, story: &Story, item: &MosItem) -> String {
+    format!("mos:{}:{}:{}", ro.id, story.id, item.id)
 }
 
-fn mos_time() -> String {
-    jiff::Timestamp::now()
-        .strftime("%Y-%m-%dT%H:%M:%S")
-        .to_string()
-}
+// -------------------------------------------------------------- objects ----
 
-struct Envelope<'a> {
-    cfg: &'a MosConfig,
-    ncs_id: String,
-    message_id: String,
-}
-
-impl Envelope<'_> {
-    fn wrap(&self, body: &str) -> String {
-        format!(
-            "<mos><mosID>{}</mosID><ncsID>{}</ncsID><messageID>{}</messageID>{body}</mos>",
-            esc(&self.cfg.mos_id),
-            esc(&self.ncs_id),
-            esc(&self.message_id)
-        )
-    }
-}
-
-fn ro_ack(ro_id: &str, status: &str) -> String {
-    format!(
-        "<roAck><roID>{}</roID><roStatus>{}</roStatus></roAck>",
-        esc(ro_id),
-        esc(status)
-    )
-}
-
-fn list_mach_info() -> String {
-    let host = gethostname::gethostname().to_string_lossy().into_owned();
-    let profiles: String = [
-        (0, "YES"),
-        (1, "YES"),
-        (2, "YES"),
-        (3, "NO"),
-        (4, "NO"),
-        (5, "NO"),
-        (6, "NO"),
-        (7, "NO"),
-    ]
-    .iter()
-    .map(|(n, v)| format!("<mosProfile number=\"{n}\">{v}</mosProfile>"))
-    .collect();
-    format!(
-        "<listMachInfo><manufacturer>Strata</manufacturer><model>Strata</model><hwRev></hwRev><swRev>{}</swRev><DOM></DOM><SN>{}</SN><ID>{}</ID><time>{}</time><mosRev>2.8.5</mosRev><supportedProfiles deviceType=\"MOS\">{profiles}</supportedProfiles></listMachInfo>",
-        env!("CARGO_PKG_VERSION"),
-        esc(&host),
-        esc(&host),
-        mos_time()
-    )
-}
-
-/// Templates as MOS objects (profile 1, mosReqAll / mosReqObj).
-fn mos_objects(projects: &[std::sync::Arc<Project>], mos_id: &str) -> String {
-    let mut out = String::from("<mosListAll>");
+/// The templates as MOS objects, for the Core (`GET /strata/mos/objects`).
+pub fn objects(projects: &[Arc<Project>]) -> Value {
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let mut out = Vec::new();
     for p in projects {
         for t in &p.templates {
-            out.push_str(&format!(
-                "<mosObj><objID>{}/{}</objID><objSlug>{} — {}</objSlug><mosAbstract>{}</mosAbstract><objGroup>{}</objGroup><objType>STILL</objType><objTB>{}</objTB><objRev>1</objRev><objDur>{}</objDur><status>NEW</status><objAir>READY</objAir><createdBy>Strata</createdBy><created>{}</created><description>{}</description><mosExternalMetadata><mosScope>PLAYLIST</mosScope><mosSchema>{SCHEMA}</mosSchema><mosPayload><strata project=\"{}\" template=\"{}\"/></mosPayload></mosExternalMetadata></mosObj>",
-                esc(&p.id),
-                esc(&t.id),
-                esc(&p.name),
-                esc(&t.name),
-                esc(&t.name),
-                esc(&p.name),
+            let fields: Vec<&str> = t.fields.iter().map(|f| f.label.as_str()).collect();
+            out.push(json!({
+                "objID": format!("{OBJ_PREFIX}{}/{}", p.id, t.id),
+                "objSlug": format!("{} — {}", p.name, t.name),
+                "objGroup": p.name,
+                "objType": "STILL",
                 // Exact for 29.97 / 59.94: a time base of num, durations in 1/num s.
-                p.frame_rate.num.max(1),
-                (t.duration.max(0.0) as u64).saturating_mul(p.frame_rate.den.max(1) as u64),
-                mos_time(),
-                esc(&format!("Fields: {}", t.fields.iter().map(|f| f.label.as_str()).collect::<Vec<_>>().join(", "))),
-                esc(&p.id),
-                esc(&t.id),
-            ));
+                "objTB": p.frame_rate.num.max(1),
+                "objDur": (t.duration.max(0.0) as u64).saturating_mul(p.frame_rate.den.max(1) as u64),
+                "description": format!("Fields: {}", fields.join(", ")),
+                "mosExternalMetadata": [{
+                    "mosSchema": SCHEMA,
+                    "mosPayload": format!(
+                        "<strata project=\"{}\" template=\"{}\" zone=\"{}\"/>",
+                        esc(&p.id),
+                        esc(&t.id),
+                        esc(&t.zone)
+                    ),
+                }],
+            }));
         }
     }
-    let _ = mos_id;
-    out.push_str("</mosListAll>");
-    out
+    json!({ "objects": out })
 }
 
-// --------------------------------------------------------------- server ----
+// ---------------------------------------------------------------- store ----
 
-/// Running orders known to the device, persisted so roElementAction keeps
-/// working across restarts.
+/// The running orders received and the project each went to, kept so that
+/// those the Core no longer has leave their project, even after a restart.
 pub struct Store {
     path: PathBuf,
     ros: Mutex<BTreeMap<String, (String, RunningOrder)>>,
@@ -489,355 +356,157 @@ impl Store {
         }
     }
 
-    fn save(&self, ros: &BTreeMap<String, (String, RunningOrder)>) {
+    fn all(&self) -> BTreeMap<String, (String, RunningOrder)> {
+        self.ros.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn change(&self, f: impl FnOnce(&mut BTreeMap<String, (String, RunningOrder)>)) {
+        let mut ros = self.ros.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut ros);
         if let Some(d) = self.path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        if let Err(e) = std::fs::write(&self.path, serde_json::to_vec(ros).unwrap_or_default()) {
+        if let Err(e) = std::fs::write(&self.path, serde_json::to_vec(&*ros).unwrap_or_default()) {
             tracing::warn!("MOS: cannot save running orders: {e}");
         }
     }
 }
 
-/// Status shown in the settings page.
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Status {
-    pub listening: bool,
-    pub error: Option<String>,
-    pub connections: u32,
-    pub last_message: Option<String>,
-    pub last_message_at: Option<i64>,
-    pub running_orders: Vec<RoSummary>,
-    /// The state of the items sent to the newsroom system (`roElementStat`).
-    pub report: Report,
-}
+/// What the Core said last: its MOS ID and whether its MOS is on.
+static DEVICE: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
-/// Sending the state of the items to the newsroom system.
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Report {
-    /// An address to send to is set.
-    pub on: bool,
-    pub connected: bool,
-    pub error: Option<String>,
-    /// Messages the newsroom system acknowledged.
-    pub sent: u64,
-    pub last: Option<String>,
-    pub last_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoSummary {
-    pub id: String,
-    pub slug: String,
-    pub project_id: String,
-    pub stories: usize,
-    pub items: usize,
-}
-
-static STATUS: Mutex<Option<Status>> = Mutex::new(None);
-
-pub fn status(store: &Store) -> Status {
-    let mut s = STATUS
+fn device() -> (String, bool) {
+    DEVICE
         .lock()
-        .map(|s| s.clone().unwrap_or_default())
-        .unwrap_or_default();
-    if let Ok(ros) = store.ros.lock() {
-        s.running_orders = ros
-            .values()
-            .map(|(pid, ro)| RoSummary {
-                id: ro.id.clone(),
-                slug: ro.slug.clone(),
-                project_id: pid.clone(),
-                stories: ro.stories.len(),
-                items: ro.stories.iter().map(|s| s.items.len()).sum(),
-            })
-            .collect();
-    }
-    s
+        .ok()
+        .and_then(|d| d.clone())
+        .unwrap_or_default()
 }
 
-fn set_status(f: impl FnOnce(&mut Status)) {
-    if let Ok(mut s) = STATUS.lock() {
-        f(s.get_or_insert_with(Status::default));
+/// What the HTML5 plugin needs to build items (`GET /api/mos/info`).
+pub fn info(state: &Shared) -> Value {
+    let (mos_id, enabled) = device();
+    json!({
+        "mosId": mos_id,
+        "enabled": enabled,
+        "projectId": state.config.load().mos.project_id,
+        "schema": SCHEMA,
+    })
+}
+
+// ------------------------------------------------- following the Core ----
+
+const RUNNING_ORDERS: &str = "/api/mos/running-orders";
+/// Longer than the Core holds a long poll (about 25 s).
+const LONG_POLL: Duration = Duration::from_secs(40);
+const RETRY_FIRST: Duration = Duration::from_secs(2);
+const RETRY_MAX: Duration = Duration::from_secs(60);
+
+fn rev_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        _ => None,
     }
 }
 
-/// Listens on both MOS ports until the engine cycle ends.
-pub async fn serve(state: Shared) {
-    let cfg = state.config.load().mos.clone();
-    set_status(|s| *s = Status::default());
-    if !cfg.enabled {
-        return;
+/// Waits until the project of the settings (`mos.projectId`) changes.
+async fn project_changed(
+    state: &Shared,
+    events: &mut tokio::sync::broadcast::Receiver<Arc<crate::state::Sent>>,
+    project_id: &mut String,
+) {
+    loop {
+        match events.recv().await {
+            Ok(ev) if !matches!(&ev.event, crate::state::Event::Changed { what } if what == "config") => {
+                continue
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                std::future::pending::<()>().await
+            }
+            _ => {}
+        }
+        let now = state.config.load().mos.project_id.clone();
+        if now != *project_id {
+            *project_id = now;
+            return;
+        }
     }
-    let ip = std::net::Ipv4Addr::UNSPECIFIED;
-    let mut tasks = Vec::new();
-    for port in [cfg.lower_port, cfg.upper_port] {
-        match TcpListener::bind((ip, port)).await {
-            Ok(l) => {
-                tracing::info!(port, mos_id = cfg.mos_id, "MOS device listening");
-                tasks.push(tokio::spawn(accept_loop(state.clone(), l)));
+}
+
+/// Follows the running orders of the Core while the engine cycle lasts.
+pub async fn run(state: Shared) {
+    let closing = crate::state::until_true(state.closing.subscribe());
+    tokio::pin!(closing);
+    let mut events = state.events.subscribe();
+    let mut project_id = state.config.load().mos.project_id.clone();
+    let mut rev: Option<String> = None;
+    let mut retry = RETRY_FIRST;
+    let mut failing = false;
+    loop {
+        let path = match &rev {
+            Some(r) => format!("{RUNNING_ORDERS}?rev={}", crate::core::encode(r)),
+            None => RUNNING_ORDERS.to_string(),
+        };
+        let asked = Instant::now();
+        let poll =
+            tokio::task::spawn_blocking(move || crate::core::core().get_waiting(&path, LONG_POLL));
+        let got = tokio::select! {
+            _ = &mut closing => return,
+            r = poll => r.map_err(|e| e.to_string()).and_then(|r| r),
+            // Placed again in the project of the settings.
+            _ = project_changed(&state, &mut events, &mut project_id) => {
+                rev = None;
+                continue;
+            }
+        };
+        let feed = got.and_then(|v| {
+            serde_json::from_value::<Feed>(v).map_err(|e| format!("Core {RUNNING_ORDERS}: {e}"))
+        });
+        match feed {
+            Ok(feed) => {
+                if failing {
+                    tracing::info!("MOS: following the running orders of the Core");
+                }
+                failing = false;
+                retry = RETRY_FIRST;
+                let next = rev_text(&feed.rev);
+                let quick = feed.unchanged || next.is_none() || next == rev;
+                if !feed.unchanged {
+                    sync(&state, feed).await;
+                }
+                rev = next;
+                // A Core that answers at once: not asked again at once.
+                if quick && asked.elapsed() < Duration::from_secs(1) {
+                    tokio::select! {
+                        _ = &mut closing => return,
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    }
+                }
             }
             Err(e) => {
-                tracing::error!(port, "MOS: cannot listen: {e}");
-                set_status(|s| s.error = Some(format!("cannot listen on port {port}: {e}")));
-            }
-        }
-    }
-    set_status(|s| s.listening = !tasks.is_empty());
-    crate::state::until_true(state.closing.subscribe()).await;
-    for t in tasks {
-        t.abort();
-    }
-}
-
-async fn accept_loop(state: Shared, listener: TcpListener) {
-    loop {
-        let Ok((sock, peer)) = listener.accept().await else {
-            continue;
-        };
-        // The newsroom system given in the settings only (when one is).
-        if !from_ncs(&state.config.load().mos.ncs_host, peer.ip()).await {
-            tracing::warn!(%peer, "MOS: refused (not the newsroom system of the settings)");
-            continue;
-        }
-        if STATUS
-            .lock()
-            .ok()
-            .and_then(|s| s.as_ref().map(|s| s.connections))
-            .unwrap_or(0)
-            >= MAX_CONNECTIONS
-        {
-            tracing::warn!(%peer, "MOS: refused (too many connections)");
-            continue;
-        }
-        tracing::info!(%peer, "MOS: newsroom system connected");
-        set_status(|s| s.connections += 1);
-        let st = state.clone();
-        tokio::spawn(async move {
-            if let Err(e) = connection(st, sock).await {
-                tracing::debug!(%peer, "MOS connection closed: {e}");
-            }
-            set_status(|s| s.connections = s.connections.saturating_sub(1));
-        });
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Encoding {
-    Utf16Be,
-    Utf16Le,
-    Utf8,
-}
-
-fn detect(bytes: &[u8]) -> Option<Encoding> {
-    match bytes {
-        [0xfe, 0xff, ..] | [0, b'<', ..] => Some(Encoding::Utf16Be),
-        [0xff, 0xfe, ..] | [b'<', 0, ..] => Some(Encoding::Utf16Le),
-        [b'<', _, ..] | [0xef, 0xbb, ..] => Some(Encoding::Utf8),
-        _ if bytes.len() < 2 => None,
-        _ => Some(Encoding::Utf8),
-    }
-}
-
-fn encode(s: &str, enc: Encoding) -> Vec<u8> {
-    match enc {
-        Encoding::Utf8 => s.as_bytes().to_vec(),
-        Encoding::Utf16Be => s.encode_utf16().flat_map(|u| u.to_be_bytes()).collect(),
-        Encoding::Utf16Le => s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect(),
-    }
-}
-
-/// Splits complete `<mos>…</mos>` messages out of `buf`.
-fn take_messages(buf: &mut Vec<u8>, enc: Encoding) -> Vec<String> {
-    let end = encode("</mos>", enc);
-    let mut out = Vec::new();
-    loop {
-        // UTF-16: only look at whole code units.
-        let pos = buf
-            .windows(end.len())
-            .enumerate()
-            .find(|(i, w)| *w == end.as_slice() && (enc == Encoding::Utf8 || i % 2 == 0))
-            .map(|(i, _)| i);
-        let Some(i) = pos else { break };
-        let chunk: Vec<u8> = buf.drain(..i + end.len()).collect();
-        let text = match enc {
-            Encoding::Utf8 => String::from_utf8_lossy(&chunk).into_owned(),
-            Encoding::Utf16Be | Encoding::Utf16Le => {
-                let units: Vec<u16> = chunk
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|c| {
-                        if enc == Encoding::Utf16Be {
-                            u16::from_be_bytes(*c)
-                        } else {
-                            u16::from_le_bytes(*c)
-                        }
-                    })
-                    .collect();
-                String::from_utf16_lossy(&units)
-            }
-        };
-        let text = text.trim_start_matches('\u{feff}');
-        // Anything before <mos> (whitespace, XML declaration) is dropped.
-        if let Some(start) = text.find("<mos>").or_else(|| text.find("<mos ")) {
-            out.push(text[start..].to_string());
-        }
-    }
-    out
-}
-
-/// Connections at once (a newsroom system opens one or two per port).
-const MAX_CONNECTIONS: u32 = 8;
-/// A message at most (a running order of a few hundred stories).
-const MAX_MESSAGE: usize = 4 * 1024 * 1024;
-
-/// Whether `ip` is the newsroom system `host` names ("": any), or this machine.
-async fn from_ncs(host: &str, ip: std::net::IpAddr) -> bool {
-    let host = host.trim();
-    if host.is_empty() || ip.is_loopback() {
-        return true;
-    }
-    let ip = ip.to_canonical();
-    match tokio::net::lookup_host((host, 0)).await {
-        Ok(mut addrs) => addrs.any(|a| a.ip().to_canonical() == ip),
-        Err(_) => host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|h| h.to_canonical() == ip),
-    }
-}
-
-async fn connection(state: Shared, mut sock: TcpStream) -> std::io::Result<()> {
-    let mut buf = Vec::new();
-    let mut enc = None;
-    let mut tmp = [0u8; 16 * 1024];
-    loop {
-        let n = sock.read(&mut tmp).await?;
-        if n == 0 {
-            return Ok(());
-        }
-        buf.extend_from_slice(&tmp[..n]);
-        // A web page made a browser connect here (`POST / HTTP/1.1`…).
-        if enc.is_none()
-            && [
-                &b"GET "[..],
-                b"POST ",
-                b"PUT ",
-                b"HEAD ",
-                b"OPTIONS ",
-                b"DELETE ",
-                b"PATCH ",
-            ]
-            .iter()
-            .any(|m| buf.starts_with(m))
-        {
-            return Ok(());
-        }
-        if enc.is_none() {
-            enc = detect(&buf);
-        }
-        let Some(e) = enc else { continue };
-        if let Ok(mut l) = LAST_ENC.lock() {
-            *l = Some(e);
-        }
-        for msg in take_messages(&mut buf, e) {
-            let reply = handle(&state, &msg).await;
-            if let Some(r) = reply {
-                sock.write_all(&encode(&r, e)).await?;
-            }
-        }
-        if buf.len() > MAX_MESSAGE {
-            return Err(std::io::Error::other("message too large"));
-        }
-    }
-}
-
-/// Handles one message; returns the reply to send on the same socket.
-async fn handle(state: &Shared, xml: &str) -> Option<String> {
-    let cfg = &state.config.load().mos;
-    let doc = match roxmltree::Document::parse(xml) {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::warn!("MOS: invalid XML: {e}");
-            return None;
-        }
-    };
-    let root = doc.root_element();
-    if let Ok(mut l) = LAST_NCS.lock() {
-        let id = text(root, "ncsID");
-        if !id.is_empty() {
-            *l = id;
-        }
-    }
-    let env = Envelope {
-        cfg,
-        ncs_id: text(root, "ncsID"),
-        message_id: text(root, "messageID"),
-    };
-    let cmd = root.children().find(|c| {
-        c.is_element() && !matches!(c.tag_name().name(), "mosID" | "ncsID" | "messageID")
-    })?;
-    let name = cmd.tag_name().name().to_string();
-    tracing::debug!(command = name, "MOS message");
-    set_status(|s| {
-        s.last_message = Some(name.clone());
-        s.last_message_at = Some(crate::state::now_ms());
-    });
-    let ro_id = text(cmd, "roID");
-    let body = match name.as_str() {
-        "heartbeat" => format!("<heartbeat><time>{}</time></heartbeat>", mos_time()),
-        "reqMachInfo" => list_mach_info(),
-        "mosReqAll" | "mosReqObj" | "mosReqObjList" => {
-            let projects: Vec<_> = state.library.read().await.list().cloned().collect();
-            mos_objects(&projects, &cfg.mos_id)
-        }
-        "roCreate" | "roReplace" => {
-            let ro = parse_ro(cmd);
-            let id = ro.id.clone();
-            ro_ack(&id, &store_ro(state, ro).await)
-        }
-        "roMetadataReplace" => {
-            let slug = text(cmd, "roSlug");
-            ro_ack(&ro_id, &update_ro(state, &ro_id, |ro| ro.slug = slug).await)
-        }
-        "roElementAction" => {
-            let mut err = None;
-            let status = update_ro(state, &ro_id, |ro| {
-                if let Err(e) = ro.element_action(cmd) {
-                    err = Some(e);
+                // An older Core, its MOS off, or the Core restarting.
+                if !failing {
+                    tracing::info!("MOS: no running orders from the Core ({e}); trying again");
                 }
-            })
-            .await;
-            ro_ack(&ro_id, err.as_deref().unwrap_or(&status))
-        }
-        "roDelete" => ro_ack(&ro_id, &delete_ro(state, &ro_id).await),
-        // Accepted, nothing to do for a graphics device.
-        "roReadyToAir" | "roReq" | "roReqAll" | "roStorySend" | "roItemCue" | "roCtrl" => {
-            ro_ack(&ro_id, "OK")
-        }
-        "mosAck" | "roAck" => return None,
-        other => {
-            tracing::info!(command = other, "MOS: command not supported");
-            if ro_id.is_empty() {
-                format!("<mosAck><objID></objID><objRev>0</objRev><status>NACK</status><statusDescription>{} not supported</statusDescription></mosAck>", esc(other))
-            } else {
-                ro_ack(&ro_id, &format!("{other} not supported"))
+                failing = true;
+                tokio::select! {
+                    _ = &mut closing => return,
+                    _ = tokio::time::sleep(retry) => {}
+                }
+                retry = (retry * 2).min(RETRY_MAX);
             }
         }
-    };
-    Some(env.wrap(&body))
+    }
 }
 
-/// Project receiving a running order: configured, else the project of its
-/// first Strata item, else the first project.
+/// Project receiving a running order: the one of the settings, else the
+/// project of its first Strata item, else the first project.
 async fn target_project(state: &Shared, ro: &RunningOrder) -> Option<String> {
     let lib = state.library.read().await;
-    let cfg = &state.config.load().mos;
-    if !cfg.project_id.is_empty() && lib.get(&cfg.project_id).is_some() {
-        return Some(cfg.project_id.clone());
+    let chosen = state.config.load().mos.project_id.clone();
+    if !chosen.is_empty() && lib.get(&chosen).is_some() {
+        return Some(chosen);
     }
     ro.stories
         .iter()
@@ -847,145 +516,144 @@ async fn target_project(state: &Shared, ro: &RunningOrder) -> Option<String> {
         .or_else(|| lib.first_id())
 }
 
-async fn write_ro(state: &Shared, project_id: &str, ro: &RunningOrder) -> Result<usize, String> {
+/// Takes what the Core has: new and changed running orders go to their
+/// project, those it no longer has leave theirs.
+async fn sync(state: &Shared, feed: Feed) {
+    if let Ok(mut d) = DEVICE.lock() {
+        *d = Some((feed.mos_id.clone(), feed.enabled));
+    }
+    // MOS off in the Core: the playlists stay as they are.
+    if !feed.enabled {
+        return;
+    }
+    let ros: Vec<RunningOrder> = feed
+        .running_orders
+        .into_iter()
+        .map(|r| r.into_model(&feed.mos_id))
+        .filter(|r| !r.id.is_empty())
+        .collect();
+    let known = state.mos.all();
+    for (id, (pid, _)) in &known {
+        if !ros.iter().any(|r| &r.id == id) {
+            if let Err(e) = unplace(state, pid, id).await {
+                tracing::warn!(ro = id, "MOS: {e}");
+                continue;
+            }
+            tracing::info!(ro = id, project = pid, "MOS running order removed");
+            state.mos.change(|m| {
+                m.remove(id);
+            });
+        }
+    }
+    for ro in ros {
+        let Some(pid) = target_project(state, &ro).await else {
+            tracing::warn!(ro = ro.id, "MOS: no project to receive the running order");
+            continue;
+        };
+        let before = known.get(&ro.id);
+        if before.is_some_and(|(p, r)| *p == pid && *r == ro) {
+            continue;
+        }
+        // Moved to another project (the settings changed).
+        if let Some((old, _)) = before.filter(|(p, _)| *p != pid) {
+            if let Err(e) = unplace(state, old, &ro.id).await {
+                tracing::warn!(ro = ro.id, "MOS: {e}");
+            }
+        }
+        match place(state, &pid, &ro).await {
+            Ok(n) => {
+                tracing::info!(ro = ro.id, items = n, project = pid, "MOS running order received");
+                report_ready(&ro, state.project(&pid).await.as_deref());
+                state.mos.change(|m| {
+                    m.insert(ro.id.clone(), (pid, ro));
+                });
+            }
+            Err(e) => tracing::warn!(ro = ro.id, "MOS: {e}"),
+        }
+    }
+}
+
+async fn place(state: &Shared, project_id: &str, ro: &RunningOrder) -> Result<usize, String> {
     let _edit = state.edits.lock().await;
     let mut p = (*state.project(project_id).await.ok_or("no such project")?).clone();
-    let n = apply_to_project(&mut p, ro, &state.config.load().mos.mos_id);
+    let n = apply_to_project(&mut p, ro);
     state.save_project(p).await.map_err(|e| e.to_string())?;
     Ok(n)
 }
 
-async fn store_ro(state: &Shared, ro: RunningOrder) -> String {
-    let Some(pid) = target_project(state, &ro).await else {
-        return "no project to receive the running order".into();
+async fn unplace(state: &Shared, project_id: &str, ro_id: &str) -> Result<(), String> {
+    let _edit = state.edits.lock().await;
+    let Some(p) = state.project(project_id).await else {
+        return Ok(());
     };
-    match write_ro(state, &pid, &ro).await {
-        Ok(n) => {
-            tracing::info!(
-                ro = ro.id,
-                items = n,
-                project = pid,
-                "MOS running order received"
-            );
-            report_ready(state, &ro, state.project(&pid).await.as_deref());
-            let mut ros = state.mos.ros.lock().unwrap_or_else(|e| e.into_inner());
-            ros.insert(ro.id.clone(), (pid, ro));
-            state.mos.save(&ros);
-            "OK".into()
-        }
-        Err(e) => e,
-    }
+    let mut p = (*p).clone();
+    remove_from_project(&mut p, ro_id);
+    state.save_project(p).await.map(|_| ()).map_err(|e| e.to_string())
 }
 
-async fn update_ro(state: &Shared, ro_id: &str, f: impl FnOnce(&mut RunningOrder)) -> String {
-    let entry = state
-        .mos
-        .ros
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(ro_id)
-        .cloned();
-    let Some((pid, mut ro)) = entry else {
-        return format!("unknown running order {ro_id}");
-    };
-    f(&mut ro);
-    match write_ro(state, &pid, &ro).await {
-        Ok(_) => {
-            report_ready(state, &ro, state.project(&pid).await.as_deref());
-            let mut ros = state.mos.ros.lock().unwrap_or_else(|e| e.into_inner());
-            ros.insert(ro.id.clone(), (pid, ro));
-            state.mos.save(&ros);
-            "OK".into()
-        }
-        Err(e) => e,
-    }
+// ------------------------------------------ the state sent to the NCS ----
+
+/// The items said READY / NOT READY since the start (not said again on each
+/// change).
+static SAID: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// `POST /api/mos/stat` of an item: `status` READY, NOT READY, PLAY, STOP.
+fn stat(ro: &RunningOrder, story: &Story, item: &MosItem, status: &str) -> Value {
+    json!({
+        "roId": ro.id,
+        "storyId": story.id,
+        "itemId": item.id,
+        "objId": item.obj_id,
+        "channel": item.channel,
+        "status": status,
+    })
 }
 
-async fn delete_ro(state: &Shared, ro_id: &str) -> String {
-    let entry = state
-        .mos
-        .ros
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(ro_id);
-    if let Some((pid, _)) = entry {
-        let edit = state.edits.lock().await;
-        if let Some(p) = state.project(&pid).await {
-            let mut p = (*p).clone();
-            remove_from_project(&mut p, ro_id);
-            if let Err(e) = state.save_project(p).await {
-                return e.to_string();
+/// Sends the states to the Core one after the other.
+fn send_stat(body: Value) {
+    static OUTBOX: OnceLock<Option<tokio::sync::mpsc::UnboundedSender<Value>>> = OnceLock::new();
+    if !device().1 {
+        return;
+    }
+    let tx = OUTBOX.get_or_init(|| {
+        let rt = tokio::runtime::Handle::try_current().ok()?;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+        rt.spawn(async move {
+            let mut failing = false;
+            while let Some(b) = rx.recv().await {
+                let r = tokio::task::spawn_blocking(move || {
+                    crate::core::core().post("/api/mos/stat", &b)
+                })
+                .await;
+                match r.map_err(|e| e.to_string()).and_then(|r| r) {
+                    Ok(_) => failing = false,
+                    Err(e) if !failing => {
+                        failing = true;
+                        tracing::warn!("MOS: the state of an item did not reach the Core: {e}");
+                    }
+                    Err(_) => {}
+                }
             }
-        }
-        drop(edit);
-        let ros = state.mos.ros.lock().unwrap_or_else(|e| e.into_inner());
-        state.mos.save(&ros);
-    }
-    "OK".into()
-}
-
-// ------------------------------------------- the state sent to the NCS ----
-
-/// The ncsID and the encoding the newsroom system last used with us.
-static LAST_NCS: Mutex<String> = Mutex::new(String::new());
-static LAST_ENC: Mutex<Option<Encoding>> = Mutex::new(None);
-/// Messages to send to the newsroom system (bodies, without the envelope).
-static OUTBOX: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>> = Mutex::new(None);
-/// The items said READY since the start (not said again on each change).
-static READY: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
-
-fn set_report(f: impl FnOnce(&mut Report)) {
-    set_status(|s| f(&mut s.report));
-}
-
-/// `roElementStat` of an item (MOS 2.8): `status` READY, NOT READY, PLAY, STOP.
-fn element_stat(ro: &RunningOrder, story: &Story, item: &MosItem, status: &str) -> String {
-    format!(
-        "<roElementStat element=\"ITEM\"><roID>{}</roID><storyID>{}</storyID><itemID>{}</itemID><objID>{}</objID><itemChannel>{}</itemChannel><status>{}</status><time>{}</time></roElementStat>",
-        esc(&ro.id),
-        esc(&story.id),
-        esc(&item.id),
-        esc(&item.obj_id),
-        esc(&item.channel),
-        esc(status),
-        mos_time()
-    )
-}
-
-fn send_stat(body: String) {
-    if let Some(tx) = OUTBOX.lock().ok().and_then(|o| o.clone()) {
+        });
+        Some(tx)
+    });
+    if let Some(tx) = tx {
         let _ = tx.send(body);
     }
 }
 
-/// The rundown item a MOS item became (see [`apply_to_project`]).
-fn rundown_id(ro: &RunningOrder, story: &Story, item: &MosItem) -> String {
-    format!("mos:{}:{}:{}", ro.id, story.id, item.id)
-}
-
 /// After a running order is received or changed: READY for our items the
-/// project can play, NOT READY for ours it cannot (a template missing),
+/// project can play, NOT READY for those it cannot (a template missing),
 /// once each.
-fn report_ready(state: &Shared, ro: &RunningOrder, project: Option<&Project>) {
-    let mos_id = &state.config.load().mos.mos_id;
-    let mut said = READY.lock().unwrap_or_else(|e| e.into_inner());
+fn report_ready(ro: &RunningOrder, project: Option<&Project>) {
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     let said = said.get_or_insert_with(Default::default);
     for story in &ro.stories {
         for item in &story.items {
-            let ours = item.mos_id.eq_ignore_ascii_case(mos_id)
-                || (item.mos_id.is_empty() && !item.template.is_empty());
-            if !ours {
-                continue;
-            }
             let ok = project.is_some_and(|p| p.template(&item.template).is_some());
             let key = format!("{}|{}", rundown_id(ro, story, item), ok);
             if said.insert(key) {
-                send_stat(element_stat(
-                    ro,
-                    story,
-                    item,
-                    if ok { "READY" } else { "NOT READY" },
-                ));
+                send_stat(stat(ro, story, item, if ok { "READY" } else { "NOT READY" }));
             }
         }
     }
@@ -995,24 +663,8 @@ fn report_ready(state: &Shared, ro: &RunningOrder, project: Option<&Project>) {
 /// PLAY when one of them goes on air (on any channel), STOP when it goes
 /// out; READY / NOT READY as running orders come (see [`report_ready`]).
 pub async fn report(state: Shared) {
-    let cfg = state.config.load().mos.clone();
-    let host = cfg.ncs_host.trim().to_string();
-    set_report(|r| {
-        *r = Report {
-            on: cfg.enabled && !host.is_empty(),
-            ..Default::default()
-        }
-    });
-    if !cfg.enabled || host.is_empty() {
-        return;
-    }
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    if let Ok(mut o) = OUTBOX.lock() {
-        *o = Some(tx);
-    }
-    let sender = tokio::spawn(send_loop(cfg.clone(), host, rx));
     let mut events = state.events.subscribe();
-    let mut on_air: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+    let mut on_air: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let closing = crate::state::until_true(state.closing.subscribe());
     tokio::pin!(closing);
     loop {
@@ -1033,7 +685,7 @@ pub async fn report(state: Shared) {
         else {
             continue;
         };
-        let now: std::collections::BTreeSet<String> = ch
+        let now: BTreeSet<String> = ch
             .layers
             .values()
             .filter(|i| {
@@ -1048,7 +700,7 @@ pub async fn report(state: Shared) {
         let was = on_air
             .insert(channel_id.clone(), now.clone())
             .unwrap_or_default();
-        let others: std::collections::BTreeSet<String> = on_air
+        let others: BTreeSet<String> = on_air
             .iter()
             .filter(|(c, _)| *c != channel_id)
             .flat_map(|(_, s)| s.iter().cloned())
@@ -1065,18 +717,13 @@ pub async fn report(state: Shared) {
         if changes.is_empty() {
             continue;
         }
-        let ros: Vec<RunningOrder> = state
-            .mos
-            .ros
-            .lock()
-            .map(|r| r.values().map(|(_, ro)| ro.clone()).collect())
-            .unwrap_or_default();
+        let ros: Vec<RunningOrder> = state.mos.all().into_values().map(|(_, ro)| ro).collect();
         for (rid, status) in changes {
             'find: for ro in &ros {
                 for story in &ro.stories {
                     for item in &story.items {
                         if rundown_id(ro, story, item) == *rid {
-                            send_stat(element_stat(ro, story, item, status));
+                            send_stat(stat(ro, story, item, status));
                             break 'find;
                         }
                     }
@@ -1084,124 +731,11 @@ pub async fn report(state: Shared) {
             }
         }
     }
-    if let Ok(mut o) = OUTBOX.lock() {
-        *o = None;
-    }
-    sender.abort();
-}
-
-/// Keeps a connection to the newsroom system's upper port and sends each
-/// message on it, waiting for its acknowledgement (a lost connection is
-/// opened again for the next message).
-async fn send_loop(
-    cfg: MosConfig,
-    host: String,
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<String>,
-) {
-    let mut conn: Option<TcpStream> = None;
-    let mut id: u64 = 1;
-    let wait = std::time::Duration::from_secs(5);
-    while let Some(body) = rx.recv().await {
-        let ncs = if cfg.ncs_id.trim().is_empty() {
-            LAST_NCS.lock().map(|l| l.clone()).unwrap_or_default()
-        } else {
-            cfg.ncs_id.trim().to_string()
-        };
-        let enc = LAST_ENC
-            .lock()
-            .ok()
-            .and_then(|e| *e)
-            .unwrap_or(Encoding::Utf16Be);
-        let msg = format!(
-            "<mos><mosID>{}</mosID><ncsID>{}</ncsID><messageID>{id}</messageID>{body}</mos>",
-            esc(&cfg.mos_id),
-            esc(&ncs)
-        );
-        id += 1;
-        let bytes = encode(&msg, enc);
-        let mut sent = false;
-        // Twice: on the connection kept, then on a new one.
-        for _ in 0..2 {
-            if conn.is_none() {
-                match tokio::time::timeout(wait, TcpStream::connect((host.as_str(), cfg.ncs_port)))
-                    .await
-                {
-                    Ok(Ok(s)) => {
-                        conn = Some(s);
-                        set_report(|r| {
-                            r.connected = true;
-                            r.error = None;
-                        });
-                    }
-                    Ok(Err(e)) => {
-                        set_report(|r| {
-                            r.connected = false;
-                            r.error = Some(format!("cannot reach {host}:{}: {e}", cfg.ncs_port));
-                        });
-                        break;
-                    }
-                    Err(_) => {
-                        set_report(|r| {
-                            r.connected = false;
-                            r.error = Some(format!("{host}:{} does not answer", cfg.ncs_port));
-                        });
-                        break;
-                    }
-                }
-            }
-            let Some(sock) = conn.as_mut() else { break };
-            let answer = async {
-                sock.write_all(&bytes).await?;
-                // Its acknowledgement (roAck), in the encoding it answers in.
-                let mut buf = Vec::new();
-                let mut tmp = [0u8; 4096];
-                loop {
-                    let n = sock.read(&mut tmp).await?;
-                    if n == 0 {
-                        return Err(std::io::Error::other("closed"));
-                    }
-                    buf.extend_from_slice(&tmp[..n]);
-                    if let Some(e) = detect(&buf) {
-                        if let Some(m) = take_messages(&mut buf, e).into_iter().next() {
-                            return Ok::<String, std::io::Error>(m);
-                        }
-                    }
-                }
-            };
-            match tokio::time::timeout(wait, answer).await {
-                Ok(Ok(reply)) => {
-                    if reply.contains("NACK") {
-                        tracing::warn!("MOS: the newsroom system refused a state: {reply}");
-                    }
-                    sent = true;
-                    break;
-                }
-                _ => {
-                    conn = None;
-                    set_report(|r| r.connected = false);
-                }
-            }
-        }
-        if sent {
-            let what = body
-                .split("<status>")
-                .nth(1)
-                .and_then(|s| s.split('<').next())
-                .unwrap_or("")
-                .to_string();
-            set_report(|r| {
-                r.sent += 1;
-                r.connected = true;
-                r.error = None;
-                r.last = Some(what);
-                r.last_at = Some(crate::state::now_ms());
-            });
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn the_state_of_an_item_goes_back_with_its_ids() {
@@ -1221,21 +755,12 @@ mod tests {
             slug: String::new(),
             stories: vec![story.clone()],
         };
-        let x = element_stat(&ro, &story, &item, "PLAY");
-        assert!(x.starts_with("<roElementStat element=\"ITEM\"><roID>RO1</roID><storyID>S1</storyID><itemID>I1</itemID>"));
-        assert!(x.contains(
-            "<objID>OBJ&lt;1&gt;</objID><itemChannel>CG1</itemChannel><status>PLAY</status>"
-        ));
+        assert_eq!(
+            stat(&ro, &story, &item, "PLAY"),
+            json!({"roId": "RO1", "storyId": "S1", "itemId": "I1", "objId": "OBJ<1>", "channel": "CG1", "status": "PLAY"})
+        );
         assert_eq!(rundown_id(&ro, &story, &item), "mos:RO1:S1:I1");
-        // As parsed from the newsroom's message.
-        let doc = roxmltree::Document::parse(
-            "<item><itemID>I1</itemID><itemChannel>CG2</itemChannel></item>",
-        )
-        .unwrap();
-        assert_eq!(parse_item(doc.root_element()).channel, "CG2");
     }
-
-    use super::*;
 
     #[test]
     fn running_orders_never_share_a_playlist() {
@@ -1246,94 +771,98 @@ mod tests {
         assert_eq!(a, playlist_id("RO.1"), "stable");
     }
 
-    const RO: &str = r#"<mos><mosID>strata.mos</mosID><ncsID>SAGA</ncsID><messageID>12</messageID>
-<roCreate><roID>RO-1</roID><roSlug>Evening news</roSlug>
- <story><storyID>S1</storyID><storySlug>Opening</storySlug>
-  <item><itemID>1</itemID><itemSlug>LT Ada</itemSlug><objID>x</objID><mosID>strata.mos</mosID>
-   <mosExternalMetadata><mosScope>PLAYLIST</mosScope><mosSchema>https://stratagraphics.io/mos/v1</mosSchema>
-   <mosPayload><strata project="demo" template="lower-third" zone="lower-third"><field key="name">Ada &amp; co</field><field key="title">Mathematician</field></strata></mosPayload></mosExternalMetadata></item>
-  <item><itemID>2</itemID><itemSlug>Video</itemSlug><objID>v</objID><mosID>video.server</mosID></item>
- </story>
- <story><storyID>S2</storyID><storySlug>Sport</storySlug>
-  <item><itemID>1</itemID><itemSlug>Score</itemSlug><objID>y</objID><mosID>strata.mos</mosID><mosExternalMetadata><mosPayload><pulsecg project="demo" template="score-bug"/></mosPayload></mosExternalMetadata></item>
- </story>
-</roCreate></mos>"#;
+    /// A running order as the Core gives it.
+    fn feed() -> Feed {
+        serde_json::from_value(json!({
+            "rev": 7, "enabled": true, "mosId": "strata.mos",
+            "runningOrders": [{
+                "id": "RO-1", "slug": "Evening news", "updated": "2026-12-05T18:00:00Z",
+                "stories": [
+                    {"id": "S1", "slug": "Opening", "items": [
+                        {"id": "1", "slug": "LT Ada", "mosId": "strata.mos", "objId": "graphics:demo/lower-third", "channel": "CG1", "abstract": "",
+                         "metadata": [
+                            {"schema": "http://other.example/x", "payload": "<other/>"},
+                            {"schema": SCHEMA, "payload": "<strata project=\"demo\" template=\"lower-third\" zone=\"lower-third\"><field key=\"name\">Ada &amp; co</field><field key=\"title\">Mathematician</field></strata>"}
+                         ], "xml": ""},
+                        {"id": "2", "slug": "Video", "mosId": "video.server", "objId": "v", "channel": "", "abstract": "", "metadata": [], "xml": "<item><itemID>2</itemID></item>"},
+                        {"id": "3", "slug": "Unknown", "mosId": "STRATA.MOS", "objId": "z", "channel": "", "abstract": "", "metadata": [], "xml": ""}
+                    ]},
+                    {"id": "S2", "slug": "Sport", "items": [
+                        {"id": "1", "slug": "Score", "mosId": "", "objId": "y", "channel": "", "abstract": "", "metadata": [],
+                         "xml": "<item><itemID>1</itemID><mosExternalMetadata><mosPayload><pulsecg project=\"demo\" template=\"score-bug\"/></mosPayload></mosExternalMetadata></item>"}
+                    ]}
+                ]
+            }]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn core_running_orders_become_items() {
+        let f = feed();
+        assert_eq!(rev_text(&f.rev).as_deref(), Some("7"));
+        let device = f.mos_id.clone();
+        let ro = f.running_orders.into_iter().next().unwrap().into_model(&device);
+        assert_eq!((ro.slug.as_str(), ro.stories.len()), ("Evening news", 2));
+        let s1 = &ro.stories[0].items;
+        // The video server's item is not ours; the Core's device keeps its own.
+        assert_eq!(s1.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["1", "3"]);
+        assert_eq!(
+            (s1[0].project.as_str(), s1[0].template.as_str(), s1[0].zone.as_str(), s1[0].channel.as_str()),
+            ("demo", "lower-third", "lower-third", "CG1")
+        );
+        assert_eq!(s1[0].data["name"], "Ada & co");
+        assert!(s1[1].template.is_empty());
+        // Older items: <pulsecg>, found in the whole item.
+        assert_eq!(ro.stories[1].items[0].template, "score-bug");
+        let unchanged: Feed = serde_json::from_value(json!({"rev": 7, "unchanged": true})).unwrap();
+        assert!(unchanged.unchanged && unchanged.running_orders.is_empty());
+    }
 
     #[test]
     fn running_order_to_playlist() {
-        let doc = roxmltree::Document::parse(RO).unwrap();
-        let ro = parse_ro(
-            doc.root_element()
-                .children()
-                .find(|c| c.has_tag_name("roCreate"))
-                .unwrap(),
-        );
-        assert_eq!((ro.slug.as_str(), ro.stories.len()), ("Evening news", 2));
+        let f = feed();
+        let device = f.mos_id.clone();
+        let mut ro = f.running_orders.into_iter().next().unwrap().into_model(&device);
         let mut p = cg_core::sample::demo_project();
-        assert_eq!(apply_to_project(&mut p, &ro, "STRATA.MOS"), 2);
+        assert_eq!(apply_to_project(&mut p, &ro), 2);
         let items: Vec<_> = p
             .rundown
             .iter()
             .filter(|r| r.playlist == "mos-RO-1")
             .collect();
         assert_eq!(items[0].data["name"], "Ada & co");
+        assert_eq!(items[0].id, "mos:RO-1:S1:1");
         assert_eq!(items[1].template_id, "score-bug");
         assert!(p
             .playlists
             .iter()
             .any(|x| x.id == "mos-RO-1" && x.name == "Evening news"));
 
-        // Move the sport story first, delete the lower third.
-        let mut ro = ro;
-        let act = |xml: &str, ro: &mut RunningOrder| {
-            let d = roxmltree::Document::parse(xml).unwrap();
-            ro.element_action(d.root_element()).unwrap();
-        };
-        act(
-            r#"<roElementAction operation="MOVE"><roID>RO-1</roID><element_target><storyID>S1</storyID></element_target><element_source><storyID>S2</storyID></element_source></roElementAction>"#,
-            &mut ro,
-        );
-        assert_eq!(ro.stories[0].id, "S2");
-        act(
-            r#"<roElementAction operation="DELETE"><roID>RO-1</roID><element_target><storyID>S1</storyID></element_target><element_source><itemID>1</itemID></element_source></roElementAction>"#,
-            &mut ro,
-        );
-        act(
-            r#"<roElementAction operation="INSERT"><roID>RO-1</roID><element_target><storyID></storyID></element_target><element_source><story><storyID>S3</storyID><storySlug>End</storySlug></story></element_source></roElementAction>"#,
-            &mut ro,
-        );
-        assert_eq!(
-            ro.stories.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-            ["S2", "S1", "S3"]
-        );
-        assert_eq!(apply_to_project(&mut p, &ro, "strata.mos"), 1);
+        // The Core sends it again without the lower third: replaced.
+        ro.stories[0].items.remove(0);
+        assert_eq!(apply_to_project(&mut p, &ro), 1);
+        assert_eq!(p.rundown.iter().filter(|r| r.playlist == "mos-RO-1").count(), 1);
         remove_from_project(&mut p, "RO-1");
         assert!(!p.rundown.iter().any(|r| r.playlist == "mos-RO-1"));
+        assert!(!p.playlists.iter().any(|x| x.id == "mos-RO-1"));
     }
 
     #[test]
-    fn frames_utf16_messages() {
-        let msg = "<mos><mosID>a</mosID><heartbeat/></mos>";
-        let mut buf = vec![0xfe, 0xff];
-        buf.extend(encode(msg, Encoding::Utf16Be));
-        buf.extend(encode(msg, Encoding::Utf16Be));
-        let half = buf.len() - 7;
-        let mut acc = buf[..half].to_vec();
-        assert_eq!(detect(&acc), Some(Encoding::Utf16Be));
-        assert_eq!(
-            take_messages(&mut acc, Encoding::Utf16Be),
-            vec![msg.to_string()]
-        );
-        acc.extend_from_slice(&buf[half..]);
-        assert_eq!(
-            take_messages(&mut acc, Encoding::Utf16Be),
-            vec![msg.to_string()]
-        );
-        assert!(acc.is_empty());
-        let mut u8buf = msg.as_bytes().to_vec();
-        assert_eq!(
-            take_messages(&mut u8buf, detect(msg.as_bytes()).unwrap()).len(),
-            1
-        );
+    fn templates_are_objects_for_the_core() {
+        let p = Arc::new(cg_core::sample::demo_project());
+        let v = objects(std::slice::from_ref(&p));
+        let list = v["objects"].as_array().unwrap();
+        assert_eq!(list.len(), p.templates.len());
+        let t = &p.templates[0];
+        let o = &list[0];
+        assert_eq!(o["objID"], format!("graphics:{}/{}", p.id, t.id));
+        assert_eq!(o["objType"], "STILL");
+        let meta = &o["mosExternalMetadata"][0];
+        assert_eq!(meta["mosSchema"], SCHEMA);
+        // The payload reads back as an item of this template.
+        let mut item = MosItem::default();
+        assert!(read_payload(meta["mosPayload"].as_str().unwrap(), &mut item));
+        assert_eq!((item.project.as_str(), item.template.as_str()), (p.id.as_str(), t.id.as_str()));
     }
 }

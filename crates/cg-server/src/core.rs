@@ -1,6 +1,7 @@
 //! What Graphics asks the Core of this machine (`STRATA_CORE_URL`): the
 //! sources of the server (`/api/sources`), read in MXL by the Video widget,
-//! and the destinations the channels are sent to (see `crate::dests`).
+//! the destinations the channels are sent to (see `crate::dests`), and the
+//! running orders of its MOS device (see `crate::mos`).
 //! The sources are kept a moment: several pages open do not multiply calls.
 
 use serde::{Deserialize, Serialize};
@@ -148,6 +149,21 @@ impl Core {
         Self::answer(
             path,
             self.agent.get(&url).header(APP_HEADER, app_id()).call(),
+        )
+    }
+
+    /// A GET the Core may hold (a long poll), `wait` at most.
+    pub fn get_waiting(&self, path: &str, wait: Duration) -> Result<Value, String> {
+        let url = format!("{}{path}", self.base);
+        Self::answer(
+            path,
+            self.agent
+                .get(&url)
+                .header(APP_HEADER, app_id())
+                .config()
+                .timeout_global(Some(wait))
+                .build()
+                .call(),
         )
     }
 

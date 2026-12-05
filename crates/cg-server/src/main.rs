@@ -248,8 +248,9 @@ pub async fn serve(
             .set_live(shared.inputs.clone());
         let channels = engine::start(&shared);
         let engine = vec![
-            tokio::spawn(mos::serve(shared.clone())),
-            // The state of the newsroom's items, sent back to it.
+            // The running orders of the Core's MOS device, in the projects.
+            tokio::spawn(mos::run(shared.clone())),
+            // The state of the newsroom's items, sent back through the Core.
             tokio::spawn(mos::report(shared.clone())),
             tokio::spawn(datasources::run(shared.clone())),
             // The cameras' values in their data sources.
@@ -300,7 +301,12 @@ pub async fn serve(
         let stop = state::until_true(stop_rx.clone());
         let cycle = shared.clone();
         // HTML5 output pages read a few routes under `/output/_/` (guard::public_read).
+        // The HTML5 MOS plugin, a few under `/mos/_/` with its API key (guard::plugin_read).
         let app = tower::ServiceBuilder::new()
+            .layer(axum::middleware::from_fn_with_state(
+                shared.clone(),
+                guard::mos_plugin,
+            ))
             .map_request(|mut req: axum::http::Request<axum::body::Body>| {
                 guard::public_read(&mut req);
                 req

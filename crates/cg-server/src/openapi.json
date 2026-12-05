@@ -1764,6 +1764,7 @@
      "Newsroom (MOS)"
     ],
     "summary": "MOS ID and schema for plugins",
+    "description": "The MOS device is Strata Core: `mosId` is its MOS ID (empty until the Core has answered), `projectId` the project of the running orders (empty: automatic). Running orders become project playlists `mos-<roID>`; items whose payload is `<strata project=… template=… zone=…><field key=…>…</field></strata>` (schema https://stratagraphics.io/mos/v1) become rundown items. The HTML5 plugin `/mos/plugin?key=pcg_…` reads this through the Core's relay as `/mos/_/api/mos/info`.",
     "responses": {
      "200": {
       "description": "OK",
@@ -1788,20 +1789,6 @@
         }
        }
       }
-     }
-    }
-   }
-  },
-  "/api/mos/status": {
-   "get": {
-    "tags": [
-     "Newsroom (MOS)"
-    ],
-    "summary": "MOS device status and running orders",
-    "description": "The MOS 2.8 device itself listens on TCP (default 10540 / 10541, XML in UTF-16). Running orders become project playlists `mos-<roID>`; items whose payload is `<strata project=… template=… zone=…><field key=…>…</field></strata>` (schema https://stratagraphics.io/mos/v1) become rundown items.\n\n**Rights:** admin.",
-    "responses": {
-     "200": {
-      "description": "OK"
      }
     }
    }
