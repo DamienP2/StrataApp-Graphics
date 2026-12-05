@@ -3412,8 +3412,8 @@ struct WsQuery {
 /// What a socket may see.
 struct Viewer {
     user: Option<User>,
-    /// What the user logged in with, looked at again before each command (a
-    /// disabled account, a changed password or role takes effect at once).
+    /// The API key of an automation, looked at again before each command (a
+    /// deleted key takes effect at once); None for someone the Core let in.
     token: Option<String>,
     /// Output pages follow one channel.
     channel: Option<String>,
@@ -3458,12 +3458,14 @@ async fn ws_upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
+    // Through the Core, the person is who its headers say: no key to look at again.
+    let by_core = User::from_headers(&headers).is_some();
     let (token, station) = {
         let (mut parts, _) = axum::http::Request::new(()).into_parts();
         parts.uri = uri;
         parts.headers = headers;
         (
-            auth::token_from(&parts),
+            auth::token_from(&parts).filter(|_| !by_core),
             crate::stations::secret_from(&parts),
         )
     };
@@ -3733,7 +3735,11 @@ async fn ws_session_on(s: &Shared, socket: WebSocket, viewer: &Viewer, socket_id
                 Some(Ok(Message::Text(text))) => {
                     let reply = match serde_json::from_str::<ClientMessage>(&text) {
                         Ok(ClientMessage::Command { channel_id, command, buses }) => {
-                            let now = viewer.token.as_deref().and_then(|t| s.auth.user_for_token(t));
+                            // An API key is looked at again; someone the Core let in is who the Core said.
+                            let now = match viewer.token.as_deref() {
+                                Some(t) => s.auth.user_for_token(t),
+                                None => viewer.user.clone(),
+                            };
                             if viewer.user.is_some() && now.is_none() {
                                 // Logged out meanwhile (account disabled, new password).
                                 let _ = send(&mut tx, &Event::Error { message: "login required".into() }).await;
