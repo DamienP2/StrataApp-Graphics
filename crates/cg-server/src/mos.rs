@@ -53,6 +53,10 @@ pub struct MosItem {
     /// out by hand; none = as the template says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<f64>,
+    /// The playlist the newsroom puts it in (`playlist` of our payload, « A01 TITRES ») ; empty:
+    /// the running order's own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub playlist: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -106,6 +110,7 @@ fn read_payload(xml: &str, item: &mut MosItem) -> bool {
         .attribute("hold")
         .and_then(|v| v.trim().parse::<f64>().ok())
         .filter(|v| v.is_finite() && *v >= 0.0);
+    item.playlist = p.attribute("playlist").unwrap_or("").trim().chars().take(120).collect();
     for f in p.children().filter(|c| c.has_tag_name("field")) {
         if let Some(k) = f.attribute("key") {
             item.data
@@ -272,30 +277,58 @@ pub fn apply_to_project(p: &mut Project, ro: &RunningOrder) -> usize {
     } else {
         ro.slug.clone()
     };
-    match p.playlists.iter_mut().find(|x| x.id == pl) {
-        Some(x) => x.name = name,
-        None => p.playlists.push(cg_core::Playlist {
-            id: pl.clone(),
-            name,
-            auto_next: Default::default(),
-            looping: Default::default(),
-            outputs: Default::default(),
-            owner: String::new(),
-        }),
-    }
-    // Keep the position of the running order's items in the rundown.
-    let at = p
-        .rundown
-        .iter()
-        .position(|r| r.playlist == pl)
-        .unwrap_or(p.rundown.len());
-    p.rundown.retain(|r| r.playlist != pl);
-    let at = at.min(p.rundown.len());
-    let items: Vec<RundownItem> = ro
+    let items_of: Vec<(&Story, &MosItem)> = ro
         .stories
         .iter()
         .flat_map(|s| s.items.iter().map(move |i| (s, i)))
         .filter(|(_, i)| p.template(&i.template).is_some())
+        .collect();
+    // The pages the newsroom asked for (one playlist each, in their order).
+    let mut pages: Vec<&str> = Vec::new();
+    for (_, i) in &items_of {
+        if !i.playlist.is_empty() && !pages.contains(&i.playlist.as_str()) {
+            pages.push(&i.playlist);
+        }
+    }
+    let main_needed = pages.is_empty() || items_of.iter().any(|(_, i)| i.playlist.is_empty());
+    let page_id = |page: &str| format!("{pl}-p{:08x}", fnv(page));
+    let ours = |id: &str| id == pl || is_page_of(id, &pl);
+    // The settings of the running order's playlist go to its pages.
+    let model = p.playlists.iter().find(|x| x.id == pl).cloned();
+    let at_pl = p.playlists.iter().position(|x| ours(&x.id));
+    let mut wanted: Vec<cg_core::Playlist> = Vec::new();
+    let keep = |id: &str, name: String, p: &Project| -> cg_core::Playlist {
+        match p.playlists.iter().find(|x| x.id == id) {
+            Some(x) => cg_core::Playlist { name, ..x.clone() },
+            None => cg_core::Playlist {
+                id: id.to_string(),
+                name,
+                auto_next: model.as_ref().map(|m| m.auto_next).unwrap_or_default(),
+                looping: Default::default(),
+                outputs: model.as_ref().map(|m| m.outputs.clone()).unwrap_or_default(),
+                owner: String::new(),
+            },
+        }
+    };
+    if main_needed {
+        wanted.push(keep(&pl, name.clone(), p));
+    }
+    for page in &pages {
+        wanted.push(keep(&page_id(page), format!("{name} · {page}"), p));
+    }
+    p.playlists.retain(|x| !ours(&x.id));
+    let at_pl = at_pl.unwrap_or(p.playlists.len()).min(p.playlists.len());
+    p.playlists.splice(at_pl..at_pl, wanted);
+    // Keep the position of the running order's items in the rundown.
+    let at = p
+        .rundown
+        .iter()
+        .position(|r| ours(&r.playlist))
+        .unwrap_or(p.rundown.len());
+    p.rundown.retain(|r| !ours(&r.playlist));
+    let at = at.min(p.rundown.len());
+    let items: Vec<RundownItem> = items_of
+        .into_iter()
         .map(|(s, i)| RundownItem {
             read: Default::default(),
             id: rundown_id(ro, s, i),
@@ -306,7 +339,11 @@ pub fn apply_to_project(p: &mut Project, ro: &RunningOrder) -> usize {
             },
             template_id: i.template.clone(),
             zone: i.zone.clone(),
-            playlist: pl.clone(),
+            playlist: if i.playlist.is_empty() {
+                pl.clone()
+            } else {
+                page_id(&i.playlist)
+            },
             layer: 0,
             data: i.data.clone(),
             auto_secs: Default::default(),
@@ -318,13 +355,28 @@ pub fn apply_to_project(p: &mut Project, ro: &RunningOrder) -> usize {
     let n = items.len();
     p.rundown.splice(at..at, items);
     p.ensure_zones();
+    p.ensure_playlists();
     n
+}
+
+/// FNV-1a: stable across versions and machines.
+fn fnv(s: &str) -> u32 {
+    s.bytes()
+        .fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193))
+}
+
+/// A page's playlist of the running order whose playlist is `pl`.
+fn is_page_of(id: &str, pl: &str) -> bool {
+    id.strip_prefix(pl)
+        .and_then(|x| x.strip_prefix("-p"))
+        .is_some_and(|h| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 pub fn remove_from_project(p: &mut Project, ro_id: &str) {
     let ids = [playlist_id(ro_id), legacy_playlist_id(ro_id)];
-    p.rundown.retain(|r| !ids.contains(&r.playlist));
-    p.playlists.retain(|x| !ids.contains(&x.id));
+    let ours = |id: &str| ids.iter().any(|pl| id == pl || is_page_of(id, pl));
+    p.rundown.retain(|r| !ours(&r.playlist));
+    p.playlists.retain(|x| !ours(&x.id));
     p.ensure_playlists();
 }
 
@@ -977,6 +1029,30 @@ mod tests {
         remove_from_project(&mut p, "RO-1");
         assert!(!p.rundown.iter().any(|r| r.playlist == "mos-RO-1"));
         assert!(!p.playlists.iter().any(|x| x.id == "mos-RO-1"));
+    }
+
+    #[test]
+    fn one_playlist_per_page() {
+        let f = feed();
+        let device = f.mos_id.clone();
+        let mut ro = f.running_orders.into_iter().next().unwrap().into_model(&device);
+        ro.stories[0].items[0].playlist = "A01 TITRES".into();
+        ro.stories[1].items[0].playlist = "A02 SPORT".into();
+        let mut p = cg_core::sample::demo_project();
+        assert_eq!(apply_to_project(&mut p, &ro), 2);
+        let names: Vec<&str> = p.playlists.iter().filter(|x| x.id.starts_with("mos-RO-1")).map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["Evening news · A01 TITRES", "Evening news · A02 SPORT"]);
+        assert!(p.rundown.iter().all(|r| r.playlist != "mos-RO-1"));
+        // Back to one playlist.
+        for s in ro.stories.iter_mut() {
+            for i in s.items.iter_mut() {
+                i.playlist.clear();
+            }
+        }
+        apply_to_project(&mut p, &ro);
+        assert_eq!(p.playlists.iter().filter(|x| x.id.starts_with("mos-RO-1")).count(), 1);
+        remove_from_project(&mut p, "RO-1");
+        assert!(!p.playlists.iter().any(|x| x.id.starts_with("mos-RO-1")));
     }
 
     #[test]
