@@ -20,7 +20,7 @@ import { t } from '../i18n';
  *
  * URL: <Graphics' address in Strata Core>/mos/plugin?key=pcg_… (API key of
  * an operator account: the plugin cannot use a session inside another
- * application). It reads the API by `/mos/_/…` (publicPage.ts). The MOS
+ * application). Inside Strata Newsroom (same Core), no key: the session. It reads the API by `/mos/_/…` (publicPage.ts). The MOS
  * device is Strata Core: `mosId` is its MOS ID.
  */
 
@@ -130,7 +130,7 @@ export function MosPlugin() {
         setProjects(ps);
         setProjectId((cur) => cur || (ps.some((p) => p.id === i.projectId) ? i.projectId : (ps[0]?.id ?? '')));
       })
-      .catch((e) => setError(key ? t('Cannot reach Strata: {error}', { error: (e as Error).message }) : t('Add ?key=pcg_… (an API key) to the plugin URL.')));
+      .catch((e) => setError(key || (e as { status?: number }).status !== 401 ? t('Cannot reach Strata: {error}', { error: (e as Error).message }) : t('Add ?key=pcg_… (an API key) to the plugin URL.')));
     // Editing an existing item: the newsroom system sends it to us.
     const onMessage = (ev: MessageEvent) => {
       if (typeof ev.data !== 'string' || !ev.data.includes('ncsItem')) return;
