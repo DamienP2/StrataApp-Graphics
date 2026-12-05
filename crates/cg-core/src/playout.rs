@@ -2233,14 +2233,20 @@ impl ChannelState {
             };
             // On air with an automatic out: goes out once held long enough.
             let on_air = item.phase == Phase::Holding && item.frame >= t.hold_frame() - 1e-6;
-            let auto_out = t
-                .markers
-                .iter()
-                .find(|m| m.kind == MarkerKind::Out)
-                .and_then(|m| match m.resume {
+            // The rundown item's own hold first (0: out by hand), else the Out marker's.
+            let own = item
+                .rundown_id
+                .as_deref()
+                .and_then(|id| project.rundown.iter().find(|r| r.id == id))
+                .and_then(|r| r.out_secs);
+            let auto_out = match own {
+                Some(s) if s > 0.0 => Some(s * fps),
+                Some(_) => None,
+                None => t.markers.iter().find(|m| m.kind == MarkerKind::Out).and_then(|m| match m.resume {
                     Resume::After { seconds } => Some(seconds.max(0.0) * fps),
                     _ => None,
-                });
+                }),
+            };
             if on_air {
                 if auto_out.is_some_and(|a| item.held >= a) {
                     if !begin_out(project, item) {
@@ -3336,6 +3342,7 @@ mod tests {
             auto_secs: secs,
             hold,
             named: false,
+            out_secs: None,
         };
         p.rundown = vec![
             item("a", "t", Some(1.0), false),
@@ -5014,6 +5021,7 @@ mod tests {
             auto_secs: Some(0.0),
             hold: false,
             named: false,
+            out_secs: None,
         };
         p.rundown = vec![item("a"), item("b")];
         // No pause before the on-air point.
@@ -5067,6 +5075,7 @@ mod tests {
             auto_secs: None,
             hold: false,
             named: false,
+            out_secs: None,
         };
         p.rundown = vec![
             item("a", "t", "pl"),
@@ -5172,6 +5181,7 @@ mod tests {
             auto_secs: None,
             hold: false,
             named: false,
+            out_secs: None,
         };
         p.rundown = vec![
             item("a", "t", "pl"),

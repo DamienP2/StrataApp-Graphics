@@ -38,7 +38,6 @@ const KIND: Record<Kind, { label: string; color: string; icon: typeof Play }> = 
   core: { label: 'Core', color: KIND_COLOR.core, icon: RadioTower },
 };
 
-const DEST_KINDS: DestKind[] = ['core', 'html5'];
 /** An output of its own (an « Écran plateau »): its colour on the canvas. */
 const OUTPUT_COLOR = KIND_COLOR.output;
 
@@ -544,22 +543,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   const selPic = sel.startsWith('pic:') ? pics.find((p) => `pic:${p.id}` === sel) : undefined;
   const takenIds = () => new Set(allDests.map((d) => d.value.id));
 
-  /** A new destination: the Core's opens its modal, a web page is added at once. */
-  const addDest = (kind: DestKind, picture: string, at?: { x: number; y: number }) => {
-    if (kind === 'core') {
-      coreDests.reload();
-      setCoreModal({ picture, at });
-      return;
-    }
-    const id = freeId('html5');
-    editCh((c, all) => {
-      const p = pictures(c).find((x) => x.id === picture) ?? pictures(c)[0];
-      // "": not wired to any format (the user draws the wire).
-      (outputsOf(c, picture ? p.id : '').html5 ??= []).push({ id, name: t('Web page'), path: defaultPath(all, c, picture ? p : undefined), background: '' });
-    });
-    placeAt(id, at);
-    setSel(id);
-  };
   const freeId = (kind: DestKind) => {
     const taken = takenIds();
     let k = 1;
@@ -567,8 +550,8 @@ export function Outputs({ mode }: { mode: Mode }) {
     return `${kind}-${k}`;
   };
   /** The modal's choice: a new destination of the Core. */
-  const saveCore = (v: Omit<CoreOutput, 'id'>) => {
-    const m = coreModal;
+  const saveCore = (v: Omit<CoreOutput, 'id'>, to = coreModal) => {
+    const m = to;
     if (!m) return;
     setCoreModal(null);
     const id = freeId('core');
@@ -844,15 +827,24 @@ export function Outputs({ mode }: { mode: Mode }) {
         </>
       );
     }
-    if (f === 'dest')
-      return DEST_KINDS.map((k) => {
-        const Icon = KIND[k].icon;
+    if (f === 'dest') {
+      // The destinations of the Core still free: sent to by no output here, and fed by nothing else.
+      const used = usedCore();
+      const free = (coreDests.list ?? []).filter((d) => !used.has(d.id) && !d.source);
+      if (!free.length)
         return (
-          <button key={k} onClick={() => addRun(() => addDest(k, addMenu?.picture ?? '', at))}>
-            <Icon size={14} color={KIND[k].color} /> {t(KIND[k].label)}
+          <button className="unavailable" disabled>
+            {coreDests.error ? t('Strata Core unreachable') : t('No free destination')}
           </button>
         );
-      });
+      const Icon = KIND.core.icon;
+      return free.map((d) => (
+        <button key={d.id} onClick={() => addRun(() => saveCore({ destination: d.id, name: d.name, key: d.alpha === true, enabled: true }, { picture: addMenu?.picture ?? '', at }))}>
+          <Icon size={14} color={KIND.core.color} /> {d.name}
+          <span className="oc-add-hint">{coreKindLabel(d.kind)}</span>
+        </button>
+      ));
+    }
     return null;
   };
   /** The « + » after a node's output: what follows it, wired to it. */

@@ -496,6 +496,7 @@ export const operator: Record<string, string> = {
   Destination: 'Destination',
   'Core destination': 'Destination du Core',
   'Strata Core unreachable': 'Strata Core injoignable',
+  'No free destination': 'Aucune destination libre',
   'Not in the Core': 'Absente du Core',
   'No source': 'Aucune source',
   Disconnected: 'Déconnectée',

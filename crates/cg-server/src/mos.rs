@@ -49,6 +49,10 @@ pub struct MosItem {
     pub template: String,
     pub zone: String,
     pub data: BTreeMap<String, String>,
+    /// Seconds on air before the automatic out (`hold` of our payload); 0 =
+    /// out by hand; none = as the template says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -98,6 +102,10 @@ fn read_payload(xml: &str, item: &mut MosItem) -> bool {
     item.project = p.attribute("project").unwrap_or("").into();
     item.template = p.attribute("template").unwrap_or("").into();
     item.zone = p.attribute("zone").unwrap_or("").into();
+    item.hold = p
+        .attribute("hold")
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0);
     for f in p.children().filter(|c| c.has_tag_name("field")) {
         if let Some(k) = f.attribute("key") {
             item.data
@@ -304,6 +312,7 @@ pub fn apply_to_project(p: &mut Project, ro: &RunningOrder) -> usize {
             auto_secs: Default::default(),
             hold: Default::default(),
             named: false,
+            out_secs: i.hold,
         })
         .collect();
     let n = items.len();
@@ -357,6 +366,25 @@ pub fn objects(projects: &[Arc<Project>]) -> Value {
                     )
                 })
                 .collect();
+            // Its timing: the in animation, the out animation, and the hold before an
+            // automatic out (none: out by hand).
+            let fps = p.frame_rate.as_f64().max(1.0);
+            let on_air = t.hold_frame();
+            let hold = t
+                .markers
+                .iter()
+                .find(|m| m.kind == cg_core::MarkerKind::Out)
+                .and_then(|m| match m.resume {
+                    cg_core::Resume::After { seconds } => Some(seconds.max(0.0)),
+                    _ => None,
+                })
+                .map(|h| format!(" hold=\"{h:.2}\""))
+                .unwrap_or_default();
+            let timing = format!(
+                " in=\"{:.2}\" out=\"{:.2}\"{hold}",
+                on_air / fps,
+                (t.duration - on_air).max(0.0) / fps
+            );
             out.push(json!({
                 "objID": format!("{OBJ_PREFIX}{}/{}", p.id, t.id),
                 "objSlug": format!("{} — {}", p.name, t.name),
@@ -369,7 +397,7 @@ pub fn objects(projects: &[Arc<Project>]) -> Value {
                 "mosExternalMetadata": [{
                     "mosSchema": SCHEMA,
                     "mosPayload": format!(
-                        "<strata project=\"{}\" template=\"{}\" zone=\"{}\">{}</strata>",
+                        "<strata project=\"{}\" template=\"{}\" zone=\"{}\"{timing}>{}</strata>",
                         esc(&p.id),
                         esc(&t.id),
                         esc(&t.zone),

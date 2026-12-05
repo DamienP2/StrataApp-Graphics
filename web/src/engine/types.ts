@@ -606,6 +606,8 @@ export interface RundownItem {
   hold?: boolean;
   /** Renamed by hand: its name no longer follows its first text. */
   named?: boolean;
+  /** Seconds on air before it goes out by itself (0: by hand; none: as the template says). */
+  outSecs?: number;
 }
 
 /** `live`: on take and on every change of the source; `take`: once, on take; `manual`: when the operator asks. */

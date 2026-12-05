@@ -2187,6 +2187,11 @@ pub struct RundownItem {
     /// Renamed by hand: its name no longer follows its first text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub named: bool,
+    /// Seconds on air before it goes out by itself, counted from the end of
+    /// its in animation; 0 = the operator takes it out; none = as the
+    /// template's Out marker says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_secs: Option<f64>,
 }
 
 /// When a rundown item reads its data sources.

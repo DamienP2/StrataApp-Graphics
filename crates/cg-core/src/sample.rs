@@ -1135,6 +1135,7 @@ fn demo_project_layers() -> Project {
                 auto_secs: Default::default(),
                 hold: Default::default(),
                 named: false,
+                out_secs: None,
             },
             RundownItem {
                 read: Default::default(),
@@ -1151,6 +1152,7 @@ fn demo_project_layers() -> Project {
                 auto_secs: Default::default(),
                 hold: Default::default(),
                 named: false,
+                out_secs: None,
             },
             RundownItem {
                 read: Default::default(),
@@ -1164,6 +1166,7 @@ fn demo_project_layers() -> Project {
                 auto_secs: Default::default(),
                 hold: Default::default(),
                 named: false,
+                out_secs: None,
             },
             RundownItem {
                 read: Default::default(),
@@ -1177,6 +1180,7 @@ fn demo_project_layers() -> Project {
                 auto_secs: Default::default(),
                 hold: Default::default(),
                 named: false,
+                out_secs: None,
             },
             RundownItem {
                 read: Default::default(),
@@ -1190,6 +1194,7 @@ fn demo_project_layers() -> Project {
                 auto_secs: Default::default(),
                 hold: Default::default(),
                 named: false,
+                out_secs: None,
             },
             RundownItem {
                 read: Default::default(),
@@ -1203,6 +1208,7 @@ fn demo_project_layers() -> Project {
                 auto_secs: Default::default(),
                 hold: Default::default(),
                 named: false,
+                out_secs: None,
             },
             RundownItem {
                 read: Default::default(),
@@ -1216,6 +1222,7 @@ fn demo_project_layers() -> Project {
                 auto_secs: Default::default(),
                 hold: Default::default(),
                 named: false,
+                out_secs: None,
             },
             RundownItem {
                 read: Default::default(),
@@ -1229,6 +1236,7 @@ fn demo_project_layers() -> Project {
                 auto_secs: Default::default(),
                 hold: Default::default(),
                 named: false,
+                out_secs: None,
             },
             RundownItem {
                 read: Default::default(),
@@ -1242,6 +1250,7 @@ fn demo_project_layers() -> Project {
                 auto_secs: Default::default(),
                 hold: Default::default(),
                 named: false,
+                out_secs: None,
             },
         ],
     }
