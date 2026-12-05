@@ -112,31 +112,6 @@ export const lessons: Lesson[] = [
     ],
   },
   {
-    id: 'admin.video.inputs',
-    cat: 'admin',
-    chapter: 'video',
-    title: { fr: 'Entrées vidéo', en: 'Video inputs' },
-    setup: { kind: 'page', path: '/inputs' },
-    steps: [
-      {
-        say: { fr: 'Une caméra, un flux sous les graphiques. Cliquez Ajouter une entrée.', en: 'A camera, a stream under the graphics. Click Add an input.' },
-        at: '.oc-tool',
-        done: dirty,
-      },
-      {
-        say: { fr: 'Type : SRT, NDI, SDI… Ouvrez la liste.', en: 'Type: SRT, NDI, SDI… Open the list.' },
-        at: () => shown(`.oc-inspector .dd-btn[title="${t('Type')}"]`),
-        done: () => !!shown('.dd-list'),
-      },
-      {
-        say: { fr: 'Choisissez un type, ou Échap.', en: 'Choose a type, or Esc.' },
-        at: '.dd-list',
-        done: () => !shown('.dd-list'),
-      },
-      discardStep,
-    ],
-  },
-  {
     id: 'admin.video.decklink',
     cat: 'admin',
     chapter: 'video',

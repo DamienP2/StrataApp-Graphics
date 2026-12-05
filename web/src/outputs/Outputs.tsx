@@ -3,11 +3,10 @@ import { NumberField } from '../ui/fields';
 import { Dropdown } from '../ui/Dropdown';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, can, useApp, useChanged } from '../store';
+import { api, can, coreSettingsUrl, useApp, useChanged } from '../store';
 import { KIND_COLOR, VIDEO_FORMATS, emptyOutputs, slateStyleOf, videoFormatIndex, type ChannelConfig, type CoreDestination, type CoreOutput, type CoreSource, type Html5Output, type InputConfig, type OutputState, type OutputsConfig, type ServerConfig, type SlateStyle, type SystemInfo } from './types';
 import { coreKindLabel, useCoreDestinations, useCoreSources, type CoreList } from './core';
 import { AssetLibrary } from '../designer/AssetPicker';
-import { navigate } from '../router';
 import { ResizeCorner, useCanvasView } from '../ui/canvasView';
 import { autoLayout, measureNodes } from '../ui/autoLayout';
 import { confirmDialog, promptDialog } from '../ui/dialogs';
@@ -1256,9 +1255,9 @@ export function Outputs({ mode }: { mode: Mode }) {
                               </div>
                             );
                           })()}
-                          <button type="button" className="btn small oc-hw-edit" onClick={() => navigate('/inputs')}>
-                            <Pencil size={13} /> {t('Edit in Inputs')}
-                          </button>
+                          <a className="btn small oc-hw-edit" href={coreSettingsUrl('acces')} target="_top">
+                            <Pencil size={13} /> {t('Sources in Strata Core')}
+                          </a>
                         </>
                       );
                     })()}

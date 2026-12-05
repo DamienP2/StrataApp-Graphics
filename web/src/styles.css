@@ -23419,3 +23419,5 @@ textarea.tx-grow {
 .gx-rail .spacer { flex: 1; }
 .gx-rail-sep { width: 24px; height: 1px; background: var(--line); margin: 4px 0; }
 .gx-rail .gx-out { position: absolute; right: 4px; top: 4px; color: var(--accent-2); }
+/* Inside the Core's settings (Graphics › Output streams): the editor fills the frame. */
+.app.embed > .vs-page { flex: 1; min-height: 0; }

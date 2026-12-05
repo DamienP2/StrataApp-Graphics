@@ -65,6 +65,16 @@ export interface AuthState {
 }
 
 /** The Core's address, with `?logout=1` (the Core closes its session) or as it is. */
+/** Graphics' settings in the Core (Strata Core › Applications › Graphics), or one of their tabs. */
+export function coreSettingsUrl(tab = ''): string {
+  const path = `reglages/applis/graphics${tab ? `/${tab}` : ''}`;
+  try {
+    return new URL(path, new URL(cockpitUrl(), location.href)).toString();
+  } catch {
+    return `/${path}`;
+  }
+}
+
 export function cockpitUrl(logout = false): string {
   const base = useApp.getState().auth?.cockpit || '/';
   if (!logout) return base;

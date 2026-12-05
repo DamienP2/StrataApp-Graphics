@@ -1,4 +1,4 @@
-import { ArrowRightToLine, ArrowUpRight, Ban, Blocks, Crosshair, MessagesSquare, Database, FolderOpen, Library as LibraryIcon, MonitorPlay, PenTool, Radio, Settings, Workflow } from 'lucide-react';
+import { ArrowUpRight, Ban, Blocks, Crosshair, MessagesSquare, Database, FolderOpen, Library as LibraryIcon, PenTool, Radio, Settings, Workflow } from 'lucide-react';
 import { Brand } from './ui/Brand';
 import { DialogHost } from './ui/dialogs';
 import { lazy, Suspense, useEffect, useState } from 'react';
@@ -8,7 +8,7 @@ import { Output } from './output/Output';
 import { t, tc, useLang } from './i18n';
 import { Projects } from './pages/Projects';
 import { navigate, parseRoute, projectPath, type ProjectPage, type Route } from './router';
-import { can, cockpitUrl, useApp } from './store';
+import { can, cockpitUrl, coreSettingsUrl, useApp } from './store';
 import { StatusPill } from './ui/StatusPill';
 import { UserMenu } from './ui/UserMenu';
 import { ShortcutsOverlay } from './operator/ShortcutsOverlay';
@@ -59,14 +59,9 @@ function useRoute(): Route {
   return route;
 }
 
-/** Graphics' settings in the Core (Strata Core › Applications › Graphics). */
-function coreSettingsUrl(): string {
-  try {
-    return new URL('reglages/applis/graphics', new URL(cockpitUrl(), location.href)).toString();
-  } catch {
-    return '/reglages/applis/graphics';
-  }
-}
+
+/** Inside the Core's settings (Graphics › Output streams): the page alone. */
+const embedded = () => new URLSearchParams(location.search).get('embed') === '1';
 
 /** While a page's code loads. */
 const pageLoading = () => <div className="loading">{t('Loading…')}</div>;
@@ -111,6 +106,11 @@ function Studio({ route }: { route: Exclude<Route, { page: 'output' | 'mosPlugin
   useEffect(() => {
     if (!user) return;
     if ((route.page === 'outputs' || route.page === 'inputs' || route.page === 'tracking') && !can.admin(user)) return navigate('/projects', true);
+    // The sources are chosen in the Core (Graphics › Access).
+    if (route.page === 'inputs') {
+      location.href = coreSettingsUrl('acces');
+      return;
+    }
     if (route.page === 'legacyDesigner') {
       const id = route.projectId ?? recall(LAST_PROJECT) ?? projects[0]?.id;
       if (id) navigate(projectPath(id, 'designer'), true);
@@ -139,6 +139,16 @@ function Studio({ route }: { route: Exclude<Route, { page: 'output' | 'mosPlugin
     );
   if (prefsOf !== user.id) return <div className="loading">{t('Connecting…')}</div>;
 
+  if (route.page === 'outputs' && embedded())
+    return (
+      <div className="app embed" key={lang}>
+        <Suspense fallback={pageLoading()}>
+          <Outputs mode="outputs" />
+        </Suspense>
+        <DialogHost />
+        <Toasts quiet={false} />
+      </div>
+    );
   return (
     <div className="app" key={lang}>
       {route.page === 'project' ? <ProjectShell route={route} /> : route.page === 'legacyDesigner' || route.page === 'legacyOperator' ? <div className="loading">{t('Opening…')}</div> : <Home route={route} />}
@@ -201,8 +211,6 @@ function MainRail({ current }: { current: Route['page'] }) {
       {can.admin(user) && (
         <>
           <span className="gx-rail-sep" />
-          {tab('outputs', '/outputs', MonitorPlay, t('Output streams'))}
-          {tab('inputs', '/inputs', ArrowRightToLine, t('Video inputs'))}
           {tab('tracking', '/tracking', Crosshair, tc('page', 'Camera tracking'))}
         </>
       )}

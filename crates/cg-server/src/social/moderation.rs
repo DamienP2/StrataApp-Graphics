@@ -1848,6 +1848,7 @@ mod tests {
             config: arc_swap::ArcSwap::from_pointee(config),
             started_at: std::time::SystemTime::now(),
             restart: Default::default(),
+            access_changed: Default::default(),
             closing: tokio::sync::watch::channel(false).0,
             presence: Default::default(),
             schedule: crate::schedule::Schedule::load(dir),

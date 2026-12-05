@@ -2969,6 +2969,8 @@ async fn put_system_config(
     Json(mut cfg): Json<ServerConfig>,
 ) -> ApiResult<StatusCode> {
     require(me.is_admin())?;
+    // The video inputs are the sources the Core gives (its Access tab), whatever the page sent.
+    crate::access::apply_known(&mut cfg);
     cfg.normalize();
     cfg.validate().map_err(bad)?;
     // The projects on air are not settings (they change at once): kept as

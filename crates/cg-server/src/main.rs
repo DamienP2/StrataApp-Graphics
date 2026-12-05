@@ -1,3 +1,4 @@
+mod access;
 mod ae_import;
 mod antenna;
 mod api;
@@ -227,6 +228,7 @@ pub async fn serve(
             config: arc_swap::ArcSwap::from_pointee(config),
             started_at,
             restart: Notify::new(),
+            access_changed: Notify::new(),
             closing,
             presence: Default::default(),
             schedule: schedule::Schedule::load(&data_dir),
@@ -250,6 +252,7 @@ pub async fn serve(
         let engine = vec![
             // The running orders of the Core's MOS device, in the projects.
             tokio::spawn(mos::run(shared.clone())),
+            tokio::spawn(access::run(shared.clone())),
             // The state of the newsroom's items, sent back through the Core.
             tokio::spawn(mos::report(shared.clone())),
             tokio::spawn(datasources::run(shared.clone())),

@@ -94,6 +94,7 @@ async fn mos_channels(State(s): State<Shared>) -> Json<Value> {
 /// each may do now.
 async fn changed(State(s): State<Shared>) -> StatusCode {
     s.auth.everyone_changed();
+    s.access_changed.notify_one();
     StatusCode::NO_CONTENT
 }
 
@@ -111,6 +112,15 @@ fn doc(cfg: &ServerConfig, projects: &[(String, String)], fr: bool) -> Value {
     let mut targets = vec![json!({ "value": "", "label": w(fr, "Automatic", "Automatique") })];
     targets.extend(projects.iter().map(|(id, name)| json!({ "value": id, "label": name })));
     json!({ "sections": [
+        {
+            "id": "sorties",
+            "name": w(fr, "Output streams", "Flux de sorties"),
+            "icon": "cast",
+            // The wiring of the programs, their formats and their outputs: Graphics' own editor,
+            // shown in the Core's tab.
+            "page": "/outputs?embed=1",
+            "cards": [],
+        },
         {
             "id": "general",
             "name": w(fr, "General", "Général"),

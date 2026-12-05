@@ -405,6 +405,8 @@ pub struct AppState {
     pub started_at: SystemTime,
     /// Ask the server loop to rebuild the engine with fresh settings.
     pub restart: Notify,
+    /// The Core said its settings for Graphics changed: the inputs follow its sources.
+    pub access_changed: Notify,
     /// Flips to true when this cycle ends, so long-lived WebSockets close.
     pub closing: watch::Sender<bool>,
     /// Who has the Operator open, on which channel.
