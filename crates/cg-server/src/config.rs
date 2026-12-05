@@ -1,39 +1,27 @@
 //! Server settings editable from the web UI (`<data>/config.json`).
 
 use std::collections::HashSet;
-use std::net::SocketAddr;
 use std::path::Path;
 
 use cg_core::FrameRate;
-use cg_output::ndi::NdiConfig;
-use cg_output::sdi::SdiConfig;
-use cg_output::st2110::St2110Config;
-use cg_output::stream::StreamConfig;
 use cg_render::slate::{Slate, SlateStyle};
 use serde::{Deserialize, Serialize};
-
-use crate::hardware::{FlowDirection, HardwareConfig};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputsConfig {
+    /// Destinations of Strata Core (SDI, ST 2110, NDI, streams) sent this
+    /// picture: its fill, its key and its sound, written in MXL.
     #[serde(default)]
-    pub st2110: Vec<St2110Config>,
-    #[serde(default)]
-    pub sdi: Vec<SdiConfig>,
-    #[serde(default)]
-    pub ndi: Vec<NdiConfig>,
+    pub core: Vec<CoreOutputConfig>,
     /// Web links to the picture (`/output/<channel>/<picture>`).
     #[serde(default)]
     pub html5: Vec<Html5Config>,
-    /// SRT, UDP, RTMP and HLS streams (encoded by ffmpeg).
-    #[serde(default)]
-    pub streams: Vec<StreamConfig>,
 }
 
 impl OutputsConfig {
-    /// Gives every destination an id (`sdi-1`, `ndi-2`…): stable, so loading
-    /// twice gives the same config.
+    /// Gives every destination an id (`core-1`, `html5-2`…): stable, so
+    /// loading twice gives the same config.
     fn ensure_ids(&mut self, taken: &mut HashSet<String>) {
         fn fill(kind: &str, id: &mut String, taken: &mut HashSet<String>) {
             if !id.is_empty() && taken.insert(id.clone()) {
@@ -46,21 +34,12 @@ impl OutputsConfig {
             *id = format!("{kind}-{n}");
             taken.insert(id.clone());
         }
-        self.st2110
+        self.core
             .iter_mut()
-            .for_each(|o| fill("st2110", &mut o.id, taken));
-        self.sdi
-            .iter_mut()
-            .for_each(|o| fill("sdi", &mut o.id, taken));
-        self.ndi
-            .iter_mut()
-            .for_each(|o| fill("ndi", &mut o.id, taken));
+            .for_each(|o| fill("core", &mut o.id, taken));
         self.html5
             .iter_mut()
             .for_each(|o| fill("html5", &mut o.id, taken));
-        self.streams
-            .iter_mut()
-            .for_each(|o| fill("stream", &mut o.id, taken));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -69,14 +48,32 @@ impl OutputsConfig {
 
     /// Ids of the destinations, in order.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.st2110
+        self.core
             .iter()
             .map(|o| o.id.as_str())
-            .chain(self.sdi.iter().map(|o| o.id.as_str()))
-            .chain(self.ndi.iter().map(|o| o.id.as_str()))
             .chain(self.html5.iter().map(|o| o.id.as_str()))
-            .chain(self.streams.iter().map(|o| o.id.as_str()))
     }
+}
+
+/// A destination of Strata Core (`/api/apps/graphics/destinations`) the
+/// picture is sent to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreOutputConfig {
+    #[serde(default)]
+    pub id: String,
+    /// Off: kept, not sent.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Its name in the Core (shown).
+    #[serde(default)]
+    pub name: String,
+    /// Its id in the Core (`ndi:<id>`, `sdi:<card>/<n>`, a stream's id).
+    pub destination: String,
+    /// The key goes with the fill (an SDI pair, an NDI with alpha…), when
+    /// the destination takes one.
+    #[serde(default = "yes")]
+    pub key: bool,
 }
 
 /// A web page playing the picture (browser source, web player…).
@@ -201,8 +198,8 @@ pub struct ChannelConfig {
     pub width: u32,
     pub height: u32,
     pub frame_rate: FrameRate,
-    /// Interlaced SDI (1080i50): `frame_rate` counts fields, one image is
-    /// rendered a field, and the SDI outputs weave two in a row into a frame.
+    /// Interlaced (1080i50): `frame_rate` counts fields, one image is
+    /// rendered a field, and the flows of the Core carry them as fields.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interlaced: bool,
     /// Show project currently loaded on the channel.
@@ -226,9 +223,6 @@ pub struct ChannelConfig {
     /// absorbs a slow frame now and then, at the cost of that much delay.
     #[serde(default = "default_render_ahead")]
     pub render_ahead: u32,
-    /// What the channel clock follows (none: the Hardware page default).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clock: Option<crate::hardware::ClockReference>,
     /// The live input under the graphics (the source wired after the
     /// program in Output streams): the pictures fed through it are the
     /// graphics keyed over it.
@@ -249,10 +243,6 @@ pub struct ChannelConfig {
     /// not started.
     #[serde(default, skip_serializing_if = "OutputsConfig::is_empty")]
     pub unwired: OutputsConfig,
-    /// Audio outputs: where the sounds a Logic plays go (AES67 / ST 2110-30,
-    /// a sound card such as Dante Virtual Soundcard).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub audio: Vec<cg_output::audio::AudioOutConfig>,
 }
 
 fn default_render_ahead() -> u32 {
@@ -334,9 +324,7 @@ impl ChannelConfig {
             slate: String::new(),
             slate_style: None,
             render_ahead: default_render_ahead(),
-            clock: None,
             unwired: OutputsConfig::default(),
-            audio: Vec::new(),
         }
     }
 
@@ -358,25 +346,8 @@ impl ChannelConfig {
             r.outputs.ensure_ids(&mut taken);
         }
         self.unwired.ensure_ids(&mut taken);
-        for a in &mut self.audio {
-            if !a.id.is_empty() && taken.insert(a.id.clone()) {
-                continue;
-            }
-            let mut n = 1;
-            while taken.contains(&format!("audio-{n}")) {
-                n += 1;
-            }
-            a.id = format!("audio-{n}");
-            taken.insert(a.id.clone());
-        }
     }
 
-    /// Every destination list: the pictures', then the unwired ones.
-    fn all_outputs_mut(&mut self) -> impl Iterator<Item = &mut OutputsConfig> {
-        std::iter::once(&mut self.outputs)
-            .chain(self.renditions.iter_mut().map(|r| &mut r.outputs))
-            .chain(std::iter::once(&mut self.unwired))
-    }
 }
 
 /// MOS 2.8 device settings (newsroom systems: Saga, iNews, ENPS, Octopus…).
@@ -479,9 +450,6 @@ pub struct ServerConfig {
     /// Friendly name shown in the UI and the tray app.
     #[serde(default = "default_name")]
     pub name: String,
-    /// Web UI / API listening address. `None` = installer / CLI default.
-    #[serde(default)]
-    pub bind: Option<SocketAddr>,
     /// Let HTML5 output pages (OBS / vMix / CasparCG browser sources) play
     /// without logging in.
     #[serde(default = "yes")]
@@ -494,12 +462,6 @@ pub struct ServerConfig {
     /// Default IANA time zone of clocks ("" = the server's zone).
     #[serde(default)]
     pub timezone: String,
-    /// How the machine keeps its time (NTP), set from Settings › Time.
-    #[serde(default)]
-    pub time: crate::timectl::TimeConfig,
-    /// Path of the NDI runtime library ("" = search the usual places).
-    #[serde(default)]
-    pub ndi_library: String,
     /// Places the channels are sorted by.
     #[serde(default)]
     pub locations: Vec<Location>,
@@ -507,30 +469,15 @@ pub struct ServerConfig {
     pub channels: Vec<ChannelConfig>,
     #[serde(default)]
     pub mos: MosConfig,
-    /// Live video inputs (streams, NDI, SDI) shown by the Video widget.
+    /// Live video inputs (sources of the Core) shown by the Video widget.
     #[serde(default)]
     pub inputs: Vec<crate::inputs::InputConfig>,
-    /// DeckLink cards and ST 2110 flows (Hardware page).
-    #[serde(default)]
-    pub hardware: HardwareConfig,
     /// Control surfaces without HTTP (Bitfocus Buttons over OSC or TCP).
     #[serde(default)]
     pub control: ControlConfig,
-    /// HTTPS and sign-in through the company's directory (SSO).
-    #[serde(default)]
-    pub security: SecurityConfig,
     /// Pre-0.2 single-channel outputs, moved into the first channel on load.
     #[serde(default, skip_serializing)]
     outputs: Option<OutputsConfig>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SecurityConfig {
-    #[serde(default)]
-    pub https: crate::tls::HttpsConfig,
-    #[serde(default)]
-    pub sso: crate::sso::SsoConfig,
 }
 
 fn default_name() -> String {
@@ -545,19 +492,14 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             name: default_name(),
-            bind: None,
             public_outputs: true,
             trusted_origins: Vec::new(),
             timezone: String::new(),
-            time: Default::default(),
-            ndi_library: String::new(),
             locations: Vec::new(),
             channels: Vec::new(),
             mos: MosConfig::default(),
             inputs: Vec::new(),
-            hardware: HardwareConfig::default(),
             control: ControlConfig::default(),
-            security: SecurityConfig::default(),
             outputs: None,
         }
     }
@@ -610,8 +552,6 @@ impl ServerConfig {
     /// Ids for every destination, and a location for the channels of a
     /// config made before locations existed.
     pub fn normalize(&mut self) {
-        self.hardware.sync.migrate();
-        self.time.normalize();
         if self.locations.is_empty() {
             // A config from before the outputs canvas: its channels already
             // had their web page, which is now a destination like the others.
@@ -642,7 +582,6 @@ impl ServerConfig {
                 taken.insert(i.id.clone());
             }
         }
-        self.link_hardware();
         if self.locations.is_empty() {
             self.locations.push(Location {
                 id: "main".into(),
@@ -662,115 +601,6 @@ impl ServerConfig {
                 ch.location = first.clone();
             }
         }
-    }
-
-    /// SDI and ST 2110 destinations and inputs take their settings from
-    /// the Hardware page. Those saved before it declare their card, output
-    /// or flow there from their own settings, so nothing is lost.
-    fn link_hardware(&mut self) {
-        use crate::inputs::InputKind;
-        let hw = &mut self.hardware;
-        hw.ensure_ids();
-        for ch in &mut self.channels {
-            for outputs in ch.all_outputs_mut() {
-                for o in &mut outputs.sdi {
-                    if o.hardware.is_empty() {
-                        hw.adopt_sdi(o);
-                    }
-                    hw.apply_sdi(o);
-                }
-                for o in &mut outputs.st2110 {
-                    if o.hardware.is_empty() {
-                        hw.adopt_st2110(o);
-                    }
-                    hw.apply_st2110(o);
-                }
-            }
-        }
-        for i in &mut self.inputs {
-            match i.kind {
-                InputKind::Sdi => {
-                    if i.hardware.is_empty() {
-                        hw.adopt_sdi_input(i);
-                    }
-                    let def = hw.sdi.inputs.iter().find(|d| d.id == i.hardware);
-                    if let Some((def, card)) = def.and_then(|d| Some((d, hw.card(&d.card)?))) {
-                        i.device = card.device_of(def.connector);
-                    }
-                }
-                InputKind::St2110 => {}
-                _ => i.hardware.clear(),
-            }
-        }
-    }
-
-    /// Destinations and inputs name things the Hardware page declares, each
-    /// used once.
-    fn validate_hardware(&self) -> Result<(), String> {
-        use crate::inputs::InputKind;
-        let hw = &self.hardware;
-        hw.validate()?;
-        let mut used = HashSet::new();
-        for ch in &self.channels {
-            let wired: Vec<_> = ch.pictures().into_iter().map(|p| p.3).collect();
-            for (outputs, running) in wired
-                .into_iter()
-                .map(|o| (o, true))
-                .chain(std::iter::once((&ch.unwired, false)))
-            {
-                for o in &outputs.sdi {
-                    if !hw.sdi.outputs.iter().any(|d| d.id == o.hardware) {
-                        return Err(format!(
-                            "output `{}`: choose one of the SDI outputs defined in Hardware",
-                            o.name
-                        ));
-                    }
-                    if running && o.enabled && !used.insert(o.hardware.as_str()) {
-                        return Err(format!(
-                            "an SDI output of Hardware is used by two destinations (`{}`)",
-                            o.name
-                        ));
-                    }
-                }
-                for o in &outputs.st2110 {
-                    let ok = hw
-                        .st2110
-                        .flows
-                        .iter()
-                        .any(|f| f.id == o.hardware && f.direction == FlowDirection::Output);
-                    if !ok {
-                        return Err(format!(
-                            "output `{}`: choose one of the ST 2110 output flows defined in Hardware",
-                            o.name
-                        ));
-                    }
-                    if running && o.enabled && !used.insert(o.hardware.as_str()) {
-                        return Err(format!(
-                            "an ST 2110 flow of Hardware is used by two destinations (`{}`)",
-                            o.name
-                        ));
-                    }
-                }
-            }
-        }
-        for i in &self.inputs {
-            let ok = match i.kind {
-                InputKind::Sdi => hw.sdi.inputs.iter().any(|d| d.id == i.hardware),
-                InputKind::St2110 => hw
-                    .st2110
-                    .flows
-                    .iter()
-                    .any(|f| f.id == i.hardware && f.direction == FlowDirection::Input),
-                _ => true,
-            };
-            if !ok {
-                return Err(format!(
-                    "input `{}`: choose one of the inputs defined in Hardware",
-                    i.name
-                ));
-            }
-        }
-        Ok(())
     }
 
     pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
@@ -836,10 +666,6 @@ impl ServerConfig {
         if self.name.trim().is_empty() {
             return Err("the server name cannot be empty".into());
         }
-        if self.bind.is_some_and(|b| b.port() == 0) {
-            return Err("port 0 is not allowed".into());
-        }
-        self.time.validate()?;
         if !self.timezone.trim().is_empty()
             && jiff::tz::TimeZone::get(self.timezone.trim()).is_err()
         {
@@ -868,8 +694,6 @@ impl ServerConfig {
                 return Err("every location needs a name".into());
             }
         }
-        self.validate_hardware()?;
-        let mut ndi_names = HashSet::new();
         let mut paths = HashSet::new();
         for ch in &self.channels {
             for (_, o) in ch.all_html5() {
@@ -933,65 +757,25 @@ impl ServerConfig {
                         return Err(format!("channel `{}`: output ids must be unique", ch.name));
                     }
                 }
-                for o in &outputs.ndi {
-                    if o.name.trim().is_empty() {
-                        return Err("every NDI output needs a name".into());
-                    }
-                    if !ndi_names.insert(o.name.trim().to_lowercase()) {
-                        return Err(format!("NDI name already used: `{}`", o.name.trim()));
+                for o in &outputs.core {
+                    if o.destination.trim().is_empty() {
+                        return Err(format!(
+                            "channel `{}`: choose a destination of the Core",
+                            ch.name
+                        ));
                     }
                 }
             }
-            let mut names = HashSet::new();
+            // A destination of the Core takes one picture at a time.
+            let mut dests = HashSet::new();
             for (_, _, _, outputs) in ch.pictures() {
-                for o in &outputs.st2110 {
-                    if o.name.trim().is_empty() || !names.insert(o.name.as_str()) {
+                for o in outputs.core.iter().filter(|o| o.enabled) {
+                    if !dests.insert(o.destination.as_str()) {
                         return Err(format!(
-                            "channel `{}`: output names must be unique and non-empty",
-                            ch.name
+                            "channel `{}`: the destination `{}` is used twice",
+                            ch.name, o.name
                         ));
                     }
-                    if o.fill.port() == 0 || o.key.is_some_and(|k| k.port() == 0) {
-                        return Err(format!(
-                            "output `{}`: a destination port is missing",
-                            o.name
-                        ));
-                    }
-                    if o.encoding == cg_output::st2110::St2110Encoding::FillKey
-                        && Some(o.fill) == o.key
-                    {
-                        return Err(format!(
-                            "output `{}`: fill and key must use different destinations",
-                            o.name
-                        ));
-                    }
-                }
-                for o in &outputs.sdi {
-                    if o.name.trim().is_empty() || !names.insert(o.name.as_str()) {
-                        return Err(format!(
-                            "channel `{}`: output names must be unique and non-empty",
-                            ch.name
-                        ));
-                    }
-                }
-            }
-        }
-        // The same multicast destination on two channels is always a mistake.
-        let mut dests = HashSet::new();
-        for o in self
-            .channels
-            .iter()
-            .flat_map(|c| c.pictures())
-            .flat_map(|(_, _, _, outputs)| &outputs.st2110)
-        {
-            for d in o
-                .streams()
-                .into_iter()
-                .flat_map(|s| [Some(s.red), s.blue])
-                .flatten()
-            {
-                if !dests.insert(d) {
-                    return Err(format!("destination {d} is used by two outputs"));
                 }
             }
         }
@@ -1003,54 +787,27 @@ impl ServerConfig {
 mod tests {
     use super::*;
 
-    fn tmp(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("cg-config-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
-    fn migrates_outputs_json_into_first_channel() {
-        let dir = tmp("outputs");
-        std::fs::write(
-            dir.join("outputs.json"),
-            r#"{"st2110":[{"name":"CG1","fill":"239.1.1.1:5004"}]}"#,
-        )
-        .unwrap();
-        let c = ServerConfig::load(&dir);
-        assert_eq!(c.channels.len(), 1);
-        assert_eq!(c.channels[0].outputs.st2110[0].name, "CG1");
-        assert_eq!(ServerConfig::load(&dir), c);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn migrates_v01_config() {
-        let dir = tmp("v01");
-        std::fs::write(dir.join(FILE), r#"{"name":"Régie","outputs":{"st2110":[{"name":"A","fill":"239.1.1.1:5004"}],"sdi":[]}}"#).unwrap();
-        let c = ServerConfig::load(&dir);
-        assert_eq!(c.name, "Régie");
-        assert_eq!(c.channels[0].outputs.st2110[0].name, "A");
-        let raw = std::fs::read_to_string(dir.join(FILE)).unwrap();
-        assert!(
-            !raw.contains("\"outputs\":{\"st2110\":[{\"name\":\"A\"") || raw.contains("channels")
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn rejects_shared_destinations() {
+    fn a_destination_of_the_core_takes_one_picture() {
         let mut c = ServerConfig::default();
-        let o: St2110Config =
-            serde_json::from_str(r#"{"name":"A","fill":"239.1.1.1:5004"}"#).unwrap();
-        for id in ["a", "b"] {
-            let mut ch = ChannelConfig::new(id, id);
-            ch.outputs.st2110.push(o.clone());
-            c.channels.push(ch);
-        }
+        let ch: ChannelConfig = serde_json::from_value(serde_json::json!({
+            "id": "news", "name": "News", "width": 1920, "height": 1080,
+            "frameRate": {"num": 25, "den": 1},
+            "outputs": {"core": [
+                {"name": "SDI 1", "destination": "sdi:0/1"},
+                {"name": "Again", "destination": "sdi:0/1"},
+            ]}
+        }))
+        .unwrap();
+        c.channels = vec![ch];
         c.normalize();
-        assert!(c.validate().unwrap_err().contains("used by two"));
+        assert!(c.validate().unwrap_err().contains("used twice"));
+        c.channels[0].outputs.core[1].destination = "ndi:pgm".into();
+        assert!(c.validate().is_ok());
+        assert_eq!(c.channels[0].outputs.core[0].id, "core-1");
+        assert!(c.channels[0].outputs.core[0].key);
+        c.channels[0].outputs.core[1].destination.clear();
+        assert!(c.validate().is_err());
     }
 
     #[test]

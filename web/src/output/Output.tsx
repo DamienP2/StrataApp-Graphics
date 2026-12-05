@@ -1,3 +1,4 @@
+import { apiUrl } from '../publicPage';
 import { useEffect, useState } from 'react';
 import { Viewport } from '../engine/Scene';
 import { useApp } from '../store';
@@ -52,7 +53,7 @@ export function Output({ channelId: first, rendition: second, path = '' }: { cha
   // built-in designs; a new address when the settings change).
   const pictureId = picture === channel ? 'main' : rendition!;
   const key = [channel.name, picture.width, picture.height, channel.frameRate.num, channel.frameRate.den, picture.slateStyle].join(' ');
-  const slate = channel.projectId ? '' : picture.slateStyle === 'custom' ? (picture.slate ?? '') : `/api/channels/${encodeURIComponent(channelId)}/slate.png?${new URLSearchParams({ picture: pictureId, v: key })}`;
+  const slate = channel.projectId ? '' : picture.slateStyle === 'custom' ? (picture.slate ?? '') : apiUrl(`/api/channels/${encodeURIComponent(channelId)}/slate.png?${new URLSearchParams({ picture: pictureId, v: key })}`);
   return (
     <div style={{ position: 'fixed', inset: 0, background: bg, overflow: 'hidden' }}>
       <Viewport width={picture.width} height={picture.height} scale={scale}>

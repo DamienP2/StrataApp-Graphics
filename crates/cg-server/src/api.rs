@@ -3,11 +3,10 @@
 //! Every route checks the caller's role and project / channel scope.
 
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -17,7 +16,7 @@ use cg_render::slate::{Slate, SlateStyle};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{self, CurrentUser, MaybeUser, PublicUser, Role, User, UserInput};
+use crate::auth::{self, CurrentUser, MaybeUser, PublicUser, Role, User};
 use crate::config::ServerConfig;
 use crate::library::{valid_id, ProjectSummary};
 use crate::state::{now_ms, ChannelInfo, ClientMessage, Event, Shared};
@@ -28,19 +27,11 @@ pub fn router() -> Router<Shared> {
         .merge(crate::media::router())
         .merge(crate::iconlib::router())
         .merge(crate::sound::router())
-        .merge(crate::tls::router())
-        .merge(crate::sso::router())
         .merge(crate::tpllib::router())
-        .merge(crate::health::router())
         .merge(crate::apiv1::router())
         .merge(crate::social::api::router())
         .merge(crate::social::moderation::router())
         .route("/api/auth/state", get(auth_state))
-        .route("/api/auth/setup", post(auth_setup))
-        .route("/api/auth/login", post(auth_login))
-        .route("/api/auth/logout", post(auth_logout))
-        .route("/api/me/lang", put(put_my_lang))
-        .route("/api/me/theme", put(put_my_theme))
         .route(
             "/api/me/shortcuts",
             get(crate::prefs::get_shortcuts).put(crate::prefs::put_shortcuts),
@@ -51,8 +42,6 @@ pub fn router() -> Router<Shared> {
         )
         .route("/api/web/proxy", get(crate::webproxy::proxy))
         .route("/api/inputs", get(crate::inputs::list))
-        .route("/api/inputs/ndi-sources", get(crate::inputs::ndi_sources))
-        .route("/api/inputs/ndi-preview", get(crate::inputs::ndi_preview))
         .route(
             "/api/inputs/{id}/snapshot.jpg",
             get(crate::inputs::snapshot),
@@ -60,11 +49,8 @@ pub fn router() -> Router<Shared> {
         .route("/api/inputs/{id}/live.mjpeg", get(crate::inputs::mjpeg))
         .route("/api/inputs/{id}/people.jpg", get(crate::people::preview))
         .route("/api/inputs/{id}/cut", put(crate::people::try_cut))
-        .route("/api/users", get(list_users).post(create_user))
-        .route("/api/users/{id}", put(update_user).delete(delete_user))
         .route("/api/keys", get(list_keys).post(create_key))
         .route("/api/keys/{id}", axum::routing::delete(delete_key))
-        .route("/api/keys/{id}/reveal", post(reveal_key))
         .route("/api/openapi.json", get(openapi))
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/examples", get(list_examples))
@@ -189,7 +175,6 @@ pub fn router() -> Router<Shared> {
         .route("/api/channels/{id}/preview.png", get(channel_preview))
         .route("/api/channels/{id}/slate.png", get(channel_slate))
         .route("/api/slate.png", get(slate_preview))
-        .route("/api/channels/{id}/outputs/{name}/{essence}", get(get_sdp))
         .route(
             "/api/colors",
             get(crate::colors::list).put(crate::colors::put),
@@ -229,25 +214,13 @@ pub fn router() -> Router<Shared> {
         )
         .route("/api/assets", get(list_assets))
         .route("/api/assets/{name}", put(put_asset))
-        .route("/api/health", get(health))
         .route("/api/qr", get(qr))
         .route("/api/system", get(get_system))
-        .route("/api/system/metrics", get(crate::perf::metrics))
-        .route("/api/system/logs", get(crate::perf::logs))
-        .route("/api/system/logs/download", get(crate::perf::logs_download))
         .route("/api/asrun", get(crate::asrun::get_asrun))
         .route("/api/asrun.csv", get(crate::asrun::get_asrun_csv))
         .route("/api/system/config", put(put_system_config))
-        .route("/api/system/time", get(get_system_time))
         .route("/api/timecode", get(get_timecode))
-        .route("/api/system/time/sync", post(sync_system_time))
         .route("/api/outputs/status", get(outputs_status))
-        .route("/api/hardware", get(get_hardware))
-        .route("/api/system/restart", post(post_restart))
-        .route("/api/system/tray", get(tray_info))
-        .route("/api/system/restart-server", post(post_restart_server))
-        .route("/api/system/stop", post(post_stop))
-        .route("/api/system/network", put(put_network_roles))
         .route("/api/mos/status", get(mos_status))
         .route("/api/data/sources", get(list_sources).post(create_source))
         .route(
@@ -268,15 +241,6 @@ pub fn router() -> Router<Shared> {
         .route("/api/data/pipeline", post(data_pipeline))
         .route("/api/widgets/act", post(widget_act))
         .route("/api/mos/info", get(mos_info))
-        .route("/api/system/update", get(update_info))
-        .route("/api/system/update/settings", put(update_settings))
-        .route("/api/system/update/check", post(update_check))
-        .route("/api/system/update/install", post(update_install))
-        .route(
-            "/api/system/update/upload",
-            post(update_upload).layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
-        )
-        .route("/api/system/update/rollback", post(update_rollback))
         .route("/output", get(output_redirect))
         .route("/ws", get(ws_upgrade))
 }
@@ -308,15 +272,6 @@ pub(crate) fn require(ok: bool) -> ApiResult<()> {
 
 // ------------------------------------------------------------------ auth ----
 
-/// The session cookie (only sent over HTTPS once it came over HTTPS).
-pub(crate) fn session_cookie(token: &str, max_age: i64, secure: bool) -> String {
-    format!(
-        "{}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{}",
-        auth::COOKIE,
-        if secure { "; Secure" } else { "" }
-    )
-}
-
 fn server_timezone(s: &Shared) -> String {
     if !s.config.load().timezone.trim().is_empty() {
         return s.config.load().timezone.trim().to_string();
@@ -332,271 +287,31 @@ fn server_timezone(s: &Shared) -> String {
 struct AuthState {
     needs_setup: bool,
     user: Option<PublicUser>,
+    /// The server's name, as the Core says.
     server_name: String,
     public_outputs: bool,
-    /// The SSO button's name, when SSO is on.
-    sso: Option<&'static str>,
-    /// Who may still sign in with a password (with SSO on).
-    local_accounts: crate::sso::LocalAccounts,
+    /// Shown inside the Core (its top bar already names the server).
+    cockpit: bool,
+    /// The server's time zone, for the clock of the top bar.
+    timezone: String,
 }
 
-async fn auth_state(State(s): State<Shared>, MaybeUser(user): MaybeUser) -> Json<AuthState> {
-    let sso = &s.config.load().security.sso;
+async fn auth_state(
+    State(s): State<Shared>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+) -> Json<AuthState> {
     Json(AuthState {
-        needs_setup: s.auth.needs_setup(),
+        needs_setup: false,
         user: user.as_ref().map(PublicUser::from),
-        server_name: s.config.load().name.clone(),
+        server_name: std::env::var("STRATA_SERVER_NAME")
+            .ok()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| s.config.load().name.clone()),
         public_outputs: s.config.load().public_outputs,
-        sso: sso.ready().then(|| sso.label()),
-        local_accounts: if sso.ready() {
-            sso.local_accounts
-        } else {
-            crate::sso::LocalAccounts::All
-        },
+        cockpit: headers.contains_key("x-strata-cockpit"),
+        timezone: server_timezone(&s),
     })
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Credentials {
-    username: String,
-    password: String,
-    #[serde(default)]
-    display_name: String,
-}
-
-#[derive(Serialize)]
-struct LoginReply {
-    user: PublicUser,
-    /// Also usable as `Authorization: Bearer <token>` by automation.
-    token: String,
-}
-
-fn login_response(token: String, user: &User, secure: bool) -> Response {
-    let cookie = session_cookie(&token, 14 * 24 * 3600, secure);
-    (
-        [(header::SET_COOKIE, cookie)],
-        Json(LoginReply {
-            user: user.into(),
-            token,
-        }),
-    )
-        .into_response()
-}
-
-/// First admin account: only while no user exists, and only from the
-/// server itself (or `strata-server user add` on the command line).
-async fn auth_setup(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    Json(c): Json<Credentials>,
-) -> ApiResult<Response> {
-    if !s.auth.needs_setup() {
-        return Err((StatusCode::CONFLICT, "already set up".into()));
-    }
-    if !crate::guard::this_machine(&peer, &headers) {
-        return Err((StatusCode::FORBIDDEN, "the first admin must be created on the server itself (http://localhost) or with `strata-server user add`".into()));
-    }
-    let input = UserInput {
-        username: c.username,
-        display_name: c.display_name,
-        role: Role::Admin,
-        projects: None,
-        channels: None,
-        disabled: false,
-        password: c.password.clone(),
-        role_fixed: false,
-    };
-    let user = s.auth.create(input).map_err(bad)?;
-    let (token, user) = s
-        .auth
-        .login(&user.username, &c.password)
-        .ok_or_else(|| internal("login failed"))?;
-    Ok(login_response(token, &user, false))
-}
-
-static LOGINS: std::sync::LazyLock<crate::guard::Logins> =
-    std::sync::LazyLock::new(crate::guard::Logins::new);
-/// Password checks at the same time (each takes memory and CPU on purpose).
-static CHECKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-
-async fn auth_login(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    https: Option<axum::Extension<crate::tls::Https>>,
-    headers: HeaderMap,
-    Json(c): Json<Credentials>,
-) -> ApiResult<Response> {
-    let secure = https.is_some()
-        || headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.eq_ignore_ascii_case("https"));
-    let ip = peer.ip();
-    let name = c.username.clone();
-    if let Some(w) = LOGINS.wait(ip, &name) {
-        return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            format!("too many tries: wait {} s", w.as_secs().max(1)),
-        ));
-    }
-    let _turn = CHECKING.acquire().await.map_err(internal)?;
-    let auth = s.auth.clone();
-    // Argon2 is deliberately slow: keep it off the async workers.
-    let res = tokio::task::spawn_blocking(move || auth.login(&c.username, &c.password))
-        .await
-        .map_err(internal)?;
-    match res {
-        Some((token, user)) => {
-            LOGINS.succeeded(ip, &name);
-            // With SSO on, passwords may be for admins only (or nobody);
-            // the server itself always gets in, to fix the settings.
-            let sso = &s.config.load().security.sso;
-            if !sso.local_allowed(user.role) && !crate::guard::this_machine(&peer, &headers) {
-                s.auth.logout(&token);
-                return Err((
-                    StatusCode::FORBIDDEN,
-                    format!("sign in with {}", sso.label()),
-                ));
-            }
-            Ok(login_response(token, &user, secure))
-        }
-        None => {
-            LOGINS.failed(ip, &name);
-            tracing::warn!(%ip, user = %name, "failed login");
-            Err((
-                StatusCode::UNAUTHORIZED,
-                "wrong user name or password".into(),
-            ))
-        }
-    }
-}
-
-async fn auth_logout(State(s): State<Shared>, headers: HeaderMap) -> Response {
-    let (mut parts, _) = axum::http::Request::new(()).into_parts();
-    parts.headers = headers;
-    if let Some(t) = auth::token_from(&parts) {
-        s.auth.logout(&t);
-    }
-    (
-        [(header::SET_COOKIE, session_cookie("", 0, false))],
-        StatusCode::NO_CONTENT,
-    )
-        .into_response()
-}
-
-// ----------------------------------------------------------------- users ----
-
-#[derive(Deserialize)]
-struct LangInput {
-    lang: String,
-}
-
-/// Any user keeps their own language of the interface.
-async fn put_my_lang(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Json(input): Json<LangInput>,
-) -> ApiResult<Json<PublicUser>> {
-    let u = s.auth.set_lang(&me.id, &input.lang).map_err(bad)?;
-    Ok(Json((&u).into()))
-}
-
-#[derive(Deserialize)]
-struct ThemeInput {
-    theme: String,
-}
-
-/// Any user keeps their own colour theme of the interface.
-async fn put_my_theme(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Json(input): Json<ThemeInput>,
-) -> ApiResult<Json<PublicUser>> {
-    let u = s.auth.set_theme(&me.id, &input.theme).map_err(bad)?;
-    Ok(Json((&u).into()))
-}
-
-async fn list_users(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-) -> ApiResult<Json<Vec<PublicUser>>> {
-    require(me.is_admin())?;
-    Ok(Json(s.auth.users().iter().map(PublicUser::from).collect()))
-}
-
-async fn create_user(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Json(mut input): Json<UserInput>,
-) -> ApiResult<Json<PublicUser>> {
-    require(me.is_admin())?;
-    // Made ahead for the company's directory (SSO on): a password nobody
-    // knows, the directory signs them in.
-    if input.password.is_empty() && s.config.load().security.sso.ready() {
-        input.password = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
-    }
-    let auth = s.auth.clone();
-    let u = tokio::task::spawn_blocking(move || auth.create(input))
-        .await
-        .map_err(internal)?
-        .map_err(bad)?;
-    Ok(Json((&u).into()))
-}
-
-async fn update_user(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Path(id): Path<String>,
-    Json(input): Json<UserInput>,
-) -> ApiResult<Json<PublicUser>> {
-    require(me.is_admin())?;
-    let auth = s.auth.clone();
-    let u = tokio::task::spawn_blocking(move || auth.update(&id, input))
-        .await
-        .map_err(internal)?
-        .map_err(bad)?;
-    s.drop_sims_out_of_reach(&u.id).await;
-    Ok(Json((&u).into()))
-}
-
-async fn delete_user(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Path(id): Path<String>,
-) -> ApiResult<StatusCode> {
-    require(me.is_admin())?;
-    if id == me.id {
-        return Err(bad("you cannot delete your own account"));
-    }
-    s.auth.delete(&id).map_err(bad)?;
-    s.drop_sims_out_of_reach(&id).await;
-    // Their personal playlists go with them (no one else sees them).
-    let _edit = s.edits.lock().await;
-    for summary in s.summaries().await {
-        let Some(p) = s.project(&summary.id).await else {
-            continue;
-        };
-        if !p.playlists.iter().any(|l| l.owner == id) {
-            continue;
-        }
-        let mut p = (*p).clone();
-        let gone: std::collections::HashSet<String> = p
-            .playlists
-            .iter()
-            .filter(|l| l.owner == id)
-            .map(|l| l.id.clone())
-            .collect();
-        p.playlists.retain(|l| !gone.contains(&l.id));
-        p.rundown.retain(|r| !gone.contains(&r.playlist));
-        s.save_project(p).await.map_err(internal)?;
-    }
-    Ok(StatusCode::NO_CONTENT)
 }
 
 // -------------------------------------------------------------- API keys ----
@@ -621,6 +336,9 @@ struct NewKey {
     /// Admins can create keys for any user (e.g. a service account).
     #[serde(default)]
     user_id: Option<String>,
+    /// What the automation may do (Operator by default).
+    #[serde(default)]
+    role: Option<Role>,
 }
 
 #[derive(Serialize)]
@@ -638,41 +356,11 @@ async fn create_key(
     // Keys go on air from anywhere: only an admin makes them (for anyone).
     require(me.is_admin())?;
     let owner = n.user_id.unwrap_or_else(|| me.id.clone());
-    let (secret, key) = s.auth.create_api_key(&owner, &n.name).map_err(bad)?;
+    let (secret, key) = s.auth
+        .create_api_key(&owner, &n.name, n.role.unwrap_or(Role::Operator))
+        .map_err(bad)?;
     tracing::info!(by = me.username, key = key.name, "API key created");
     Ok(Json(CreatedKey { key, secret }))
-}
-
-#[derive(Deserialize)]
-struct RevealKey {
-    /// The admin's own password, typed again.
-    password: String,
-}
-
-#[derive(Serialize)]
-struct RevealedKey {
-    secret: String,
-}
-
-async fn reveal_key(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Path(id): Path<String>,
-    Json(r): Json<RevealKey>,
-) -> ApiResult<Json<RevealedKey>> {
-    require(me.is_admin())?;
-    let secret = s
-        .auth
-        .reveal_api_key(&id, &me.id, &r.password)
-        .map_err(|e| {
-            if e == "wrong password" {
-                (StatusCode::FORBIDDEN, e)
-            } else {
-                bad(e)
-            }
-        })?;
-    tracing::info!(by = me.username, key = id, "API key shown again");
-    Ok(Json(RevealedKey { secret }))
 }
 
 async fn delete_key(
@@ -2635,14 +2323,6 @@ fn on_air_from(actor: &crate::antenna::Actor, on_station: bool, channel: &str) -
     }
 }
 
-fn https_request(https: &Option<axum::Extension<crate::tls::Https>>, headers: &HeaderMap) -> bool {
-    https.is_some()
-        || headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.eq_ignore_ascii_case("https"))
-}
-
 #[derive(Serialize)]
 struct ThisStation {
     station: Option<crate::stations::View>,
@@ -2677,12 +2357,19 @@ fn station_name(n: &StationName) -> ApiResult<&str> {
     Ok(name)
 }
 
+/// The page came over HTTPS (to the Core, which relays it).
+fn https_request(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|p| p.eq_ignore_ascii_case("https"))
+}
+
 /// Makes this computer a production station (its browser keeps the secret).
 async fn declare_station(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
     OnStation(st): OnStation,
-    https: Option<axum::Extension<crate::tls::Https>>,
     headers: HeaderMap,
     Json(n): Json<StationName>,
 ) -> ApiResult<Response> {
@@ -2694,7 +2381,7 @@ async fn declare_station(
     let cookie = crate::stations::cookie(
         &secret,
         10 * 365 * 24 * 3600,
-        https_request(&https, &headers),
+        https_request(&headers),
     );
     Ok(([(header::SET_COOKIE, cookie)], Json(view)).into_response())
 }
@@ -2716,7 +2403,6 @@ async fn remove_station(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
     OnStation(st): OnStation,
-    https: Option<axum::Extension<crate::tls::Https>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
@@ -2726,7 +2412,7 @@ async fn remove_station(
     }
     // This computer: its browser forgets the secret too.
     if st.is_some_and(|v| v.id == id) {
-        let cookie = crate::stations::cookie("", 0, https_request(&https, &headers));
+        let cookie = crate::stations::cookie("", 0, https_request(&headers));
         return Ok(([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response());
     }
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -3092,37 +2778,6 @@ async fn slate_png(s: &Shared, mut slate: Slate, thumb: Option<u32>) -> ApiResul
     Ok(png(bytes))
 }
 
-async fn get_sdp(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Path((id, name, essence)): Path<(String, String, String)>,
-) -> ApiResult<Response> {
-    visible_channel(&me, &id)?;
-    let ch = s.channel(&id).ok_or_else(|| not_found("channel"))?;
-    let c = ch.config.load();
-    // By id (or name, as before): unique across the channel's pictures.
-    let (width, height, cfg) = c
-        .pictures()
-        .into_iter()
-        .find_map(|(_, w, h, outputs)| {
-            outputs
-                .st2110
-                .iter()
-                .find(|o| o.id == name || o.name == name)
-                .map(|o| (w, h, o))
-        })
-        .ok_or_else(|| not_found("output"))?;
-    let key = match essence.as_str() {
-        "fill.sdp" => false,
-        "key.sdp" => true,
-        _ => return Err((StatusCode::NOT_FOUND, "use fill.sdp or key.sdp".into())),
-    };
-    let sdp = cfg
-        .sdp(width, height, (c.frame_rate.num, c.frame_rate.den), key)
-        .ok_or_else(|| not_found("key stream"))?;
-    Ok(([(header::CONTENT_TYPE, "application/sdp")], sdp).into_response())
-}
-
 // ----------------------------------------------------------------- fonts ----
 
 /// Fonts available to templates (public: output pages load them too).
@@ -3285,60 +2940,23 @@ async fn put_asset(
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct NetInterface {
-    name: String,
-    ip: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct SystemInfo {
     version: &'static str,
-    os: &'static str,
-    arch: &'static str,
-    hostname: String,
-    cpus: usize,
     data_dir: String,
-    bind: String,
     uptime_secs: u64,
     timezone: String,
     /// Admins only.
     config: Option<ServerConfig>,
-    interfaces: Vec<NetInterface>,
 }
 
 async fn get_system(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Json<SystemInfo> {
-    let mut interfaces: Vec<NetInterface> = if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|i| i.ip().is_ipv4())
-        .map(|i| NetInterface {
-            ip: i.ip().to_string(),
-            name: i.name,
-        })
-        .collect();
-    interfaces.sort_by(|a, b| a.name.cmp(&b.name));
     Json(SystemInfo {
         version: env!("CARGO_PKG_VERSION"),
-        os: std::env::consts::OS,
-        arch: std::env::consts::ARCH,
-        hostname: gethostname::gethostname().to_string_lossy().into_owned(),
-        cpus: std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1),
         data_dir: s.data_dir.display().to_string(),
-        bind: s.bind.to_string(),
         uptime_secs: s.started_at.elapsed().map(|d| d.as_secs()).unwrap_or(0),
         timezone: server_timezone(&s),
-        // Re-read so the loaded projects are current; the SSO secret masked.
-        config: me.is_admin().then(|| {
-            let mut c = ServerConfig::load(&s.data_dir);
-            if !c.security.sso.client_secret.is_empty() {
-                c.security.sso.client_secret = crate::sso::SECRET_MASK.into();
-            }
-            c
-        }),
-        interfaces,
+        // Re-read so the loaded projects are current.
+        config: me.is_admin().then(|| ServerConfig::load(&s.data_dir)),
     })
 }
 
@@ -3358,25 +2976,8 @@ async fn put_system_config(
             c.project_id = ch.project_id.read().await.clone();
         }
     }
-    if let Some(bind) = cfg.bind.filter(|b| *b != s.bind) {
-        // Fail early rather than restarting into an address we cannot use.
-        std::net::TcpListener::bind(bind)
-            .map_err(|e| bad(format!("cannot listen on {bind}: {e}")))?;
-    }
     let dir = s.data_dir.clone();
     let before = ServerConfig::load(&dir);
-    // The secret shown masked stays as it is.
-    if cfg.security.sso.client_secret == crate::sso::SECRET_MASK {
-        cfg.security.sso.client_secret = before.security.sso.client_secret.clone();
-    }
-    if cfg.security.https.mode != crate::tls::CertMode::Off {
-        let port = cfg.security.https.port;
-        if port == 0 || cfg.bind.unwrap_or(s.bind).port() == port {
-            return Err(bad(format!(
-                "HTTPS port {port}: choose another port than HTTP's"
-            )));
-        }
-    }
     // Channels removed: their programmed takes and their place in the users' scopes go.
     let removed: Vec<String> = before
         .channels
@@ -3384,7 +2985,6 @@ async fn put_system_config(
         .filter(|c| !cfg.channels.iter().any(|x| x.id == c.id))
         .map(|c| c.id.clone())
         .collect();
-    let time = (before.time != cfg.time).then(|| cfg.time.clone());
     // What can change in place does: the outputs on air go on.
     let plan = crate::reconfig::plan(&before, &cfg);
     let saved = cfg.clone();
@@ -3392,14 +2992,6 @@ async fn put_system_config(
         .await
         .map_err(internal)?
         .map_err(internal)?;
-    if let Some(time) = time {
-        let dir = s.data_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Err(e) = crate::timectl::apply(&dir, &time, false) {
-                tracing::warn!("cannot set the time: {e}");
-            }
-        });
-    }
     if !removed.is_empty() {
         s.forget_scheduled(|e| removed.contains(&e.channel_id))
             .await;
@@ -3418,47 +3010,6 @@ async fn put_system_config(
     Ok(StatusCode::ACCEPTED)
 }
 
-/// Whether the time can be set here, and how its last change went (admins).
-async fn get_system_time(
-    State(_): State<Shared>,
-    CurrentUser(me): CurrentUser,
-) -> ApiResult<Json<crate::timectl::TimeState>> {
-    require(me.is_admin())?;
-    tokio::task::spawn_blocking(crate::timectl::state)
-        .await
-        .map(Json)
-        .map_err(internal)
-}
-
-/// Synchronises the machine's time now (NTP).
-async fn sync_system_time(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-) -> ApiResult<StatusCode> {
-    require(me.is_admin())?;
-    let dir = s.data_dir.clone();
-    let time = ServerConfig::load(&dir).time;
-    tokio::task::spawn_blocking(move || crate::timectl::apply(&dir, &time, true))
-        .await
-        .map_err(internal)?
-        .map_err(bad)?;
-    Ok(StatusCode::ACCEPTED)
-}
-
-/// The video hardware this machine has, as far as it can tell (admins).
-async fn get_hardware(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-) -> ApiResult<Json<crate::hardware::HardwareInfo>> {
-    require(me.is_admin())?;
-    let mut info = tokio::task::spawn_blocking(crate::hardware::detect)
-        .await
-        .map_err(internal)?;
-    info.sync = Some(s.perf.sync.get());
-    info.ndi_restart = crate::hardware::ndi_restart_needed(&s.data_dir);
-    Ok(Json(info))
-}
-
 /// Whether each video output runs, by channel and output id.
 async fn outputs_status(
     State(s): State<Shared>,
@@ -3467,17 +3018,6 @@ async fn outputs_status(
     let mut all = s.output_status.snapshot();
     all.retain(|ch, _| me.sees_channel(ch));
     Json(all)
-}
-
-/// Unauthenticated status for the desktop tray app and monitoring.
-async fn health(State(s): State<Shared>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "name": s.config.load().name,
-        "version": env!("CARGO_PKG_VERSION"),
-        "bind": s.bind,
-        "channels": s.channels.len(),
-        "needsSetup": s.auth.needs_setup(),
-    }))
 }
 
 #[derive(Deserialize)]
@@ -3516,181 +3056,6 @@ async fn get_timecode(
     CurrentUser(_): CurrentUser,
 ) -> Json<crate::timecode::TimecodeState> {
     Json(crate::schedule::timecode_state(&s))
-}
-
-/// Admins, or the tray app on the server itself.
-async fn post_restart(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(me): MaybeUser,
-) -> ApiResult<StatusCode> {
-    require(crate::guard::this_machine(&peer, &headers) || me.is_some_and(|u| u.is_admin()))?;
-    s.restart.notify_one();
-    Ok(StatusCode::ACCEPTED)
-}
-
-/// What the menu bar / tray app shows: status, addresses, network roles.
-/// The server itself only (the tray runs on it).
-async fn tray_info(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-) -> ApiResult<Json<serde_json::Value>> {
-    require(crate::guard::this_machine(&peer, &headers))?;
-    let port = s.bind.port();
-    let interfaces: Vec<serde_json::Value> = tokio::task::spawn_blocking(crate::hardware::detect)
-        .await
-        .map_err(internal)?
-        .interfaces
-        .into_iter()
-        .filter(|i| !i.loopback && i.ip.parse::<std::net::Ipv4Addr>().is_ok())
-        .map(|i| serde_json::json!({ "name": i.name, "ip": i.ip }))
-        .collect();
-    // Where other machines reach the web UI.
-    let urls: Vec<String> = if s.bind.ip().is_unspecified() {
-        interfaces
-            .iter()
-            .filter_map(|i| i["ip"].as_str())
-            .map(|ip| format!("http://{ip}:{port}"))
-            .collect()
-    } else if s.bind.ip().is_loopback() {
-        Vec::new()
-    } else {
-        vec![format!("http://{}:{port}", s.bind.ip())]
-    };
-    let outputs = s.output_status.snapshot();
-    let total = outputs.values().map(|o| o.len()).sum::<usize>();
-    let ok = outputs
-        .values()
-        .flat_map(|o| o.values())
-        .filter(|o| o.ok)
-        .count();
-    let roles = &s.config.load().hardware.network;
-    // A newer release (found by the automatic or the menu's check) and how
-    // its install goes.
-    let up = crate::update::status();
-    let available = up
-        .latest
-        .as_ref()
-        .filter(|r| crate::update::is_newer(&r.version, env!("CARGO_PKG_VERSION")))
-        .map(|r| r.version.clone());
-    Ok(Json(serde_json::json!({
-        "name": s.config.load().name,
-        "version": env!("CARGO_PKG_VERSION"),
-        "bind": s.bind,
-        "uptimeSecs": s.started_at.elapsed().map(|d| d.as_secs()).unwrap_or(0),
-        "urls": urls,
-        "interfaces": interfaces,
-        "control": roles.control,
-        "ndi": roles.ndi,
-        "channels": s.channels.len(),
-        "outputs": { "ok": ok, "total": total },
-        "update": { "available": available, "phase": up.phase, "progress": up.progress, "message": up.message },
-    })))
-}
-
-/// Restarts the whole server process (the service manager starts it again):
-/// no password from the tray. Admins, or the server itself.
-async fn post_restart_server(
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(me): MaybeUser,
-) -> ApiResult<StatusCode> {
-    require(crate::guard::this_machine(&peer, &headers) || me.is_some_and(|u| u.is_admin()))?;
-    tracing::info!("restart asked from the menu bar app");
-    crate::update::restart_soon();
-    Ok(StatusCode::ACCEPTED)
-}
-
-/// Stops the server as the service manager would (SIGTERM: a clean exit it
-/// does not restart). macOS and Linux; the server itself only.
-async fn post_stop(
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-) -> ApiResult<StatusCode> {
-    require(crate::guard::this_machine(&peer, &headers))?;
-    #[cfg(unix)]
-    {
-        tracing::info!("stop asked from the menu bar app");
-        std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            // SAFETY: signalling our own process; no memory is involved.
-            unsafe {
-                libc::kill(libc::getpid(), libc::SIGTERM);
-            }
-        });
-        Ok(StatusCode::ACCEPTED)
-    }
-    #[cfg(not(unix))]
-    Err((
-        StatusCode::NOT_IMPLEMENTED,
-        "stop the Windows service from its tray app".into(),
-    ))
-}
-
-#[derive(Deserialize)]
-struct NetworkRolesInput {
-    /// The interface the web UI listens on ("" = every one).
-    control: Option<String>,
-    /// The interface NDI uses ("" = every one).
-    ndi: Option<String>,
-    /// The port of the web UI and the API.
-    port: Option<u16>,
-}
-
-/// Picks the network adapter of the web UI and of NDI, or the port, then
-/// restarts the server (NDI reads its network at start). Admins, or the
-/// server itself.
-async fn put_network_roles(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(me): MaybeUser,
-    Json(i): Json<NetworkRolesInput>,
-) -> ApiResult<StatusCode> {
-    require(crate::guard::this_machine(&peer, &headers) || me.is_some_and(|u| u.is_admin()))?;
-    let known = |n: &str| n.is_empty() || crate::hardware::interface_ip(n).is_some();
-    for n in [&i.control, &i.ndi].into_iter().flatten() {
-        if !known(n) {
-            return Err(bad(format!(
-                "no network interface `{n}` with an IPv4 address"
-            )));
-        }
-    }
-    if let Some(port) = i.port.filter(|p| *p != s.bind.port()) {
-        if port == 0 {
-            return Err(bad("the port must be between 1 and 65535"));
-        }
-        // Fail early rather than restarting onto a port in use.
-        std::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port)))
-            .map_err(|e| bad(format!("cannot listen on port {port}: {e}")))?;
-    }
-    let dir = s.data_dir.clone();
-    let bind = s.bind;
-    tokio::task::spawn_blocking(move || {
-        let mut cfg = ServerConfig::load(&dir);
-        if let Some(port) = i.port {
-            let mut addr = cfg
-                .bind
-                .unwrap_or(SocketAddr::from(([0, 0, 0, 0], bind.port())));
-            addr.set_port(port);
-            cfg.bind = Some(addr);
-        }
-        if let Some(c) = i.control {
-            cfg.hardware.network.control = c;
-        }
-        if let Some(n) = i.ndi {
-            cfg.hardware.network.ndi = n;
-        }
-        cfg.save(&dir)
-    })
-    .await
-    .map_err(internal)?
-    .map_err(internal)?;
-    tracing::info!("network settings changed from the menu bar app, restarting");
-    crate::update::restart_soon();
-    Ok(StatusCode::ACCEPTED)
 }
 
 // ------------------------------------------------------------------ MOS ----
@@ -4043,159 +3408,6 @@ async fn widget_act(
 }
 
 // --------------------------------------------------------------- update ----
-
-async fn update_info(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-) -> ApiResult<Json<crate::update::Info>> {
-    require(me.is_admin())?;
-    let dir = s.data_dir.clone();
-    Ok(Json(
-        tokio::task::spawn_blocking(move || crate::update::info(&dir))
-            .await
-            .map_err(internal)?,
-    ))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateSettingsInput {
-    repo: String,
-    /// None = keep the stored token, "" = remove it.
-    #[serde(default)]
-    token: Option<String>,
-    #[serde(default = "yes")]
-    auto_check: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
-async fn update_settings(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Json(i): Json<UpdateSettingsInput>,
-) -> ApiResult<StatusCode> {
-    require(me.is_admin())?;
-    let repo = i
-        .repo
-        .trim()
-        .trim_start_matches("https://github.com/")
-        .trim_end_matches('/')
-        .to_string();
-    if repo.split('/').count() != 2 || repo.split('/').any(|p| p.is_empty()) {
-        return Err(bad("the repository is written owner/name"));
-    }
-    let mut cfg = crate::update::Settings::load(&s.data_dir);
-    cfg.repo = repo;
-    cfg.auto_check = i.auto_check;
-    if let Some(t) = i.token {
-        cfg.token = t.trim().to_string();
-    }
-    cfg.save(&s.data_dir).map_err(internal)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Admins, or the tray app on the server itself.
-async fn update_check(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(me): MaybeUser,
-) -> ApiResult<Json<Option<crate::update::Release>>> {
-    require(crate::guard::this_machine(&peer, &headers) || me.is_some_and(|u| u.is_admin()))?;
-    let dir = s.data_dir.clone();
-    tokio::task::spawn_blocking(move || crate::update::check(&dir))
-        .await
-        .map_err(internal)?
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("{e:#}")))
-}
-
-#[derive(Deserialize)]
-struct InstallQuery {
-    /// A release of the list (older ones included); the latest by default.
-    #[serde(default)]
-    version: Option<String>,
-}
-
-/// Downloads and installs a release in the background; follow progress
-/// with GET /api/system/update. Admins, or the tray app on the server itself.
-async fn update_install(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(me): MaybeUser,
-    Query(q): Query<InstallQuery>,
-) -> ApiResult<StatusCode> {
-    let admin = me.as_ref().filter(|u| u.is_admin());
-    require(crate::guard::this_machine(&peer, &headers) || admin.is_some())?;
-    tracing::warn!(
-        user = admin.map_or("menu bar app", |u| u.username.as_str()),
-        version = q.version.as_deref().unwrap_or("latest"),
-        "installing a release"
-    );
-    let dir = s.data_dir.clone();
-    tokio::task::spawn_blocking(move || {
-        let _ = crate::update::install_release(&dir, q.version.as_deref());
-    });
-    Ok(StatusCode::ACCEPTED)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UploadQuery {
-    /// Install even if it is not newer (downgrade / reinstall).
-    #[serde(default)]
-    allow_older: bool,
-}
-
-/// Installs a release archive uploaded by an admin (offline servers).
-async fn update_upload(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Query(q): Query<UploadQuery>,
-    body: Bytes,
-) -> ApiResult<Json<serde_json::Value>> {
-    require(me.is_admin())?;
-    tracing::warn!(
-        user = me.username,
-        bytes = body.len(),
-        "installing an uploaded package"
-    );
-    let dir = s.data_dir.clone();
-    let version = tokio::task::spawn_blocking(move || {
-        let r = crate::update::extract_binary(&body)
-            .and_then(|b| crate::update::install(&dir, &b, q.allow_older));
-        if r.is_ok() {
-            crate::update::add_ffmpeg(&body);
-        }
-        if let Err(e) = &r {
-            crate::update::fail(e);
-        }
-        r
-    })
-    .await
-    .map_err(internal)?
-    .map_err(|e| bad(format!("{e:#}")))?;
-    crate::update::restart_soon();
-    Ok(Json(serde_json::json!({ "version": version })))
-}
-
-async fn update_rollback(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-) -> ApiResult<Json<serde_json::Value>> {
-    require(me.is_admin())?;
-    let dir = s.data_dir.clone();
-    let version = tokio::task::spawn_blocking(move || crate::update::rollback(&dir, "rolled back"))
-        .await
-        .map_err(internal)?
-        .map_err(|e| bad(format!("{e:#}")))?;
-    crate::update::restart_soon();
-    Ok(Json(serde_json::json!({ "version": version })))
-}
 
 // ------------------------------------------------------------- websocket ----
 

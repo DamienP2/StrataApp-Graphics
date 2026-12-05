@@ -1,22 +1,19 @@
-//! The audio outputs of the channels and the sounds the Logics play on them
-//! (see `cg_output::audio`).
+//! The sounds the Logics play on a channel: mixed (see `cg_output::audio`)
+//! and written in MXL with its main picture, sent on by the Core.
 //!
-//! The outputs live across engine restarts: an output whose settings did not
-//! change keeps sending (a jingle playing goes on while the settings of
-//! something else are saved).
+//! The mixers live across engine restarts: a jingle playing goes on while
+//! the settings of something else are saved.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime};
 
-use axum::extract::{Path as UrlPath, State};
-use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use cg_core::playout::SoundAsk;
 use cg_core::Project;
-use cg_output::audio::{self, AudioOut, AudioOutConfig, Mixer, Pcm};
+use cg_output::audio::{self, Mixer, Pcm};
 use serde::Serialize;
 
 use crate::auth::CurrentUser;
@@ -25,23 +22,21 @@ use crate::state::Shared;
 /// Decoded sounds kept, at most (samples): about 400 MB.
 const CACHE_SAMPLES: usize = 100_000_000;
 
-struct Running {
-    config: AudioOutConfig,
-    mixer: Arc<Mixer>,
-    out: Option<AudioOut>,
-    error: String,
-}
-
 struct Cached {
     modified: Option<SystemTime>,
     pcm: Arc<Pcm>,
     used: Instant,
 }
 
-/// (channel, output id) → its output.
-fn outputs() -> MutexGuard<'static, BTreeMap<(String, String), Running>> {
-    static O: Mutex<BTreeMap<(String, String), Running>> = Mutex::new(BTreeMap::new());
+/// Channel → its mixer.
+fn mixers_of() -> MutexGuard<'static, BTreeMap<String, Arc<Mixer>>> {
+    static O: Mutex<BTreeMap<String, Arc<Mixer>>> = Mutex::new(BTreeMap::new());
     O.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The mixer of a channel (made the first time).
+pub fn mixer(channel: &str) -> Arc<Mixer> {
+    mixers_of().entry(channel.to_string()).or_default().clone()
 }
 
 fn cache() -> MutexGuard<'static, HashMap<PathBuf, Cached>> {
@@ -59,53 +54,6 @@ fn loaded() -> MutexGuard<'static, HashMap<String, Seen>> {
     L.get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-}
-
-/// Starts the audio outputs of the settings, keeps the unchanged ones and
-/// stops the others.
-pub fn start(state: &Shared) {
-    let sync = state.perf.sync.clone();
-    let refclk: Arc<dyn Fn() -> Option<String> + Send + Sync> = Arc::new(move || {
-        let ptp = sync.get().ptp;
-        ptp.grandmaster
-            .as_deref()
-            .and_then(audio::ptp_clock_id)
-            .map(|g| format!("{g}:{}", ptp.domain))
-    });
-    let mut want: BTreeMap<(String, String), AudioOutConfig> = BTreeMap::new();
-    for ch in state.channels.values() {
-        for a in &ch.config.load().audio {
-            want.insert((ch.config.load().id.clone(), a.id.clone()), a.clone());
-        }
-    }
-    let mut running = outputs();
-    running.retain(|k, r| want.get(k) == Some(&r.config));
-    for (key, config) in want {
-        if running.contains_key(&key) {
-            continue;
-        }
-        let mixer = Arc::new(Mixer::default());
-        let (out, error) = if config.enabled {
-            match AudioOut::start(config.clone(), mixer.clone(), refclk.clone()) {
-                Ok(o) => (Some(o), String::new()),
-                Err(e) => {
-                    tracing::warn!(output = config.name, "audio output: {e}");
-                    (None, e.to_string())
-                }
-            }
-        } else {
-            (None, String::new())
-        };
-        running.insert(
-            key,
-            Running {
-                config,
-                mixer,
-                out,
-                error,
-            },
-        );
-    }
 }
 
 /// The place of a sound (`/assets/…`) in the media libraries, when the
@@ -162,15 +110,9 @@ fn pcm(path: &Path) -> Result<Arc<Pcm>, String> {
     Ok(pcm)
 }
 
-/// The mixers of a channel's outputs: `output` ("" = every one).
-fn mixers(channel: &str, output: &str) -> Vec<Arc<Mixer>> {
-    outputs()
-        .iter()
-        .filter(|((ch, id), r)| {
-            ch == channel && (output.is_empty() || id == output) && r.out.is_some()
-        })
-        .map(|(_, r)| r.mixer.clone())
-        .collect()
+/// The mixer of a channel, while one of its pictures is written in MXL.
+fn mixers(channel: &str, _output: &str) -> Vec<Arc<Mixer>> {
+    mixers_of().get(channel).cloned().into_iter().collect()
 }
 
 /// Does what the Logics of a channel asked (in the background: a sound not
@@ -266,7 +208,7 @@ pub fn loaded_on(state: &Shared, channel: &str, project: Option<&Arc<Project>>) 
         .iter()
         .filter_map(|s| file_of(state, &p.id, s))
         .collect();
-    if files.is_empty() || !has_outputs(channel) {
+    if files.is_empty() || mixers(channel, "").is_empty() {
         return;
     }
     tokio::task::spawn_blocking(move || {
@@ -276,97 +218,29 @@ pub fn loaded_on(state: &Shared, channel: &str, project: Option<&Arc<Project>>) 
     });
 }
 
-fn has_outputs(channel: &str) -> bool {
-    outputs().keys().any(|(ch, _)| ch == channel)
-}
-
 // ── API ───────────────────────────────────────────────────────────────────
 
 pub fn router() -> Router<Shared> {
-    Router::new()
-        .route("/api/audio/status", get(status))
-        .route("/api/audio/devices", get(devices))
-        .route("/api/audio/{channel}/{id}/sdp", get(sdp))
+    Router::new().route("/api/audio/status", get(status))
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OutputState {
     channel: String,
-    id: String,
-    name: String,
-    running: bool,
-    /// Packets or blocks sent so far.
-    sent: u64,
-    error: String,
     /// The sounds playing (their address).
     playing: Vec<String>,
 }
 
 async fn status(CurrentUser(_): CurrentUser) -> Json<Vec<OutputState>> {
-    let list = outputs()
+    let list = mixers_of()
         .iter()
-        .map(|((ch, id), r)| {
-            let (sent, err) = r.out.as_ref().map_or((0, String::new()), |o| {
-                (
-                    o.stats.sent.load(std::sync::atomic::Ordering::Relaxed),
-                    o.stats
-                        .error
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone(),
-                )
-            });
-            OutputState {
-                channel: ch.clone(),
-                id: id.clone(),
-                name: r.config.name.clone(),
-                running: r.out.is_some(),
-                sent,
-                error: if r.error.is_empty() {
-                    err
-                } else {
-                    r.error.clone()
-                },
-                playing: r.mixer.playing(),
-            }
+        .map(|(ch, m)| OutputState {
+            channel: ch.clone(),
+            playing: m.playing(),
         })
         .collect();
     Json(list)
-}
-
-async fn devices(CurrentUser(_): CurrentUser) -> Json<Vec<String>> {
-    Json(
-        tokio::task::spawn_blocking(audio::devices)
-            .await
-            .unwrap_or_default(),
-    )
-}
-
-/// The SDP of an AES67 output (for receivers without SAP).
-async fn sdp(
-    State(s): State<Shared>,
-    CurrentUser(_): CurrentUser,
-    UrlPath((channel, id)): UrlPath<(String, String)>,
-) -> axum::response::Response {
-    let Some(a) = s
-        .channels
-        .get(&channel)
-        .and_then(|c| c.config.load().audio.iter().find(|a| a.id == id).cloned())
-    else {
-        return crate::api::not_found("audio output").into_response();
-    };
-    let ptp = s.perf.sync.get().ptp;
-    let refclk = ptp
-        .grandmaster
-        .as_deref()
-        .and_then(audio::ptp_clock_id)
-        .map(|g| format!("{g}:{}", ptp.domain));
-    (
-        [(axum::http::header::CONTENT_TYPE, "application/sdp")],
-        a.sdp(refclk.as_deref()),
-    )
-        .into_response()
 }
 
 #[cfg(test)]

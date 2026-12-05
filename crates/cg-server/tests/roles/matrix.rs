@@ -67,30 +67,6 @@ fn font() -> Vec<u8> {
 fn matrix_admin_only_routes() {
     let w = World::new();
     let rows = vec![
-        row("GET /api/users", ADMIN, |_, c, _| c.get("/api/users")),
-        row("POST /api/users", ADMIN, |w, c, _| {
-            c.post(
-                "/api/users",
-                json!({ "username": w.unique("new"), "password": PASSWORD, "role": "viewer" }),
-            )
-        }),
-        row("PUT /api/users/{id}", ADMIN, |w, c, _| {
-            c.put(
-                &format!("/api/users/{}", w.id("viewer")),
-                json!({ "username": "viewer", "role": "viewer", "displayName": w.unique("Vic ") }),
-            )
-        }),
-        row("DELETE /api/users/{id}", ADMIN, |w, c, role| {
-            let id = if role == "admin" {
-                create_user(&w.admin, &w.unique("leaving"), "viewer", json!({}))["id"]
-                    .as_str()
-                    .unwrap()
-                    .to_string()
-            } else {
-                w.id("viewer").to_string()
-            };
-            c.delete(&format!("/api/users/{id}"))
-        }),
         row("POST /api/keys (for another user)", ADMIN, |w, c, role| {
             let other = if role == "viewer" {
                 "operator"
@@ -115,13 +91,6 @@ fn matrix_admin_only_routes() {
                 c.delete(&format!("/api/keys/{id}"))
             },
         ),
-        row("POST /api/keys/{id}/reveal", ADMIN, |w, c, _| {
-            let id = key_of(w, w.id("operator"));
-            c.post(
-                &format!("/api/keys/{id}/reveal"),
-                json!({ "password": PASSWORD }),
-            )
-        }),
         row("GET /api/stations", ADMIN, |_, c, _| c.get("/api/stations")),
         row("POST /api/stations", ADMIN, |w, c, _| {
             off_station(c, || {
@@ -136,82 +105,33 @@ fn matrix_admin_only_routes() {
             let id = station_id(w);
             c.delete(&format!("/api/stations/{id}"))
         }),
-        row("GET /api/system/health", ADMIN, |_, c, _| {
-            c.get("/api/system/health")
-        }),
-        row("GET /api/system/health/journal", ADMIN, |_, c, _| {
-            c.get("/api/system/health/journal")
-        }),
-        row("POST /api/system/health/seen", ADMIN, |_, c, _| {
-            c.post_empty("/api/system/health/seen")
-        }),
-        row("GET /api/system/logs", ADMIN, |_, c, _| {
-            c.get("/api/system/logs")
-        }),
-        row("GET /api/system/time", ADMIN, |_, c, _| {
-            c.get("/api/system/time")
-        }),
-        row("GET /api/hardware", ADMIN, |_, c, _| c.get("/api/hardware")),
-        row("GET /api/security/tls", ADMIN, |_, c, _| {
-            c.get("/api/security/tls")
-        }),
-        row("GET /api/system/update", ADMIN, |_, c, _| {
-            c.get("/api/system/update")
-        }),
-        row("PUT /api/system/update/settings", ADMIN, |_, c, _| {
-            c.put(
-                "/api/system/update/settings",
-                json!({ "repo": "example/strata", "autoCheck": false }),
-            )
-        }),
         row("GET /api/mos/status", ADMIN, |_, c, _| {
             c.get("/api/mos/status")
         }),
-        // Allowed calls not made: they would change the machine, restart or
-        // stop the server, or reach the Internet.
-        refusals("PUT /api/system/config", ADMIN, |_, c, _| {
-            c.put("/api/system/config", json!({}))
+        row("GET /strata/settings", ADMIN, |_, c, _| {
+            c.get("/strata/settings")
         }),
-        refusals("POST /api/system/time/sync", ADMIN, |_, c, _| {
-            c.post_empty("/api/system/time/sync")
-        }),
-        refusals("POST /api/security/tls/self-signed", ADMIN, |_, c, _| {
-            c.post_empty("/api/security/tls/self-signed")
-        }),
-        refusals("POST /api/security/sso/test", ADMIN, |_, c, _| {
+        row(
+            "PUT /strata/settings (nothing changed)",
+            ADMIN,
+            |_, c, _| c.put("/strata/settings", json!({ "values": {} })),
+        ),
+        row("POST /api/keys (with a role)", ADMIN, |w, c, _| {
             c.post(
-                "/api/security/sso/test",
-                json!({ "issuer": "https://login.example.invalid" }),
+                "/api/keys",
+                json!({ "name": w.unique("Deck "), "role": "viewer" }),
             )
         }),
-        refusals("POST /api/system/update/check", ADMIN, |_, c, _| {
-            c.post_empty("/api/system/update/check")
-        }),
-        refusals("POST /api/system/update/install", ADMIN, |_, c, _| {
-            c.post("/api/system/update/install", json!({}))
-        }),
-        refusals("POST /api/system/update/rollback", ADMIN, |_, c, _| {
-            c.post_empty("/api/system/update/rollback")
-        }),
-        refusals("POST /api/system/restart", ADMIN, |_, c, _| {
-            c.post_empty("/api/system/restart")
-        }),
-        refusals("POST /api/system/restart-server", ADMIN, |_, c, _| {
-            c.post_empty("/api/system/restart-server")
-        }),
-        refusals("PUT /api/system/network", ADMIN, |_, c, _| {
-            c.put("/api/system/network", json!({}))
+        // Allowed calls not made: they would restart the engine, reach the
+        // Internet or Strata Core (not there in the tests).
+        refusals("PUT /api/system/config", ADMIN, |_, c, _| {
+            c.put("/api/system/config", json!({}))
         }),
         refusals("POST /api/iconlib/libraries/check", ADMIN, |_, c, _| {
             c.post_empty("/api/iconlib/libraries/check")
         }),
-        // The server's own machine only (the tray app): nobody from another
-        // computer, not even an admin.
-        row("POST /api/system/stop (remote)", &[], |_, c, _| {
-            c.post_empty("/api/system/stop")
-        }),
-        row("GET /api/system/tray (remote)", &[], |_, c, _| {
-            c.get("/api/system/tray")
+        refusals("GET /api/core/destinations", ADMIN, |_, c, _| {
+            c.get("/api/core/destinations")
         }),
     ];
     run_matrix(&w, &rows);
@@ -542,12 +462,6 @@ fn matrix_rundown_media_and_self_service_routes() {
             )
         }),
         // Everyone, for themselves.
-        row("PUT /api/me/lang", EVERYONE, |_, c, _| {
-            c.put("/api/me/lang", json!({ "lang": "en" }))
-        }),
-        row("PUT /api/me/theme", EVERYONE, |_, c, _| {
-            c.put("/api/me/theme", json!({ "theme": "light" }))
-        }),
         row("PUT /api/me/shortcuts", EVERYONE, |_, c, _| {
             c.put("/api/me/shortcuts", json!({ "bindings": null }))
         }),
@@ -819,9 +733,6 @@ fn matrix_reads_for_everyone() {
             c.get("/api/me/display")
         }),
         row("GET /api/system", EVERYONE, |_, c, _| c.get("/api/system")),
-        row("GET /api/system/metrics", EVERYONE, |_, c, _| {
-            c.get("/api/system/metrics")
-        }),
         row("GET /api/asrun", EVERYONE, |_, c, _| c.get("/api/asrun")),
         row("GET /api/timecode", EVERYONE, |_, c, _| {
             c.get("/api/timecode")

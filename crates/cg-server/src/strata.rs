@@ -1,0 +1,210 @@
+//! What Graphics tells the Core (docs/APPLIS.md of the Core): whether
+//! someone may open it (`GET /strata/access`), its own settings shown in
+//! Strata Core › Graphics (`GET`/`PUT /strata/settings`), and the Core saying
+//! that rights or groups changed (`POST /strata/changed`).
+
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use crate::{
+    api::{bad, internal, require, ApiResult},
+    auth::{CurrentUser, User},
+    config::ServerConfig,
+    state::Shared,
+};
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/strata/access", get(access))
+        .route("/strata/settings", get(get_settings).put(put_settings))
+        .route("/strata/changed", post(changed))
+        .route("/api/core/sources", get(core_sources))
+        .route("/api/core/destinations", get(core_destinations))
+}
+
+/// The sources of the Core with a picture, for the inputs (signed in).
+async fn core_sources(CurrentUser(_): CurrentUser) -> ApiResult<Json<Value>> {
+    let list = tokio::task::spawn_blocking(|| crate::core::core().sources())
+        .await
+        .map_err(internal)?
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    let sources: Vec<Value> = list
+        .sources
+        .iter()
+        .filter(|s| s.video.is_some() && s.way != "out")
+        .map(|s| {
+            json!({
+                "key": s.key, "label": s.label, "kind": s.kind, "logo": s.logo,
+                "settling": s.settling, "disconnected": s.disconnected,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "sources": sources })))
+}
+
+/// The destinations of the Core Graphics may use (admins: the channels'
+/// outputs).
+async fn core_destinations(CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.is_admin())?;
+    let list = tokio::task::spawn_blocking(crate::dests::list)
+        .await
+        .map_err(internal)?
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(json!({ "destinations": list })))
+}
+
+/// Whether the person the Core asks about may open Graphics.
+async fn access(headers: HeaderMap) -> Json<Value> {
+    let ok = User::from_headers(&headers).is_some_and(|u| u.access);
+    Json(json!({ "access": ok }))
+}
+
+/// Rights or groups changed in the Core: open pages reconnect with what
+/// each may do now.
+async fn changed(State(s): State<Shared>) -> StatusCode {
+    s.auth.everyone_changed();
+    StatusCode::NO_CONTENT
+}
+
+fn w(fr: bool, en: &'static str, fr_text: &'static str) -> &'static str {
+    if fr {
+        fr_text
+    } else {
+        en
+    }
+}
+
+fn doc(cfg: &ServerConfig, fr: bool) -> Value {
+    let c = &cfg.control;
+    json!({ "sections": [
+        {
+            "id": "general",
+            "name": w(fr, "General", "Général"),
+            "icon": "settings",
+            "cards": [{
+                "title": w(fr, "Graphics", "Habillage"),
+                "icon": "layers",
+                "fields": [
+                    { "key": "publicOutputs", "type": "switch",
+                      "label": w(fr, "HTML5 pages without signing in", "Pages HTML5 sans connexion"),
+                      "value": cfg.public_outputs },
+                    { "key": "timezone", "type": "text",
+                      "label": w(fr, "Time zone of the clocks", "Fuseau des horloges"),
+                      "placeholder": w(fr, "The server's", "Celui du serveur"),
+                      "value": cfg.timezone },
+                ],
+            }],
+        },
+        {
+            "id": "control",
+            "name": w(fr, "Control", "Contrôle"),
+            "icon": "gamepad-2",
+            "cards": [{
+                "title": w(fr, "Control surfaces", "Surfaces de contrôle"),
+                "icon": "gamepad-2",
+                "fields": [
+                    { "key": "control.oscEnabled", "type": "switch", "label": "OSC", "value": c.osc_enabled },
+                    { "key": "control.oscPort", "type": "number", "label": w(fr, "OSC port", "Port OSC"),
+                      "min": 1, "max": 65535, "step": 1, "value": c.osc_port },
+                    { "key": "control.tcpEnabled", "type": "switch", "label": "TCP", "value": c.tcp_enabled },
+                    { "key": "control.tcpPort", "type": "number", "label": w(fr, "TCP port", "Port TCP"),
+                      "min": 1, "max": 65535, "step": 1, "value": c.tcp_port },
+                    { "key": "control.allow", "type": "text",
+                      "label": w(fr, "Allowed addresses", "Adresses permises"),
+                      "placeholder": "10.0.0.0/24, 192.168.1.20",
+                      "value": c.allow.join(", ") },
+                ],
+            }],
+        },
+    ]})
+}
+
+fn speaks_french(me: &User) -> bool {
+    me.lang.is_empty() || me.lang.starts_with("fr")
+}
+
+async fn get_settings(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+) -> ApiResult<Json<Value>> {
+    require(me.is_admin())?;
+    Ok(Json(doc(&s.config.load(), speaks_french(&me))))
+}
+
+#[derive(Deserialize)]
+struct Put {
+    #[serde(default)]
+    values: Map<String, Value>,
+}
+
+fn port(v: &Value, now: u16) -> ApiResult<u16> {
+    match v.as_u64() {
+        Some(n @ 1..=65535) => Ok(n as u16),
+        None if v.is_null() => Ok(now),
+        _ => Err(bad(json!({ "error": "port 1-65535" }))),
+    }
+}
+
+async fn put_settings(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    Json(b): Json<Put>,
+) -> ApiResult<Json<Value>> {
+    require(me.is_admin())?;
+    let dir = s.data_dir.clone();
+    let before = {
+        let d = dir.clone();
+        tokio::task::spawn_blocking(move || ServerConfig::load(&d))
+            .await
+            .map_err(internal)?
+    };
+    let mut cfg = before.clone();
+    for (k, v) in &b.values {
+        let text = || v.as_str().unwrap_or("").trim().to_string();
+        match k.as_str() {
+            "publicOutputs" => cfg.public_outputs = v.as_bool().unwrap_or(cfg.public_outputs),
+            "timezone" => cfg.timezone = text(),
+            "control.oscEnabled" => {
+                cfg.control.osc_enabled = v.as_bool().unwrap_or(cfg.control.osc_enabled)
+            }
+            "control.tcpEnabled" => {
+                cfg.control.tcp_enabled = v.as_bool().unwrap_or(cfg.control.tcp_enabled)
+            }
+            "control.oscPort" => cfg.control.osc_port = port(v, cfg.control.osc_port)?,
+            "control.tcpPort" => cfg.control.tcp_port = port(v, cfg.control.tcp_port)?,
+            "control.allow" => {
+                cfg.control.allow = text()
+                    .split([',', ' ', '\n'])
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty())
+                    .map(String::from)
+                    .collect()
+            }
+            _ => {}
+        }
+    }
+    cfg.normalize();
+    cfg.validate()
+        .map_err(|e| bad(json!({ "error": e }).to_string()))?;
+    let plan = crate::reconfig::plan(&before, &cfg);
+    let saved = cfg.clone();
+    tokio::task::spawn_blocking(move || saved.save(&dir))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
+    match plan {
+        crate::reconfig::Plan::Restart => s.restart.notify_one(),
+        crate::reconfig::Plan::InPlace { inputs, channels } => {
+            crate::reconfig::apply(&s, &cfg, inputs, &channels)
+        }
+    }
+    s.changed("config");
+    tracing::info!("settings changed by {} (in the Core)", me.username);
+    Ok(Json(doc(&cfg, speaks_french(&me))))
+}

@@ -18,16 +18,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use cg_core::playout::Phase;
 use cg_core::{ChannelState, Project};
-use cg_output::ndi::NdiSender;
-use cg_output::sdi::DeckLinkOutput;
-use cg_output::st2110::St2110Sender;
-use cg_output::stream::StreamSender;
-use cg_output::{FrameClock, OutputError, OutputSink};
+use cg_output::mxl::{Flows, MxlOutput};
+use cg_output::{OutputError, OutputSink};
 use cg_render::slate::Slate;
 use cg_render::{Frame, FrameCache, OutputFormat, Renderer};
 
 use crate::config::ChannelConfig;
-use crate::hardware::ClockReference;
 use crate::perf::{ClockStats, PictureStats, SinkStats};
 use crate::state::{ChannelRt, OutputStatus, Shared};
 
@@ -38,8 +34,6 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// A started output.
 struct Opened {
     id: String,
-    kind: &'static str,
-    name: String,
     /// Its settings (an output whose settings change is opened again).
     key: String,
     sink: Box<dyn OutputSink>,
@@ -50,97 +44,80 @@ fn key_of(o: &impl serde::Serialize) -> String {
     serde_json::to_string(o).unwrap_or_default()
 }
 
+/// The flows of a picture in MXL (`graphics/<channel>/<picture>`): what
+/// the destinations of the Core are sent.
+pub fn flows_of(channel: &str, picture: &str) -> Flows {
+    Flows::of(&format!(
+        "{}/{channel}/{picture}",
+        crate::core::app_id()
+    ))
+}
+
+/// The id of a picture's MXL writer among its outputs.
+const MXL: &str = "mxl";
+
+/// Opens what a picture's settings ask: its flows in MXL as soon as one
+/// destination of the Core is on (the Core sends them on; the HTML5 pages
+/// need nothing here).
 fn open_outputs(
     cfg: &ChannelConfig,
+    picture: &str,
     outputs: &crate::config::OutputsConfig,
     size: (u32, u32),
-    period: Duration,
     status: &OutputStatus,
-    hls_root: &std::path::Path,
 ) -> Vec<Opened> {
-    let mut sinks = Vec::new();
-    // Switched off: shown as such, not started.
-    let off = |id: &str| status.set(&cfg.id, id, true, "Off");
-    let mut opened = |id: &str,
-                      name: &str,
-                      key: String,
-                      kind: &'static str,
-                      r: Result<Box<dyn OutputSink>, OutputError>| match r {
-        Ok(sink) => {
-            status.set(&cfg.id, id, true, "Running");
-            sinks.push(Opened {
-                id: id.to_string(),
-                kind,
-                name: name.to_string(),
-                key,
-                sink,
-            });
+    if !outputs.core.iter().any(|o| o.enabled) {
+        for o in &outputs.core {
+            status.set(&cfg.id, &o.id, true, "Off");
         }
-        Err(e) => {
-            tracing::error!(
-                channel = cfg.name,
-                output = name,
-                "cannot start {kind} output: {e}"
-            );
-            status.set_detailed(&cfg.id, id, false, short(&e), e.to_string());
-        }
-    };
-    for o in &outputs.st2110 {
-        if !o.enabled {
-            off(&o.id);
-            continue;
-        }
-        let r = St2110Sender::start(o.clone(), period).map(|s| Box::new(s) as Box<dyn OutputSink>);
-        opened(&o.id, &o.name, key_of(o), "st2110", r);
+        return Vec::new();
     }
-    for o in &outputs.sdi {
-        if !o.enabled {
-            off(&o.id);
-            continue;
-        }
-        let r = DeckLinkOutput::open(
-            o.clone(),
-            size.0,
-            size.1,
+    let flows = flows_of(&cfg.id, picture);
+    let label = if picture == "main" {
+        format!("Graphics · {}", cfg.name)
+    } else {
+        let name = cfg
+            .renditions
+            .iter()
+            .find(|r| r.id == picture)
+            .map_or(picture, |r| r.name.as_str());
+        format!("Graphics · {} · {name}", cfg.name)
+    };
+    // The sounds of the Logics go with the main picture.
+    let mixer = (picture == "main").then(|| crate::sound::mixer(&cfg.id));
+    let opened = match crate::core::mxl() {
+        Some(mxl) => MxlOutput::open(
+            &mxl,
+            &flows,
+            &label,
+            size,
             (cfg.frame_rate.num, cfg.frame_rate.den),
             cfg.interlaced,
-        )
-        .map(|s| Box::new(s) as Box<dyn OutputSink>);
-        opened(&o.id, &o.name, key_of(o), "sdi", r);
-    }
-    let rate = (cfg.frame_rate.num, cfg.frame_rate.den);
-    for o in &outputs.ndi {
-        if !o.enabled {
-            off(&o.id);
-            continue;
-        }
-        let r = NdiSender::open(o.clone(), rate).map(|s| Box::new(s) as Box<dyn OutputSink>);
-        opened(&o.id, &o.name, key_of(o), "ndi", r);
-    }
-    for o in &outputs.streams {
-        if !o.enabled {
-            off(&o.id);
-            continue;
-        }
-        let hls = (o.protocol == cg_output::stream::Protocol::Hls).then(|| hls_root.join(&o.id));
-        let r = StreamSender::open(o.clone(), size.0, size.1, rate, hls)
-            .map(|s| Box::new(s) as Box<dyn OutputSink>);
-        opened(&o.id, &o.name, key_of(o), "stream", r);
-    }
-    if let Some(path) = cg_output::ndi::loaded_path() {
-        for o in &outputs.ndi {
-            if sinks.iter().any(|s| s.id == o.id) {
-                status.set_detailed(
-                    &cfg.id,
-                    &o.id,
-                    true,
-                    "Running",
-                    format!("NDI runtime: {path}"),
-                );
+            mixer,
+        ),
+        None => Err(OutputError::Message(
+            "MXL is not available on this server".into(),
+        )),
+    };
+    match opened {
+        Ok(sink) => {
+            for o in &outputs.core {
+                status.set(&cfg.id, &o.id, o.enabled, if o.enabled { "Running" } else { "Off" });
             }
+            vec![Opened {
+                id: MXL.into(),
+                key: key_of(&(size, cfg.frame_rate, cfg.interlaced)),
+                sink: Box::new(sink),
+            }]
+        }
+        Err(e) => {
+            tracing::error!(channel = cfg.name, picture, "cannot write the picture in MXL: {e}");
+            for o in &outputs.core {
+                status.set_detailed(&cfg.id, &o.id, false, short(&e), e.to_string());
+            }
+            Vec::new()
         }
     }
-    sinks
 }
 
 /// An error as the outputs page shows it (details stay in the log).
@@ -154,9 +131,7 @@ fn short(e: &OutputError) -> String {
 /// Starts every channel. The tasks end by themselves once the cycle closes
 /// (`state.closing`), after their outputs have stopped.
 pub fn start(state: &Shared) -> Vec<tokio::task::JoinHandle<()>> {
-    cg_output::ndi::set_library_path(&state.config.load().ndi_library);
     crate::webimages::install(state.assets_dir());
-    crate::sound::start(state);
     state
         .channels
         .values()
@@ -305,8 +280,6 @@ struct Picture {
     /// The live source under the graphics (it then holds the outputs).
     mixer: Option<Mixer>,
     renders: Vec<std::thread::JoinHandle<()>>,
-    /// The frame clock of its first output that has one (a DeckLink card).
-    card: Option<Arc<dyn FrameClock>>,
     /// The output whose graphics it draws (0: the antenne).
     bus: u32,
 }
@@ -496,18 +469,9 @@ fn render_loop(
 
 /// Opens a channel's outputs and starts the render threads of each picture that has some.
 fn start_pictures(state: &Shared, cfg: &ChannelConfig) -> Vec<Picture> {
-    let period = cfg.frame_rate.frame_duration();
     let mut pictures = Vec::new();
     for (id, width, height, outputs) in cfg.pictures() {
-        let hls = state.hls_dir().join(&cfg.id).join(id);
-        let opened = open_outputs(
-            cfg,
-            outputs,
-            (width, height),
-            period,
-            &state.output_status,
-            &hls,
-        );
+        let opened = open_outputs(cfg, id, outputs, (width, height), &state.output_status);
         if opened.is_empty() {
             continue;
         }
@@ -532,14 +496,12 @@ fn build_picture(
         .find(|p| p.0 == id)
         .map_or((cfg.width, cfg.height), |p| (p.1, p.2));
     let rendition = cfg.renditions.iter().find(|r| r.id == id);
-    let name = rendition.map_or("Principal", |r| r.name.as_str());
     let bus = rendition.map_or(0, |r| r.bus);
-    let stats = state.perf.picture(&cfg.id, id, name, width, height);
-    let card = opened.iter().find_map(|o| o.sink.frame_clock());
+    let stats = state.perf.picture(&cfg.id, id);
     let outputs = opened
         .into_iter()
         .map(|o| {
-            let s = stats.output(&o.id, o.kind, &o.name);
+            let s = stats.output(&o.id);
             OutputThread::start(o, s, state.output_status.clone(), cfg.id.clone())
         })
         .collect();
@@ -595,7 +557,6 @@ fn build_picture(
         outputs,
         mixer,
         renders,
-        card,
         bus,
     }
 }
@@ -611,35 +572,19 @@ struct Opening {
     whole: bool,
 }
 
-/// Every output of a picture's settings, by id: its settings (as compared)
-/// and whether it is on.
-fn outputs_of(o: &crate::config::OutputsConfig) -> Vec<(String, String, bool)> {
-    let mut v = Vec::new();
-    v.extend(
-        o.st2110
-            .iter()
-            .map(|x| (x.id.clone(), key_of(x), x.enabled)),
-    );
-    v.extend(o.sdi.iter().map(|x| (x.id.clone(), key_of(x), x.enabled)));
-    v.extend(o.ndi.iter().map(|x| (x.id.clone(), key_of(x), x.enabled)));
-    v.extend(
-        o.streams
-            .iter()
-            .map(|x| (x.id.clone(), key_of(x), x.enabled)),
-    );
-    v
-}
-
-/// Only the outputs of `o` whose id is in `ids`.
-fn only(o: &crate::config::OutputsConfig, ids: &[String]) -> crate::config::OutputsConfig {
-    let has = |id: &String| ids.contains(id);
-    crate::config::OutputsConfig {
-        st2110: o.st2110.iter().filter(|x| has(&x.id)).cloned().collect(),
-        sdi: o.sdi.iter().filter(|x| has(&x.id)).cloned().collect(),
-        ndi: o.ndi.iter().filter(|x| has(&x.id)).cloned().collect(),
-        html5: Vec::new(),
-        streams: o.streams.iter().filter(|x| has(&x.id)).cloned().collect(),
-    }
+/// What a picture's settings open, by id: its MXL writer when one
+/// destination of the Core is on (reopened only when the picture's format
+/// changes: the destinations follow without a cut).
+fn outputs_of(
+    cfg: &ChannelConfig,
+    size: (u32, u32),
+    o: &crate::config::OutputsConfig,
+) -> Vec<(String, String, bool)> {
+    vec![(
+        MXL.to_string(),
+        key_of(&(size, cfg.frame_rate, cfg.interlaced)),
+        o.core.iter().any(|x| x.enabled),
+    )]
 }
 
 /// The channel's outputs changed while it runs (`crate::reconfig`): the
@@ -653,12 +598,12 @@ fn reconfigure(
     pictures: &mut [Picture],
     opening: &mpsc::Sender<Opening>,
 ) {
-    for (id, _, _, settings) in cfg.pictures() {
+    for (id, width, height, settings) in cfg.pictures() {
         let at = pictures.iter().position(|p| p.id == id);
         if at.is_some_and(|i| pictures[i].settings == *settings) {
             continue;
         }
-        let wanted = outputs_of(settings);
+        let wanted = outputs_of(cfg, (width, height), settings);
         let (whole, ids): (bool, Vec<String>) = match at {
             Some(i) if pictures[i].mixer.is_none() => {
                 let p = &mut pictures[i];
@@ -703,15 +648,11 @@ fn reconfigure(
                     .into_iter()
                     .find(|p| p.0 == picture)
                     .map_or((cfg.width, cfg.height), |p| (p.1, p.2));
-                let hls = state.hls_dir().join(&cfg.id).join(&picture);
-                let opened = open_outputs(
-                    &cfg,
-                    &only(&settings, &ids),
-                    (width, height),
-                    cfg.frame_rate.frame_duration(),
-                    &state.output_status,
-                    &hls,
-                );
+                let opened = if ids.is_empty() {
+                    Vec::new()
+                } else {
+                    open_outputs(&cfg, &picture, &settings, (width, height), &state.output_status)
+                };
                 let _ = tx.send(Opening {
                     picture,
                     settings,
@@ -738,7 +679,7 @@ fn take_opened(
             Some(i) if !o.whole => {
                 let p = &mut pictures[i];
                 for x in o.opened {
-                    let s = p.stats.output(&x.id, x.kind, &x.name);
+                    let s = p.stats.output(&x.id);
                     p.outputs.push(OutputThread::start(
                         x,
                         s,
@@ -867,55 +808,10 @@ fn clock(
     crate::rt::prioritize(crate::rt::Work::Clock);
     let rate = ch.config.load().frame_rate;
     let period = rate.frame_duration();
-    let reference = ch
-        .config
-        .load()
-        .clock
-        .unwrap_or(state.config.load().hardware.sync.reference);
-    let tai = state.config.load().hardware.sync.tai_offset;
-    let card = pictures.iter().find_map(|p| p.card.clone());
-    let auto = reference == ClockReference::Auto;
-    // What Auto follows now: the card when its reference input is locked,
-    // else PTP when locked, else the card's own clock (an SDI output is on
-    // it), else the server's time.
-    let choose = |card: &Option<Arc<dyn FrameClock>>| {
-        let ptp = state.perf.sync.get().ptp.locked;
-        match card {
-            Some(c) if c.locked() == Some(true) => ClockReference::Decklink,
-            _ if ptp => ClockReference::Ptp,
-            Some(_) => ClockReference::Decklink,
-            None => ClockReference::Free,
-        }
-    };
-    let mut followed = match (reference, &card) {
-        (ClockReference::Auto, _) => choose(&card),
-        // An SDI output is on the card's clock: the channel follows it, so
-        // the card never has to repeat or drop a frame to stay in step.
-        (ClockReference::Free, Some(_)) => {
-            tracing::info!(
-                channel = ch.config.load().name,
-                "the channel runs on its DeckLink output's clock"
-            );
-            ClockReference::Decklink
-        }
-        (ClockReference::Decklink, None) => {
-            tracing::warn!(
-                channel = ch.config.load().name,
-                "no DeckLink output to follow: the channel runs on the server's time"
-            );
-            ClockReference::Free
-        }
-        (r, _) => r,
-    };
-    let pace_for = |r: ClockReference| match (&card, r) {
-        (Some(clock), ClockReference::Decklink) => Pace::card(clock.clone(), period),
-        // PTP or the server's time: the same grid on the system clock (PTP
-        // sets it when phc2sys runs, NTP otherwise).
-        _ => Pace::Grid(Grid::new(rate, tai)),
-    };
-    let mut pace = pace_for(followed);
-    stats.set_reference(followed, &ch.config.load().name);
-    let check_every = (rate.num as u64 / rate.den.max(1) as u64).max(1);
+    // The frame grid of the server's TAI time (PTP sets it when the Core
+    // follows a grandmaster, NTP otherwise): the instants MXL counts grains
+    // on, those of every flow of the server.
+    let mut pace = Grid::new(rate, TAI_OFFSET);
     let mut n: u64 = 0;
     let mut saved_at = Instant::now();
     let (opened_tx, opened_rx) = mpsc::channel::<Opening>();
@@ -926,33 +822,8 @@ fn clock(
             reconfigure(state, &cfg, &mut pictures, &opened_tx);
         }
         take_opened(state, &ch.config.load(), &mut pictures, &opened_rx);
-        // Auto: about once a second, the reference that is best now.
-        if auto && n.is_multiple_of(check_every) {
-            let now = choose(&card);
-            if now != followed {
-                tracing::info!(
-                    channel = ch.config.load().name,
-                    "the channel now follows {}",
-                    match now {
-                        ClockReference::Decklink => "its DeckLink card",
-                        ClockReference::Ptp => "PTP",
-                        _ => "the server's time",
-                    }
-                );
-                if (now == ClockReference::Decklink) != (followed == ClockReference::Decklink) {
-                    pace = pace_for(now);
-                }
-                followed = now;
-                stats.set_reference(followed, &ch.config.load().name);
-            }
-        }
         let tick = pace.next();
         stats.ticked(tick.late);
-        if let Pace::Card { clock, .. } = &pace {
-            if n % 25 == 1 {
-                stats.set_locked(clock.locked());
-            }
-        }
         if tick.skipped > 0 {
             stats.skipped(tick.skipped);
             n += tick.skipped;
@@ -1005,84 +876,8 @@ struct Tick {
     skipped: u64,
 }
 
-/// When the ticks of a channel fall.
-enum Pace {
-    /// On the frame grid of the system clock (set by PTP when phc2sys
-    /// runs, by NTP otherwise).
-    Grid(Grid),
-    /// On the frame boundaries of a DeckLink output (its genlock); on its
-    /// own while the card does not tick.
-    Card {
-        clock: Arc<dyn FrameClock>,
-        period: Duration,
-        start: Instant,
-        wall: SystemTime,
-        last: Instant,
-        /// Ticks so far: frame times fall one period apart on the card's
-        /// grid, whatever the jitter of its callbacks.
-        n: u64,
-    },
-}
-
-impl Pace {
-    fn card(clock: Arc<dyn FrameClock>, period: Duration) -> Self {
-        let now = Instant::now();
-        Pace::Card {
-            clock,
-            period,
-            start: now,
-            wall: SystemTime::now(),
-            last: now,
-            n: 0,
-        }
-    }
-
-    /// Waits for the next tick.
-    fn next(&mut self) -> Tick {
-        match self {
-            Pace::Card {
-                clock,
-                period,
-                start,
-                wall,
-                last,
-                n,
-            } => {
-                let due = *last + *period;
-                if !clock.wait(*period * 2) {
-                    wait_until(due);
-                }
-                let now = Instant::now();
-                let gap = now - *last;
-                *last = now;
-                // The card ticks on its own reference: lateness is how far a
-                // tick strays from one period after the previous one.
-                let late = now.saturating_duration_since(due);
-                let skipped = if gap > *period * 2 {
-                    (gap.as_secs_f64() / period.as_secs_f64()) as u64 - 1
-                } else {
-                    0
-                };
-                *n += 1 + skipped;
-                // Frame times one period apart on the card's grid (a callback
-                // that comes a little early or late does not move what the
-                // frame shows); the grid is set again on the system clock
-                // when the two drift a frame apart.
-                let grid = Duration::from_secs_f64(*n as f64 * period.as_secs_f64());
-                let real = now - *start;
-                if real.abs_diff(grid) > *period {
-                    *start = now - grid;
-                }
-                Tick {
-                    at: *wall + grid,
-                    late,
-                    skipped,
-                }
-            }
-            Pace::Grid(g) => g.next(),
-        }
-    }
-}
+/// TAI − UTC (37 s since 2017).
+const TAI_OFFSET: u32 = 37;
 
 /// SMPTE ST 2059-1 alignment: frame k starts k frame periods after the PTP
 /// epoch (1970-01-01 TAI), so every device locked to the same grandmaster
@@ -1418,13 +1213,11 @@ mod tests {
     fn a_slow_output_takes_the_newest_frame() {
         let got = Arc::new(Mutex::new(Vec::new()));
         let perf = crate::perf::Perf::default();
-        let pic = perf.picture("c", "main", "Main", 1, 1);
-        let stats = pic.output("o", "ndi", "O");
+        let pic = perf.picture("c", "main");
+        let stats = pic.output("o");
         let o = OutputThread::start(
             Opened {
                 id: "o".into(),
-                kind: "ndi",
-                name: "O".into(),
                 key: String::new(),
                 sink: Box::new(Slow(got.clone())),
             },
@@ -1464,16 +1257,14 @@ mod tests {
             }
         }
         let perf = crate::perf::Perf::default();
-        let stats = perf.picture("c", "main", "Main", 1, 1);
+        let stats = perf.picture("c", "main");
         let out = OutputThread::start(
             Opened {
                 id: "o".into(),
-                kind: "ndi",
-                name: "O".into(),
                 key: String::new(),
                 sink: Box::new(Record(got.clone())),
             },
-            stats.output("o", "ndi", "O"),
+            stats.output("o"),
             Arc::new(OutputStatus::default()),
             "c".into(),
         );
@@ -1489,7 +1280,6 @@ mod tests {
             outputs: vec![out],
             mixer: None,
             renders: Vec::new(),
-            card: None,
             bus: 0,
         };
         // Frames of ticks 1, 2 and 4 (3 never came), each `width` wide = its tick.
@@ -1568,53 +1358,5 @@ mod tests {
                 .unwrap_or_else(|e| e.duration());
             assert!(off < Duration::from_millis(40), "{off:?}");
         }
-    }
-
-    /// A card ticking every 10 ms, then stopping.
-    struct FakeCard {
-        ticks: Mutex<u32>,
-    }
-
-    impl FrameClock for FakeCard {
-        fn wait(&self, timeout: Duration) -> bool {
-            let mut t = lock(&self.ticks);
-            if *t == 0 {
-                std::thread::sleep(timeout);
-                return false;
-            }
-            *t -= 1;
-            std::thread::sleep(Duration::from_millis(10));
-            true
-        }
-        fn locked(&self) -> Option<bool> {
-            Some(true)
-        }
-    }
-
-    #[test]
-    fn a_card_drives_the_clock_and_its_absence_does_not_stop_it() {
-        let period = Duration::from_millis(200);
-        let mut pace = Pace::card(
-            Arc::new(FakeCard {
-                ticks: Mutex::new(3),
-            }),
-            period,
-        );
-        let start = Instant::now();
-        let mut last = SystemTime::UNIX_EPOCH;
-        for _ in 0..3 {
-            let t = pace.next();
-            assert!(t.at > last);
-            last = t.at;
-        }
-        // The card's own pace (10 ms), not the channel's (200 ms).
-        assert!(
-            start.elapsed() < Duration::from_millis(400),
-            "{:?}",
-            start.elapsed()
-        );
-        // The card stops: the clock goes on (late, as it waited for the card).
-        let t = pace.next();
-        assert!(t.at > last);
     }
 }

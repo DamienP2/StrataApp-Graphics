@@ -39,22 +39,6 @@ pub fn prioritize(work: Work) {
             }
         }
     }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Threading::{
-            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
-            THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_TIME_CRITICAL,
-        };
-        let p = match work {
-            Work::Clock => THREAD_PRIORITY_TIME_CRITICAL,
-            Work::Output => THREAD_PRIORITY_HIGHEST,
-            Work::Render => THREAD_PRIORITY_ABOVE_NORMAL,
-        };
-        // SAFETY: the pseudo-handle of the calling thread.
-        unsafe {
-            SetThreadPriority(GetCurrentThread(), p);
-        }
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    #[cfg(not(target_os = "linux"))]
     let _ = work;
 }

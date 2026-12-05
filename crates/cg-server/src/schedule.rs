@@ -516,26 +516,9 @@ fn refire(e: &Scheduled, tz: &TimeZone, rate: FrameRate, now: i64) -> Option<i64
         .map(|n| n - gap)
 }
 
-/// The external timecode in use, if any: the gap between it and the
-/// server's time of day (ms), and its state for the clients.
-pub fn timecode_state(s: &AppState) -> crate::timecode::TimecodeState {
-    let input = s.config.load().time.timecode_input.trim().to_string();
-    if input.is_empty() {
-        return Default::default();
-    }
-    match s.inputs.timecode(&input) {
-        Some(r) => crate::timecode::TimecodeState {
-            offset_ms: crate::timecode::offset(r.now(), ms_of_day(&s.tz(), now_ms())),
-            ok: true,
-            input,
-            error: None,
-        },
-        None => crate::timecode::TimecodeState {
-            input,
-            error: Some("no timecode on this input: the server's time of day stands in".into()),
-            ..Default::default()
-        },
-    }
+/// The timecode in use: the server's time of day (no gap).
+pub fn timecode_state(_: &AppState) -> crate::timecode::TimecodeState {
+    Default::default()
 }
 
 /// Moves the « at timecode » entries still to come by the change of the gap

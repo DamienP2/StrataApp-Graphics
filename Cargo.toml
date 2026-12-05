@@ -3,9 +3,8 @@ resolver = "2"
 members = ["crates/cg-core", "crates/cg-render", "crates/cg-output", "crates/cg-server"]
 
 [workspace.package]
-version = "0.7.1"
+version = "0.1.0"
 edition = "2021"
-license = "UNLICENSED"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive", "rc"] }

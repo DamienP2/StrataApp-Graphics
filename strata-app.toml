@@ -1,0 +1,43 @@
+id = "graphics"
+name = "Strata Graphics"
+version = "0.1.0"
+icon = "layers"
+port = 8103
+access = "/strata/access"
+settings = "/strata/settings"
+
+[requires]
+core = ">=0.5.28, <1"
+
+[run]
+command = "bin/strata-graphics"
+
+[relay]
+public = ["/output/", "/static/", "/assets/", "/fonts/", "/api/fonts/file/", "/api/qr"]
+
+[outputs]
+name = "Sorties"
+
+[[rights]]
+id = "graphics.access"
+group = "Graphics"
+name = "Accès"
+default = true
+
+[[rights]]
+id = "graphics.operate"
+group = "Graphics"
+name = "Piloter l'antenne"
+
+[[rights]]
+id = "graphics.design"
+group = "Graphics"
+name = "Créer les habillages"
+
+[[rights]]
+id = "graphics.admin"
+group = "Graphics"
+name = "Administrer"
+
+[scopes]
+app_sources = true

@@ -5,6 +5,7 @@ import { setTheme } from './theme';
 import { create } from 'zustand';
 import { useData } from './data/dataStore';
 import { designTemplates } from './engine/drafts';
+import { apiUrl } from './publicPage';
 import { setDefaultTz } from './engine/expr';
 import { designView, type ChannelInfo, type ChannelState, type Command, type DataStatus, type Project, type ProjectSummary, type RundownItem, type Template, type User, type WidgetDef, type Zone } from './engine/types';
 
@@ -310,7 +311,7 @@ export const useApp = create<AppStore>((set, get) => {
     connect(outputChannel) {
       if (socket) return;
       const q = outputChannel ? `?channel=${encodeURIComponent(outputChannel)}` : '';
-      const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws${q}`;
+      const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${apiUrl(`/ws${q}`)}`;
       let delay = 500;
       const open = () => {
         const ws = new WebSocket(url);

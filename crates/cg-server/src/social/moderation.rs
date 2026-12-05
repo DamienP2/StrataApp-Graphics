@@ -1846,7 +1846,6 @@ mod tests {
             people: Default::default(),
             perf: Default::default(),
             config: arc_swap::ArcSwap::from_pointee(config),
-            bind: "127.0.0.1:0".parse().unwrap(),
             started_at: std::time::SystemTime::now(),
             restart: Default::default(),
             closing: tokio::sync::watch::channel(false).0,

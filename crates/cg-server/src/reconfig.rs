@@ -2,12 +2,11 @@
 //! engine starts again (every output closed then opened: a cut on air) or
 //! the change is made in place, the rest going on untouched.
 //!
-//! In place: the time, the video inputs and the tracked cameras (each
-//! started again alone when its settings changed), and a channel's outputs
-//! (NDI, streams, ST 2110, HTML5: only those added, changed or removed are
-//! closed or opened, between two frames). Anything else (formats, frame
-//! rates, renditions, SDI outputs, the hardware, the network, security…)
-//! starts the engine again, as before.
+//! In place: the video inputs and the tracked cameras (each started again
+//! alone when its settings changed), and a channel's outputs (destinations
+//! of the Core, HTML5: the flows stay, only what is sent where changes).
+//! Anything else (formats, frame rates, renditions…) starts the engine
+//! again.
 
 use std::sync::Arc;
 
@@ -26,8 +25,6 @@ pub enum Plan {
 /// What going from `before` to `after` takes.
 pub fn plan(before: &ServerConfig, after: &ServerConfig) -> Plan {
     let mut same = before.clone();
-    // The time is set by itself (`timectl`).
-    same.time = after.time.clone();
     let inputs = same.inputs != after.inputs;
     same.inputs = after.inputs.clone();
     if same.channels.len() != after.channels.len() {
@@ -53,17 +50,13 @@ pub fn plan(before: &ServerConfig, after: &ServerConfig) -> Plan {
     }
 }
 
-/// `was` with the outputs of `now`, when only outputs that can change in
-/// place differ (not the SDI ones: the channel may follow a card's clock).
+/// `was` with the outputs of `now` (all change in place).
 fn with_outputs(was: &ChannelConfig, now: &ChannelConfig) -> Option<ChannelConfig> {
     if was.id != now.id || was.renditions.len() != now.renditions.len() {
         return None;
     }
     let mut c = was.clone();
     let take = |a: &mut OutputsConfig, b: &OutputsConfig| {
-        if a.sdi != b.sdi {
-            return false;
-        }
         *a = b.clone();
         true
     };
@@ -83,10 +76,7 @@ pub fn apply(s: &Shared, cfg: &ServerConfig, inputs: bool, channels: &[String]) 
     s.config.store(Arc::new(cfg.clone()));
     if inputs {
         s.inputs.apply(&cfg.inputs);
-        s.tracking.apply(
-            &cfg.inputs,
-            crate::hardware::interface_ip(&cfg.hardware.network.tracking),
-        );
+        s.tracking.apply(&cfg.inputs, None);
         s.people.apply(&cfg.inputs, &s.inputs, &s.tracking);
         s.data.set_cameras(&cfg.inputs);
         tracing::info!("inputs applied");
@@ -113,7 +103,7 @@ mod tests {
         let ch: ChannelConfig = serde_json::from_value(serde_json::json!({
             "id": "news", "name": "News", "width": 1920, "height": 1080,
             "frameRate": {"num": 25, "den": 1},
-            "outputs": {"ndi": [{"id": "ndi-1", "name": "PGM", "enabled": true}]}
+            "outputs": {"core": [{"id": "core-1", "name": "PGM", "destination": "sdi:0/1"}]}
         }))
         .unwrap();
         c.channels = vec![ch];
@@ -136,9 +126,9 @@ mod tests {
     fn an_output_added_or_removed_is_made_in_place() {
         let before = base();
         let mut after = before.clone();
-        after.channels[0].outputs.ndi.push(
+        after.channels[0].outputs.core.push(
             serde_json::from_value(
-                serde_json::json!({"id": "ndi-2", "name": "Clean", "enabled": true}),
+                serde_json::json!({"id": "core-2", "name": "Clean", "destination": "ndi:clean"}),
             )
             .unwrap(),
         );
@@ -149,7 +139,7 @@ mod tests {
                 channels: vec!["news".into()]
             }
         );
-        after.channels[0].outputs.ndi.clear();
+        after.channels[0].outputs.core.clear();
         assert!(matches!(plan(&before, &after), Plan::InPlace { .. }));
     }
 
@@ -173,18 +163,10 @@ mod tests {
     }
 
     #[test]
-    fn a_format_sdi_or_rendition_change_starts_again() {
+    fn a_format_or_rendition_change_starts_again() {
         let before = base();
         let mut after = before.clone();
         after.channels[0].frame_rate.num = 50;
-        assert_eq!(plan(&before, &after), Plan::Restart);
-        let mut after = before.clone();
-        after.channels[0].outputs.sdi.push(
-            serde_json::from_value(
-                serde_json::json!({"id": "sdi-1", "name": "SDI", "enabled": true, "device": 0}),
-            )
-            .unwrap(),
-        );
         assert_eq!(plan(&before, &after), Plan::Restart);
         let mut after = before.clone();
         after.channels[0].renditions.push(

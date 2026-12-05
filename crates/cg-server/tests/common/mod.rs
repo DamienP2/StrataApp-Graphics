@@ -1,6 +1,8 @@
-//! Shared helpers of the end-to-end tests: the real `strata-server` binary
-//! started on a fresh data folder and a free port, and HTTP clients that act
-//! like the web app of one browser (their own cookies, the same headers).
+//! Shared helpers of the end-to-end tests: the real `strata-graphics`
+//! binary started on a fresh data folder and a free port, and HTTP clients
+//! that act like Strata Core relaying the web app of one person: the
+//! browser's own cookies and headers, plus the identity headers the Core
+//! adds (`X-Strata-User-Id`, `X-Strata-Rights`…).
 
 #![allow(dead_code)]
 
@@ -14,9 +16,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-/// Every account of the tests has this password (8+ characters).
-pub const PASSWORD: &str = "correct-horse-1";
+/// The rights Graphics declares to the Core.
+pub const RIGHT_ACCESS: &str = "graphics.access";
+pub const RIGHT_OPERATE: &str = "graphics.operate";
+pub const RIGHT_DESIGN: &str = "graphics.design";
+pub const RIGHT_ADMIN: &str = "graphics.admin";
 
+/// The cookie of the Core's own session, which the browser sends with every
+/// request and the Core passes on (as it passes `cg_station`).
+pub const CORE_COOKIE: &str = "strata_session";
 /// The name a remote browser reaches the server by (another PC of the
 /// network): not the server's own machine, so nothing reserved to it.
 pub const REMOTE_HOST: &str = "studio.test";
@@ -68,13 +76,7 @@ impl Server {
         let root = fresh_dir("srv");
         let data = root.join("data");
         std::fs::create_dir_all(&data).unwrap();
-        // Hermetic: no look for updates, nor for picture libraries online.
-        std::fs::create_dir_all(data.join("update")).unwrap();
-        std::fs::write(
-            data.join("update").join("settings.json"),
-            r#"{"autoCheck": false}"#,
-        )
-        .unwrap();
+        // Hermetic: no look for picture libraries online.
         std::fs::create_dir_all(data.join("iconlib")).unwrap();
         std::fs::write(
             data.join("iconlib").join("state.json"),
@@ -86,7 +88,7 @@ impl Server {
         for _ in 0..5 {
             let port = free_port();
             let out = std::fs::File::create(&log).unwrap();
-            let child = Command::new(env!("CARGO_BIN_EXE_strata-server"))
+            let child = Command::new(env!("CARGO_BIN_EXE_strata-graphics"))
                 .arg("--data-dir")
                 .arg(&data)
                 .arg("--bind")
@@ -95,14 +97,20 @@ impl Server {
                 // Never the internet: the picture libraries' update check
                 // finds a closed local port (an answer at once, every run).
                 .env("STRATA_NPM_REGISTRY", "http://127.0.0.1:9")
-                .env_remove("CG_BIND")
-                .env_remove("CG_DATA_DIR")
+                // No Strata Core in the tests: a closed port answers at once.
+                .env("STRATA_CORE_URL", "http://127.0.0.1:9")
+                // Never the developer's anonymous admin.
+                .env_remove("STRATA_GRAPHICS_DEV")
+                .env_remove("STRATA_APP_DATA")
+                .env_remove("STRATA_APP_PORT")
+                .env_remove("STRATA_APP_BIND")
+                .env_remove("STRATA_SERVER_NAME")
                 .env_remove("CG_WEB_DIR")
                 .stdin(Stdio::null())
                 .stdout(out.try_clone().unwrap())
                 .stderr(out)
                 .spawn()
-                .expect("start strata-server");
+                .expect("start strata-graphics");
             let mut s = Server {
                 child,
                 port,
@@ -127,12 +135,13 @@ impl Server {
 
     fn wait_ready(&mut self, limit: Duration) -> Result<(), String> {
         let started = Instant::now();
-        let probe = self.local();
+        let probe = self.anonymous();
         loop {
             if let Ok(Some(st)) = self.child.try_wait() {
                 return Err(format!("exited with {st}: {}", self.log_tail()));
             }
-            if let Some(r) = probe.try_request("GET", "/api/health", None, &[]) {
+            // Answered without identity: ready.
+            if let Some(r) = probe.try_request("GET", "/api/auth/state", None, &[]) {
                 if r.status == 200 {
                     return Ok(());
                 }
@@ -150,45 +159,29 @@ impl Server {
         lines[lines.len().saturating_sub(40)..].join("\n")
     }
 
-    /// A browser on the server itself (http://127.0.0.1).
-    pub fn local(&self) -> Client {
-        Client::new(self.port, format!("127.0.0.1:{}", self.port), "local")
+    /// A browser on another computer, reaching Graphics without the Core
+    /// (no identity headers).
+    pub fn anonymous(&self) -> Client {
+        Client::new(
+            self.port,
+            format!("{REMOTE_HOST}:{}", self.port),
+            "anonymous",
+        )
     }
 
-    /// A browser on another computer of the network.
-    pub fn remote(&self, name: &str) -> Client {
-        Client::new(self.port, format!("{REMOTE_HOST}:{}", self.port), name)
-    }
-
-    /// A browser reaching the server (from its own machine) by `name`.
-    pub fn with_host(&self, name: &str, who: &str) -> Client {
-        Client::new(self.port, format!("{name}:{}", self.port), who)
-    }
-
-    /// Creates the first admin from the server itself; signed in.
-    pub fn setup_admin(&self, username: &str) -> Client {
-        let c = self.local();
-        let r = c.post(
-            "/api/auth/setup",
-            json!({ "username": username, "password": PASSWORD }),
+    /// The Core relaying the browser of `person` (another computer).
+    pub fn relay(&self, person: Person) -> Client {
+        let c = Client::new(
+            self.port,
+            format!("{REMOTE_HOST}:{}", self.port),
+            &person.username,
         );
-        r.expect(200, "first admin");
-        c.set_user(username);
+        c.set_cookie(CORE_COOKIE, &format!("core-{}", c.client_id));
+        c.set_person(Some(person));
         c
     }
 
-    /// The admin, the server set up, signed in from a remote browser.
-    pub fn with_admin(&self) -> (Client, Value) {
-        self.setup_admin("admin").logout();
-        let admin = self.remote("admin");
-        let me = admin
-            .login("admin", PASSWORD)
-            .expect(200, "admin login")
-            .json();
-        (admin, me["user"].clone())
-    }
-
-    /// The folder holding the data (config.json, users.json…).
+    /// The folder holding the data (config.json, api_keys.json…).
     pub fn data_dir(&self) -> &Path {
         &self.data
     }
@@ -211,6 +204,86 @@ impl Drop for Server {
         }
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// Who the Core says makes a request: its identity headers.
+#[derive(Debug, Clone)]
+pub struct Person {
+    pub id: String,
+    pub username: String,
+    /// Sent percent-encoded (as the Core does).
+    pub display_name: String,
+    /// `X-Strata-Admin: 1` (an admin of the servers).
+    pub core_admin: bool,
+    /// `X-Strata-Rights`; `None`: the header is not sent.
+    pub rights: Option<Vec<String>>,
+    pub lang: String,
+    pub theme: String,
+}
+
+impl Person {
+    pub fn new(id: &str, username: &str, display_name: &str, rights: &[&str]) -> Person {
+        Person {
+            id: id.to_string(),
+            username: username.to_string(),
+            display_name: display_name.to_string(),
+            core_admin: false,
+            rights: Some(rights.iter().map(|r| r.to_string()).collect()),
+            lang: String::new(),
+            theme: String::new(),
+        }
+    }
+
+    /// The rights of a role (`admin`, `designer`, `operator`, `viewer`).
+    pub fn rights_of(role: &str) -> &'static [&'static str] {
+        match role {
+            "admin" => &[RIGHT_ACCESS, RIGHT_ADMIN],
+            "designer" => &[RIGHT_ACCESS, RIGHT_DESIGN],
+            "operator" => &[RIGHT_ACCESS, RIGHT_OPERATE],
+            "viewer" => &[RIGHT_ACCESS],
+            _ => panic!("no role {role}"),
+        }
+    }
+
+    /// A person of `role`, known by `id` and `username` in the Core.
+    pub fn of_role(role: &str, id: &str, username: &str, display_name: &str) -> Person {
+        Person::new(id, username, display_name, Person::rights_of(role))
+    }
+
+    /// The identity headers the Core adds.
+    pub fn headers(&self) -> Vec<(&'static str, String)> {
+        let mut h = vec![
+            ("X-Strata-User-Id", self.id.clone()),
+            ("X-Strata-User", percent_encode(&self.username)),
+            ("X-Strata-User-Name", percent_encode(&self.display_name)),
+        ];
+        if self.core_admin {
+            h.push(("X-Strata-Admin", "1".into()));
+        }
+        if let Some(r) = &self.rights {
+            h.push(("X-Strata-Rights", r.join(",")));
+        }
+        if !self.lang.is_empty() {
+            h.push(("X-Strata-Lang", self.lang.clone()));
+        }
+        if !self.theme.is_empty() {
+            h.push(("X-Strata-Theme", self.theme.clone()));
+        }
+        h
+    }
+}
+
+/// What the Core does to names with accents or spaces.
+pub fn percent_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// An answer: status, headers and body.
@@ -277,7 +350,8 @@ impl Resp {
     }
 }
 
-/// One browser (or one automation): its cookies, the web app's headers.
+/// One browser relayed by the Core (or one automation): its cookies, the
+/// web app's headers, the identity headers of its person.
 pub struct Client {
     agent: ureq::Agent,
     port: u16,
@@ -287,7 +361,9 @@ pub struct Client {
     pub client_id: String,
     cookies: RefCell<BTreeMap<String, String>>,
     bearer: RefCell<Option<String>>,
-    /// Who is signed in (for messages).
+    /// Who the Core says it is (`None`: no identity headers).
+    person: RefCell<Option<Person>>,
+    /// Who it is (for messages).
     user: RefCell<String>,
     origin: RefCell<Option<String>>,
 }
@@ -310,11 +386,12 @@ impl Client {
             client_id: format!("tab-{name}-{n}"),
             cookies: RefCell::new(BTreeMap::new()),
             bearer: RefCell::new(None),
+            person: RefCell::new(None),
             user: RefCell::new(name.to_string()),
         }
     }
 
-    /// An automation: no browser headers, an API key.
+    /// An automation: no browser headers, no identity, an API key.
     pub fn with_key(&self, secret: &str) -> Client {
         let mut c = Client::new(self.port, self.host.clone(), "api-key");
         c.client_id = String::new();
@@ -323,16 +400,32 @@ impl Client {
         c
     }
 
-    /// Another tab of this browser: the same cookies, its own tab id.
+    /// Another tab of this browser: the same cookies and person, its own tab id.
     pub fn new_tab(&self) -> Client {
         let c = Client::new(self.port, self.host.clone(), &self.user.borrow());
         *c.cookies.borrow_mut() = self.cookies.borrow().clone();
         *c.origin.borrow_mut() = self.origin.borrow().clone();
+        *c.person.borrow_mut() = self.person.borrow().clone();
         c
     }
 
-    pub fn set_user(&self, name: &str) {
-        *self.user.borrow_mut() = name.to_string();
+    /// Who the Core says this browser's person is from now on.
+    pub fn set_person(&self, person: Option<Person>) {
+        if let Some(p) = &person {
+            *self.user.borrow_mut() = p.username.clone();
+        }
+        *self.person.borrow_mut() = person;
+    }
+
+    pub fn person(&self) -> Option<Person> {
+        self.person.borrow().clone()
+    }
+
+    /// The person's rights change in the Core (the same browser goes on).
+    pub fn set_rights(&self, rights: Option<&[&str]>) {
+        if let Some(p) = self.person.borrow_mut().as_mut() {
+            p.rights = rights.map(|r| r.iter().map(|x| x.to_string()).collect());
+        }
     }
 
     /// The page the requests come from (`None`: not a browser).
@@ -403,6 +496,11 @@ impl Client {
         drop(jar);
         if let Some(t) = self.bearer.borrow().as_deref() {
             b = b.header("Authorization", format!("Bearer {t}"));
+        }
+        if let Some(p) = self.person.borrow().as_ref() {
+            for (k, v) in p.headers() {
+                b = b.header(k, v);
+            }
         }
         for (k, v) in extra {
             b = b.header(*k, *v);
@@ -491,52 +589,11 @@ impl Client {
         r.json()
     }
 
-    #[track_caller]
-    pub fn login(&self, username: &str, password: &str) -> Resp {
-        let r = self.post(
-            "/api/auth/login",
-            json!({ "username": username, "password": password }),
-        );
-        if r.status == 200 {
-            self.set_user(username);
-        }
-        r
-    }
-
-    #[track_caller]
-    pub fn logout(&self) -> Resp {
-        let r = self.post_empty("/api/auth/logout");
-        r.expect(204, "logout");
-        r
-    }
-
-    /// Who the server says is signed in here.
+    /// Who the server says makes the requests here.
     pub fn whoami(&self) -> Option<String> {
         let st = self.get_json("/api/auth/state");
         st["user"]["username"].as_str().map(str::to_string)
     }
-}
-
-/// Creates a user (as an admin) and returns its public record.
-#[track_caller]
-pub fn create_user(admin: &Client, username: &str, role: &str, extra: Value) -> Value {
-    let mut body = json!({ "username": username, "password": PASSWORD, "role": role });
-    if let (Some(b), Some(e)) = (body.as_object_mut(), extra.as_object()) {
-        for (k, v) in e {
-            b.insert(k.clone(), v.clone());
-        }
-    }
-    let r = admin.post("/api/users", body);
-    r.expect(200, "create user");
-    r.json()
-}
-
-/// A remote browser signed in as `username`.
-#[track_caller]
-pub fn browser(server: &Server, username: &str) -> Client {
-    let c = server.remote(username);
-    c.login(username, PASSWORD).expect(200, "login");
-    c
 }
 
 /// Creates a project (as a designer or admin); its id.
@@ -653,15 +710,26 @@ pub fn on_air(state: &Value) -> Vec<(String, Value)> {
         .unwrap_or_default()
 }
 
-/// Everyone of a test: a server, its admin, a user of each other role
-/// (each signed in on their own remote browser) and a show.
+/// The display names of the people of a [`World`], by role.
+pub fn display_name(role: &str) -> &'static str {
+    match role {
+        "admin" => "Ada",
+        "designer" => "Dana",
+        "operator" => "Oscar",
+        "viewer" => "Vera",
+        _ => panic!("no role {role}"),
+    }
+}
+
+/// Everyone of a test: a server, a person of each role (each on their own
+/// remote browser, relayed by the Core) and a show.
 pub struct World {
     pub server: Server,
     pub admin: Client,
     pub designer: Client,
     pub operator: Client,
     pub viewer: Client,
-    /// User ids by role.
+    /// User ids (of the Core) by role.
     pub ids: BTreeMap<&'static str, String>,
     pub show: Show,
     n: std::cell::Cell<u32>,
@@ -670,16 +738,15 @@ pub struct World {
 impl World {
     pub fn new() -> World {
         let server = Server::start();
-        let (admin, me) = server.with_admin();
         let mut ids = BTreeMap::new();
-        ids.insert("admin", me["id"].as_str().unwrap().to_string());
-        for role in ["designer", "operator", "viewer"] {
-            let u = create_user(&admin, role, role, json!({}));
-            ids.insert(role, u["id"].as_str().unwrap().to_string());
+        for role in ROLES {
+            ids.insert(role, format!("u-{role}"));
         }
-        let designer = browser(&server, "designer");
-        let operator = browser(&server, "operator");
-        let viewer = browser(&server, "viewer");
+        let person = |role: &str| Person::of_role(role, &ids[role], role, display_name(role));
+        let admin = server.relay(person("admin"));
+        let designer = server.relay(person("designer"));
+        let operator = server.relay(person("operator"));
+        let viewer = server.relay(person("viewer"));
         let show = make_show(&admin, "Evening news");
         World {
             server,
@@ -691,6 +758,12 @@ impl World {
             show,
             n: std::cell::Cell::new(0),
         }
+    }
+
+    /// Another person of `role`, on their own browser.
+    pub fn another(&self, role: &str, id: &str, username: &str, display_name: &str) -> Client {
+        self.server
+            .relay(Person::of_role(role, id, username, display_name))
     }
 
     pub fn client(&self, role: &str) -> &Client {
@@ -712,6 +785,22 @@ impl World {
         let n = self.n.get() + 1;
         self.n.set(n);
         format!("{prefix}{n}")
+    }
+
+    /// An API key of `role` made by the admin (for `owner`, a role of the
+    /// world): its secret and its id.
+    #[track_caller]
+    pub fn key(&self, name: &str, owner: &str, role: &str) -> (String, String) {
+        let r = self.admin.post(
+            "/api/keys",
+            json!({ "name": name, "userId": self.id(owner), "role": role }),
+        );
+        r.expect(200, "the admin makes a key");
+        let j = r.json();
+        (
+            j["secret"].as_str().unwrap().to_string(),
+            j["key"]["id"].as_str().unwrap().to_string(),
+        )
     }
 }
 

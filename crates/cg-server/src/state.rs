@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -313,29 +312,10 @@ impl ChannelRt {
             .pictures()
             .into_iter()
             .flat_map(|(_, _, _, o)| {
-                o.st2110
+                o.core
                     .iter()
                     .filter(|o| o.enabled)
-                    .map(|o| format!("ST 2110 · {}", o.name))
-                    .chain(
-                        o.sdi
-                            .iter()
-                            .filter(|o| o.enabled)
-                            .map(|o| format!("SDI · {}", o.name)),
-                    )
-                    .chain(
-                        o.ndi
-                            .iter()
-                            .filter(|o| o.enabled)
-                            .map(|o| format!("NDI · {}", o.name)),
-                    )
-                    .chain(o.streams.iter().filter(|o| o.enabled).map(|o| {
-                        format!(
-                            "{} · {}",
-                            format!("{:?}", o.protocol).to_uppercase(),
-                            o.name
-                        )
-                    }))
+                    .map(|o| o.name.clone())
                     .chain(o.html5.iter().map(|o| format!("HTML5 · {}", o.name)))
             })
             .collect();
@@ -422,8 +402,6 @@ pub struct AppState {
     pub perf: Arc<crate::perf::Perf>,
     /// The settings (those applied while the engine runs replace it).
     pub config: arc_swap::ArcSwap<ServerConfig>,
-    /// Address actually bound by this cycle.
-    pub bind: SocketAddr,
     pub started_at: SystemTime,
     /// Ask the server loop to rebuild the engine with fresh settings.
     pub restart: Notify,
@@ -508,11 +486,6 @@ impl AppState {
     /// Tells the clients that a list changed (see [`Event::Changed`]).
     pub fn changed(&self, what: impl Into<String>) {
         let _ = self.events.send(Event::Changed { what: what.into() });
-    }
-
-    /// Where the HLS stream outputs write (served at `/hls/…`).
-    pub fn hls_dir(&self) -> PathBuf {
-        self.data_dir.join("hls")
     }
 
     pub fn assets_dir(&self) -> PathBuf {

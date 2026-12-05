@@ -82,6 +82,54 @@ pub fn pack_line_422_10(rgba: &[u8], out: &mut Vec<u8>, key: bool) {
     }
 }
 
+/// The 10-bit components of one line of RGBA in 4:2:2 order (Cb Y Cr Y…),
+/// shaped fill or key (alpha as luma, neutral chroma): what v210 packs.
+fn line_422_10(rgba: &[u8], key: bool, mut put: impl FnMut(usize, u32)) {
+    const HALF: i32 = 1 << 15;
+    let mut n = 0;
+    for pair in rgba.chunks(8) {
+        let p1 = if pair.len() == 8 {
+            &pair[4..8]
+        } else {
+            &pair[0..4]
+        };
+        let (y0, y1, cb, cr) = if key {
+            let k = |a: u8| 64 + ((a as i32 * q(YS) + HALF) >> 16);
+            (k(pair[3]), k(p1[3]), 512, 512)
+        } else {
+            let (r0, g0, b0) = (pair[0] as i32, pair[1] as i32, pair[2] as i32);
+            let (r1, g1, b1) = (p1[0] as i32, p1[1] as i32, p1[2] as i32);
+            let y0 = 64 + ((dot(KY, r0, g0, b0) + HALF) >> 16);
+            let y1 = 64 + ((dot(KY, r1, g1, b1) + HALF) >> 16);
+            let (r, g, b) = (r0 + r1, g0 + g1, b0 + b1);
+            let cb = 512 + ((dot(KCB, r, g, b) + (1 << 16)) >> 17);
+            let cr = 512 + ((dot(KCR, r, g, b) + (1 << 16)) >> 17);
+            (y0, y1, cb, cr)
+        };
+        let c = |v: i32, lo: i32, hi: i32| v.clamp(lo, hi) as u32;
+        put(n, c(cb, 64, 960));
+        put(n + 1, c(y0, 64, 940));
+        put(n + 2, c(cr, 64, 960));
+        put(n + 3, c(y1, 64, 940));
+        n += 4;
+    }
+}
+
+/// Packs one line of premultiplied RGBA into v210 (Y'CbCr 4:2:2 10-bit,
+/// 6 pixels in 16 bytes, three components per little-endian word): the
+/// shaped fill, or its key (`key`). `out` is the whole line (its stride).
+pub fn pack_line_v210(rgba: &[u8], out: &mut [u8], key: bool) {
+    out.fill(0);
+    line_422_10(rgba, key, |i, v| {
+        let (word, slot) = (i / 3, i % 3);
+        let at = word * 4;
+        if let Some(w) = out.get_mut(at..at + 4) {
+            let cur = u32::from_le_bytes([w[0], w[1], w[2], w[3]]) | (v << (10 * slot));
+            w.copy_from_slice(&cur.to_le_bytes());
+        }
+    });
+}
+
 /// Packs one line of premultiplied RGBA into 8-bit RGBA pgroups (4 bytes
 /// per pixel), for receivers that take the picture and its alpha in one
 /// stream.

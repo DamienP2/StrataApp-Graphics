@@ -1,6 +1,7 @@
 // Web page: a web address or some HTML in the graphic. Only a browser draws it: the HTML5 outputs and
 // the previews show it; the engine's own outputs (SDI, NDI, ST 2110) leave its box empty.
 // Model: crates/cg-core/src/wid/web.rs.
+import { apiUrl } from '../publicPage';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { Globe, RefreshCw } from 'lucide-react';
 import type { Data } from '../engine/types';
@@ -110,7 +111,7 @@ function View({ layer, w, h, data, state, nowMs, designer }: { layer: WebLayer; 
     k.source === 'html'
       ? { key: `${key}|h`, doc: (k.opaque ? '' : CLEAR) + htmlOf(k.html, data) }
       : url
-        ? { key: `${key}|${url}`, src: k.proxy ? `/api/web/proxy?url=${encodeURIComponent(url)}${k.opaque ? '' : '&transparent=1'}` : url }
+        ? { key: `${key}|${url}`, src: k.proxy ? apiUrl(`/api/web/proxy?url=${encodeURIComponent(url)}${k.opaque ? '' : '&transparent=1'}`) : url }
         : null;
   // Reload without a white frame: the new page loads hidden over the shown one, then takes its place.
   const [shown, setShown] = useState<Frame | null>(want);

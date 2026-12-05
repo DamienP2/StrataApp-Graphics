@@ -1,5 +1,5 @@
 //! The operator: the rundown and its data, on air from a production
-//! station, a simulation anywhere else, channels and projects in scope.
+//! station, a simulation anywhere else, personal playlists.
 
 use std::time::Duration;
 
@@ -140,13 +140,10 @@ fn an_operator_prepares_the_rundown_and_its_data_but_designs_nothing() {
 #[test]
 fn an_operator_at_a_production_station_runs_the_show() {
     let w = World::new();
-    // The admin declares the gallery's computer, then the operator signs in there.
-    let (_, _secret) = declare_station(&w.admin, "Gallery 1");
-    w.admin.logout();
-    let gallery = &w.admin;
-    gallery
-        .login("operator", PASSWORD)
-        .expect(200, "operator at the gallery");
+    // The admin declares the gallery's computer, then the operator works there.
+    let (_, secret) = declare_station(&w.admin, "Gallery 1");
+    let gallery = &w.operator.new_tab();
+    gallery.set_cookie("cg_station", &secret);
     let (pid, item, zone) = (&w.show.project, &w.show.item, &w.show.zone);
 
     gallery
@@ -218,8 +215,11 @@ fn an_operator_at_a_production_station_runs_the_show() {
         .expect(404, "unknown item");
 
     // The as-run log names the operator.
-    let asrun = admin_view(&w).get_json("/api/asrun");
-    assert!(asrun.to_string().contains("operator"), "{asrun}");
+    let asrun = w.admin.get_json("/api/asrun");
+    assert!(
+        asrun.to_string().contains(display_name("operator")),
+        "{asrun}"
+    );
 
     // Another operator at the same station: the zone is held (409) until
     // they take it over; then the first is the one held back.
@@ -262,13 +262,6 @@ fn an_operator_at_a_production_station_runs_the_show() {
             json!({ "action": "take", "zone": zone, "when": { "kind": "in", "secs": 60 } }),
         )
         .expect(400, "a take needs a graphic");
-}
-
-/// The admin, signed in again on a browser of their own.
-fn admin_view(w: &World) -> Client {
-    let c = w.server.remote("admin-2");
-    c.login("admin", PASSWORD).expect(200, "admin");
-    c
 }
 
 #[test]
@@ -482,139 +475,128 @@ fn the_control_api_does_not_bypass_production_stations() {
     assert!(on_air(&state(&w.viewer, "main")).is_empty());
 }
 
-#[test]
-fn an_operator_drives_only_the_channels_and_projects_in_scope() {
-    let w = World::new();
-    let (_, station) = declare_station(&w.admin, "Gallery");
-    let other = make_show(&w.admin, "Late show");
-    create_user(
-        &w.admin,
-        "late",
-        "operator",
-        json!({ "projects": [other.project] }),
-    );
-    create_user(
-        &w.admin,
-        "elsewhere",
-        "operator",
-        json!({ "channels": ["studio-z"] }),
-    );
-    let late = browser(&w.server, "late");
-    let elsewhere = browser(&w.server, "elsewhere");
-
-    // Channels out of scope: not listed, not there.
-    assert_eq!(elsewhere.get_json("/api/channels"), json!([]));
-    elsewhere
-        .get("/api/channels/main/state")
-        .expect(404, "channel out of scope");
-    at_station(&elsewhere, &station, || {
-        elsewhere
-            .put(
-                "/api/channels/main/project",
-                json!({ "projectId": w.show.project }),
-            )
-            .expect(404, "load on a channel out of scope");
-        elsewhere
-            .post("/api/channels/main/command", json!({ "action": "clear" }))
-            .expect(404, "command on a channel out of scope");
-    });
-    elsewhere
-        .post(
-            "/api/simulate",
-            json!({ "channelId": "main", "projectId": w.show.project }),
-        )
-        .expect(404, "simulate a channel out of scope");
-    elsewhere
-        .post("/api/simulate", json!({ "projectId": w.show.project }))
-        .expect(200, "a simulation without output is theirs");
-    let st = elsewhere.get_json("/api/v1/status");
-    assert!(!st.to_string().contains("\"main\""), "{st}");
-
-    // Projects out of scope: not loaded, not driven, not seen on air.
-    at_station(&late, &station, || {
-        late.put(
-            "/api/channels/main/project",
-            json!({ "projectId": w.show.project }),
-        )
-        .expect(403, "load a project out of scope");
-        late.put(
-            "/api/channels/main/project",
-            json!({ "projectId": other.project }),
-        )
-        .expect(204, "load its own project");
-        late.post_empty(&format!("/api/channels/main/items/{}/take", other.item))
-            .expect(200, "take");
-    });
-    w.admin
-        .put(
-            "/api/channels/main/project",
-            json!({ "projectId": w.show.project }),
-        )
-        .expect(204, "the admin loads the other show");
-    at_station(&late, &station, || {
-        late.post("/api/channels/main/command", json!({ "action": "clear" }))
-            .expect(404, "driving a project out of scope");
-        late.post_empty(&format!("/api/channels/main/items/{}/take", w.show.item))
-            .expect(404, "an item of a project out of scope");
-        late.post_empty(&format!("/api/v1/main/take/{}", w.show.item))
-            .expect(404, "the control API too");
-    });
-    late.get("/api/channels/main/preview.png")
-        .expect(404, "the picture of a project out of scope");
-    late.put(
-        &format!("/api/projects/{}/rundown", w.show.project),
-        json!([]),
-    )
-    .expect(403, "the rundown of a project out of scope");
-    late.post(
-        "/api/simulate",
-        json!({ "channelId": "main", "projectId": w.show.project }),
-    )
-    .expect(403, "simulate a project out of scope");
+fn playlists(p: &Value) -> Vec<String> {
+    p["playlists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap().to_string())
+        .collect()
 }
 
-/// An operator limited to one project does not see the takes programmed
-/// for another one on the channel; they should not be able to remove or
-/// switch them off either.
+fn items(p: &Value) -> Vec<String> {
+    p["rundown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
 #[test]
-fn programmed_takes_of_a_project_out_of_scope_stay_out_of_reach() {
+fn a_personal_playlist_is_seen_by_its_owner_and_the_admins_only() {
     let w = World::new();
-    let (_, station) = declare_station(&w.admin, "Gallery");
-    let other = make_show(&w.admin, "Late show");
-    create_user(
-        &w.admin,
-        "late",
-        "operator",
-        json!({ "projects": [other.project] }),
+    let a = &w.operator;
+    let b = w.another("operator", "u-operator2", "operator2", "Opal");
+    let pid = &w.show.project;
+    let path = format!("/api/projects/{pid}");
+
+    // A makes a personal playlist ("owner": theirs, whatever was sent).
+    a.put(
+        &format!("{path}/playlists"),
+        json!([{ "id": "main", "name": "Main" },
+               { "id": "mine", "name": "My cues", "owner": "someone-else" }]),
+    )
+    .expect(204, "a personal playlist");
+    let mut rundown = a.get_json(&path)["rundown"].as_array().unwrap().clone();
+    rundown.push(
+        json!({ "id": "secret", "name": "Secret cue", "templateId": w.show.template,
+                         "playlist": "mine", "data": { "name": "Surprise guest" } }),
     );
-    let late = browser(&w.server, "late");
-    w.admin
-        .put(
-            "/api/channels/main/project",
-            json!({ "projectId": w.show.project }),
-        )
-        .expect(204, "load");
-    let r = w.admin.post(
-        "/api/channels/main/schedule",
-        json!({ "action": "out", "zone": w.show.zone, "when": { "kind": "in", "secs": 3600 } }),
+    a.put(&format!("{path}/rundown"), json!(rundown))
+        .expect(204, "A's rundown");
+    let seen_by_a = a.get_json(&path);
+    assert_eq!(playlists(&seen_by_a), ["main", "mine"]);
+    let own = &seen_by_a["playlists"][1];
+    assert_eq!(own["owner"], w.id("operator"), "the owner is A");
+    assert!(items(&seen_by_a).contains(&"secret".to_string()));
+
+    // B, the viewer, a designer: neither the playlist nor its graphics.
+    for other in [&b, &w.viewer, &w.designer] {
+        let p = other.get_json(&path);
+        assert_eq!(playlists(&p), ["main"]);
+        assert!(!items(&p).contains(&"secret".to_string()));
+        let export = other.get(&format!("{path}/export"));
+        assert!(!export.text().contains("Surprise guest"), "export");
+    }
+    // The admins see everything.
+    assert_eq!(playlists(&w.admin.get_json(&path)), ["main", "mine"]);
+    // Automation sees the shared rundown only.
+    let status = w.viewer.get_json("/api/v1/status");
+    assert!(!status.to_string().contains("Secret cue"), "{status}");
+
+    // B rewrites the rundown and the playlists: A's stay as they are.
+    let mut theirs = b.get_json(&path)["rundown"].as_array().unwrap().clone();
+    theirs.push(
+        json!({ "id": "b1", "name": "B's", "templateId": w.show.template,
+                        "playlist": "main", "data": {} }),
     );
-    r.expect(201, "the admin programs an out");
-    let sid = r.json()["id"].as_str().unwrap().to_string();
-    assert_eq!(late.get_json("/api/channels/main/schedule"), json!([]));
-    at_station(&late, &station, || {
-        let r = late.patch(
-            &format!("/api/channels/main/schedule/{sid}"),
-            json!({ "enabled": false }),
-        );
-        assert!(
-            r.status == 404 || r.status == 403,
-            "switch off: {}",
-            r.status
-        );
-        let r = late.delete(&format!("/api/channels/main/schedule/{sid}"));
-        assert!(r.status == 404 || r.status == 403, "remove: {}", r.status);
-    });
-    let left = w.admin.get_json("/api/channels/main/schedule");
-    assert_eq!(left.as_array().unwrap().len(), 1, "{left}");
-    assert_eq!(left[0]["enabled"], true);
+    b.put(&format!("{path}/rundown"), json!(theirs))
+        .expect(204, "B's rundown");
+    b.put(
+        &format!("{path}/playlists"),
+        json!([{ "id": "main", "name": "Main" }, { "id": "sport", "name": "Sport" }]),
+    )
+    .expect(204, "B's playlists");
+    let all = w.admin.get_json(&path);
+    assert_eq!(playlists(&all), ["main", "sport", "mine"]);
+    let ids = items(&all);
+    assert!(
+        ids.contains(&"secret".into()) && ids.contains(&"b1".into()),
+        "{ids:?}"
+    );
+    // B cannot touch A's, not even by its id.
+    b.put(
+        &format!("{path}/playlists"),
+        json!([{ "id": "main", "name": "Main" }, { "id": "mine", "name": "Taken", "owner": "x" }]),
+    )
+    .expect(403, "another's personal playlist");
+    b.put(
+        &format!("{path}/rundown"),
+        json!([{ "id": "sneak", "name": "Sneak", "templateId": w.show.template,
+                 "playlist": "mine", "data": {} }]),
+    )
+    .expect(204, "a graphic for A's list is dropped");
+    let all = w.admin.get_json(&path);
+    assert!(
+        !items(&all).contains(&"sneak".into()),
+        "not put in A's list"
+    );
+    assert!(items(&all).contains(&"secret".into()), "A's graphic stays");
+    // A duplicate made by a designer leaves A's list out.
+    let r = w
+        .designer
+        .post("/api/projects", json!({ "name": "Copy", "from": pid }));
+    r.expect(200, "duplicate");
+    let copy = w.admin.get_json(&format!(
+        "/api/projects/{}",
+        r.json()["id"].as_str().unwrap()
+    ));
+    assert!(!copy.to_string().contains("Surprise guest"), "{copy}");
+    // A shared playlist stays shared.
+    b.put(
+        &format!("{path}/playlists"),
+        json!([{ "id": "main", "name": "Main", "owner": "me" }, { "id": "sport", "name": "Sport" }]),
+    )
+    .expect(400, "a shared playlist made personal");
+    // A shares theirs: everyone sees it.
+    a.put(
+        &format!("{path}/playlists"),
+        json!([{ "id": "main", "name": "Main" }, { "id": "sport", "name": "Sport" },
+               { "id": "mine", "name": "Cues for all" }]),
+    )
+    .expect(204, "shared");
+    let p = b.get_json(&path);
+    assert!(playlists(&p).contains(&"mine".into()));
+    assert!(items(&p).contains(&"secret".into()));
 }

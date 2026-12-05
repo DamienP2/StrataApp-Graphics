@@ -28,13 +28,6 @@ fn authority(s: &str) -> String {
     }
 }
 
-fn host_only(a: &str) -> &str {
-    if let Some(r) = a.strip_prefix('[') {
-        return r.split(']').next().unwrap_or(r);
-    }
-    a.rsplit_once(':').map(|(h, _)| h).unwrap_or(a)
-}
-
 /// Whether the request comes from a page of another site (its `Origin` is
 /// neither this server's address, nor the address a reverse proxy forwarded,
 /// nor one of `trusted`).
@@ -81,32 +74,6 @@ fn origin_trusted(headers: &HeaderMap, trusted: &[String]) -> bool {
     };
     let o = authority(o);
     trusted.iter().any(|t| authority(t) == o)
-}
-
-/// Whether the request is the server's own machine speaking for itself (the
-/// tray app, the first-run page on http://localhost): from the loopback, not
-/// sent by a page of another site, and to a local name (a site whose name
-/// leads to 127.0.0.1 is not the machine).
-pub fn this_machine(peer: &std::net::SocketAddr, headers: &HeaderMap) -> bool {
-    if !peer.ip().is_loopback() || cross_site(headers, &[]) {
-        return false;
-    }
-    let local = |v: &str| {
-        let h = host_only(&authority(v)).to_string();
-        h == "localhost"
-            || h == "::1"
-            || h.parse::<std::net::Ipv4Addr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    };
-    let host_ok = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .is_none_or(local);
-    let origin_ok = headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .is_none_or(local);
-    host_ok && origin_ok
 }
 
 fn changes(req: &Request) -> bool {
@@ -158,6 +125,45 @@ pub async fn csrf(State(s): State<Shared>, req: Request, next: Next) -> Response
     next.run(req).await
 }
 
+/// What an HTML5 output page reads, reached through the Core's relay with
+/// no identity (`[relay] public`, under `/output/`): `/output/_/<path>`
+/// is `/<path>`, for these reads only, and always anonymous.
+pub fn public_read(req: &mut axum::http::Request<axum::body::Body>) {
+    let Some(rest) = req.uri().path().strip_prefix("/output/_/") else {
+        return;
+    };
+    let path = format!("/{rest}");
+    let seg: Vec<&str> = path.split('/').collect();
+    let allowed = req.method() == axum::http::Method::GET
+        && !rest.contains("..")
+        && (matches!(path.as_str(), "/ws" | "/api/inputs" | "/api/fonts" | "/api/qr" | "/api/web/proxy")
+            || path.starts_with("/api/fonts/file/")
+            || matches!(seg.as_slice(), ["", "api", "inputs", _, "snapshot.jpg" | "live.mjpeg"])
+            || matches!(seg.as_slice(), ["", "api", "channels", _, "slate.png"]));
+    if !allowed {
+        return;
+    }
+    let pq = match req.uri().query() {
+        Some(q) => format!("{path}?{q}"),
+        None => path,
+    };
+    let Ok(uri) = pq.parse::<axum::http::Uri>() else {
+        return;
+    };
+    *req.uri_mut() = uri;
+    let h = req.headers_mut();
+    let names: Vec<_> = h
+        .keys()
+        .filter(|k| k.as_str().starts_with("x-strata-"))
+        .cloned()
+        .collect();
+    for k in names {
+        h.remove(k);
+    }
+    h.remove(header::AUTHORIZATION);
+    h.remove(header::COOKIE);
+}
+
 /// Files people upload, served so that none can run as a page of this site
 /// (an HTML or SVG file opened directly gets no access to the session).
 pub async fn uploaded_files(req: Request, next: Next) -> Response {
@@ -185,70 +191,6 @@ pub async fn every_answer(req: Request, next: Next) -> Response {
     res
 }
 
-/// Failed logins: after a few, each try waits longer (per address and user
-/// name together, and more loosely per address), so passwords cannot be
-/// guessed in bulk. Nobody else is locked out of their account.
-pub struct Logins(std::sync::Mutex<std::collections::HashMap<String, (u32, std::time::Instant)>>);
-
-const FREE_TRIES_USER: u32 = 5;
-const FREE_TRIES_ADDR: u32 = 20;
-const FORGET: std::time::Duration = std::time::Duration::from_secs(15 * 60);
-const LONGEST: std::time::Duration = std::time::Duration::from_secs(5 * 60);
-
-impl Logins {
-    pub fn new() -> Self {
-        Self(Default::default())
-    }
-
-    fn keys(ip: std::net::IpAddr, user: &str) -> [(String, u32); 2] {
-        [
-            (
-                format!("{ip}|{}", user.trim().to_lowercase()),
-                FREE_TRIES_USER,
-            ),
-            (ip.to_string(), FREE_TRIES_ADDR),
-        ]
-    }
-
-    /// How long before the next try is allowed (`None`: now).
-    pub fn wait(&self, ip: std::net::IpAddr, user: &str) -> Option<std::time::Duration> {
-        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        let now = std::time::Instant::now();
-        m.retain(|_, (_, last)| now.duration_since(*last) < FORGET);
-        Self::keys(ip, user)
-            .iter()
-            .filter_map(|(k, free)| {
-                let (n, last) = *m.get(k)?;
-                let over = n.checked_sub(*free)?;
-                let wait = (std::time::Duration::from_secs(1) * 2u32.saturating_pow(over.min(9)))
-                    .min(LONGEST);
-                (now.duration_since(last) < wait).then(|| wait - now.duration_since(last))
-            })
-            .max()
-    }
-
-    pub fn failed(&self, ip: std::net::IpAddr, user: &str) {
-        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        let now = std::time::Instant::now();
-        for (k, _) in Self::keys(ip, user) {
-            let e = m.entry(k).or_insert((0, now));
-            e.0 += 1;
-            e.1 = now;
-        }
-    }
-
-    pub fn succeeded(&self, ip: std::net::IpAddr, user: &str) {
-        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        m.remove(&Self::keys(ip, user)[0].0);
-    }
-}
-
-impl Default for Logins {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +201,29 @@ mod tests {
             m.insert(*k, v.parse().unwrap());
         }
         m
+    }
+
+    #[test]
+    fn output_pages_read_a_few_routes_anonymously() {
+        let req = |m: &str, p: &str| {
+            let mut r = axum::http::Request::builder()
+                .method(m)
+                .uri(p)
+                .header("x-strata-user-id", "u1")
+                .body(axum::body::Body::empty())
+                .unwrap();
+            public_read(&mut r);
+            r
+        };
+        let r = req("GET", "/output/_/ws?channel=news");
+        assert_eq!(r.uri().to_string(), "/ws?channel=news");
+        assert!(r.headers().get("x-strata-user-id").is_none());
+        assert_eq!(req("GET", "/output/_/api/inputs/cam/live.mjpeg").uri().path(), "/api/inputs/cam/live.mjpeg");
+        assert_eq!(req("GET", "/output/_/api/channels/a/slate.png").uri().path(), "/api/channels/a/slate.png");
+        // Anything else stays where it is (the page, then a 404).
+        assert_eq!(req("POST", "/output/_/api/qr").uri().path(), "/output/_/api/qr");
+        assert_eq!(req("GET", "/output/_/api/projects").uri().path(), "/output/_/api/projects");
+        assert_eq!(req("GET", "/output/_/api/inputs/cam/cut").uri().path(), "/output/_/api/inputs/cam/cut");
     }
 
     #[test]
@@ -323,53 +288,5 @@ mod tests {
         assert!(with_api_key(Some("a=1&key=pcg_abc")));
         // Unless trusted.
         assert!(!cross_site(&x, &["https://evil.example".into()]));
-    }
-
-    #[test]
-    fn guessing_passwords_slows_down() {
-        let l = Logins::new();
-        let ip: std::net::IpAddr = "10.0.0.9".parse().unwrap();
-        let other: std::net::IpAddr = "10.0.0.10".parse().unwrap();
-        for _ in 0..FREE_TRIES_USER {
-            assert!(l.wait(ip, "admin").is_none());
-            l.failed(ip, "admin");
-        }
-        l.failed(ip, "admin");
-        assert!(l.wait(ip, "Admin").is_some());
-        // The real user, elsewhere, is not locked out.
-        assert!(l.wait(other, "admin").is_none());
-        l.succeeded(ip, "admin");
-        assert!(l.wait(ip, "admin").is_none());
-    }
-
-    #[test]
-    fn only_local_names_are_this_machine() {
-        let lo: std::net::SocketAddr = "127.0.0.1:5000".parse().unwrap();
-        let far: std::net::SocketAddr = "192.168.1.20:5000".parse().unwrap();
-        assert!(this_machine(&lo, &h(&[("host", "127.0.0.1:8080")])));
-        assert!(this_machine(
-            &lo,
-            &h(&[
-                ("host", "localhost:8080"),
-                ("origin", "http://localhost:8080")
-            ])
-        ));
-        assert!(this_machine(&lo, &h(&[("host", "[::1]:8080")])));
-        assert!(!this_machine(&far, &h(&[("host", "127.0.0.1:8080")])));
-        // DNS rebinding: a site whose name leads to 127.0.0.1.
-        assert!(!this_machine(
-            &lo,
-            &h(&[
-                ("host", "evil.example:8080"),
-                ("origin", "http://evil.example:8080")
-            ])
-        ));
-        assert!(!this_machine(
-            &lo,
-            &h(&[
-                ("host", "localhost:8080"),
-                ("origin", "http://evil.example")
-            ])
-        ));
     }
 }

@@ -1,6 +1,7 @@
 // Fonts available on the server (bundled, uploaded, system), loaded into the
 // browser from the very files the Rust renderer uses — so a font picked in
 // the designer looks the same in HTML5 and on SDI / ST 2110.
+import { apiUrl } from '../publicPage';
 import { create } from 'zustand';
 
 export interface FontFamily {
@@ -27,7 +28,7 @@ export async function loadFonts(): Promise<void> {
     const rules = families
       // Inter is declared statically in styles.css.
       .filter((f) => f.family !== 'Inter')
-      .flatMap((f) => f.weights.map((w) => `@font-face{font-family:"${cssEsc(f.family)}";font-weight:${w};font-style:normal;font-display:block;src:url("/api/fonts/file/${encodeURIComponent(f.family)}/${w}")}`))
+      .flatMap((f) => f.weights.map((w) => `@font-face{font-family:"${cssEsc(f.family)}";font-weight:${w};font-style:normal;font-display:block;src:url("${apiUrl('/api/fonts/file/')}${encodeURIComponent(f.family)}/${w}")}`))
       .join('\n');
     let style = document.getElementById('pcg-fonts') as HTMLStyleElement | null;
     if (!style) {

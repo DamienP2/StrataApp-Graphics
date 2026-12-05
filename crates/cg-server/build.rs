@@ -12,22 +12,6 @@ fn main() {
     println!("cargo:rerun-if-changed=../../web/dist");
     gzipped(&dist);
     examples(dir);
-    icon();
-}
-
-/// The Strata Graphics icon and name on the Windows executable (Task Manager, services).
-fn icon() {
-    #[cfg(windows)]
-    {
-        let mut res = winresource::WindowsResource::new();
-        res.set_icon("../../assets/icons/strata.ico");
-        res.set("FileDescription", "Strata Graphics Server");
-        res.set("ProductName", "Strata Graphics");
-        if let Err(e) = res.compile() {
-            println!("cargo:warning=cannot embed the icon: {e}");
-        }
-    }
-    println!("cargo:rerun-if-changed=../../assets/icons/strata.ico");
 }
 
 /// Gzipped copies of the web app's text files (scripts, styles, pages,

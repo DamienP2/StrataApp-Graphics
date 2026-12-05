@@ -314,12 +314,7 @@ fn health(s: &Shared, channel: &str) -> Health {
         .filter(|(_, o)| !o.ok)
         .map(|(id, o)| format!("{id}: {}", o.message))
         .collect();
-    let fps = s
-        .perf
-        .sampled()
-        .pictures
-        .get(&format!("{channel}/main"))
-        .map(|r| r.fps.round());
+    let fps = s.perf.fps(channel, "main").map(|f| f.round());
     Health {
         ok: errors.is_empty(),
         fps,

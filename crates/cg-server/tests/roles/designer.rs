@@ -1,5 +1,5 @@
 //! The designer: projects and templates, drafts and publishing, versions,
-//! edit locks between designers, project scope.
+//! edit locks between designers.
 
 use serde_json::{json, Value};
 
@@ -237,14 +237,8 @@ fn a_designer_drafts_publishes_and_goes_back_to_a_version() {
 #[test]
 fn a_template_is_edited_by_one_designer_at_a_time_and_can_be_taken_over() {
     let w = World::new();
-    create_user(
-        &w.admin,
-        "designer2",
-        "designer",
-        json!({ "displayName": "Bea" }),
-    );
     let a = &w.designer;
-    let b = browser(&w.server, "designer2");
+    let b = w.another("designer", "u-designer2", "designer2", "Bea");
     let (pid, tid, zone) = (&w.show.project, &w.show.template, &w.show.zone);
     let lock = format!("/api/projects/{pid}/templates/{tid}/lock");
     let save = format!("/api/projects/{pid}/templates/{tid}");
@@ -253,16 +247,16 @@ fn a_template_is_edited_by_one_designer_at_a_time_and_can_be_taken_over() {
     r.expect(200, "A opens the template");
     assert_eq!(r.json()["granted"], true);
     let locks = b.get_json(&format!("/api/projects/{pid}/locks"));
-    assert_eq!(locks[tid.as_str()]["userName"], "designer", "{locks}");
+    assert_eq!(locks[tid.as_str()]["userName"], "Dana", "{locks}");
 
     // B sees it held, and cannot save over A.
     let r = b.post(&lock, json!({}));
     r.expect(200, "B asks");
     assert_eq!(r.json()["granted"], false);
-    assert_eq!(r.json()["lock"]["userName"], "designer");
+    assert_eq!(r.json()["lock"]["userName"], "Dana");
     let r = b.put(&save, content_template(tid, "B's version", zone));
     r.expect(409, "B saves while A edits");
-    assert!(r.text().contains("designer is editing"), "{}", r.text());
+    assert!(r.text().contains("Dana is editing"), "{}", r.text());
     a.put(&save, content_template(tid, "A's version", zone))
         .expect(204, "A saves");
     // A second tab of A is read only too.
@@ -306,180 +300,8 @@ fn a_template_is_edited_by_one_designer_at_a_time_and_can_be_taken_over() {
     w.operator.post(&lock, json!({})).expect(403, "operator");
     w.viewer.post(&lock, json!({})).expect(403, "viewer");
     // Automation (no designer tab) is not held back by a lock.
-    let key = w
-        .admin
-        .post(
-            "/api/keys",
-            json!({ "name": "CI", "userId": w.id("designer") }),
-        )
-        .json()["secret"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let (key, _) = w.key("CI", "designer", "designer");
     a.with_key(&key)
         .put(&save, content_template(tid, "From CI", zone))
         .expect(204, "an API key saves");
-}
-
-#[test]
-fn a_scoped_designer_sees_and_changes_only_their_projects() {
-    let w = World::new();
-    let mine = make_show(&w.admin, "Morning show");
-    let other = &w.show;
-    // An own data source of the other project.
-    w.admin
-        .post(
-            "/api/data/sources",
-            json!({ "id": "", "name": "Secret feed", "type": "push", "project": other.project }),
-        )
-        .expect(200, "a source of the other project");
-    create_user(
-        &w.admin,
-        "morning",
-        "designer",
-        json!({ "projects": [mine.project] }),
-    );
-    let d = browser(&w.server, "morning");
-    let list = d.get_json("/api/projects");
-    let ids: Vec<&str> = list
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, [mine.project.as_str()]);
-
-    let o = &other.project;
-    for path in [
-        format!("/api/projects/{o}"),
-        format!("/api/projects/{o}/export"),
-        format!("/api/projects/{o}/versions"),
-        format!("/api/projects/{o}/locks"),
-        format!("/api/projects/{o}/media"),
-        format!(
-            "/api/projects/{o}/templates/{}/thumbnail.png",
-            other.template
-        ),
-    ] {
-        d.get(&path)
-            .expect(404, "a project out of scope is not there");
-    }
-    let writes: Vec<(&str, String, Value)> = vec![
-        (
-            "PUT",
-            format!("/api/projects/{o}"),
-            json!({ "name": "Mine now", "width": 1920, "height": 1080, "frameRate": { "num": 50, "den": 1 } }),
-        ),
-        (
-            "PUT",
-            format!("/api/projects/{o}/templates/{}", other.template),
-            content_template(&other.template, "X", &other.zone),
-        ),
-        ("POST", format!("/api/projects/{o}/publish"), json!({})),
-        ("PUT", format!("/api/projects/{o}/rundown"), json!([])),
-        (
-            "PUT",
-            format!("/api/projects/{o}/playlists"),
-            json!([{ "id": "main", "name": "Main" }]),
-        ),
-        (
-            "POST",
-            format!("/api/projects/{o}/templates/{}/lock", other.template),
-            json!({}),
-        ),
-        ("DELETE", format!("/api/projects/{o}"), Value::Null),
-    ];
-    for (method, path, body) in &writes {
-        let r = d.request(method, path, (!body.is_null()).then_some(body));
-        assert!(
-            r.status == 403 || r.status == 404,
-            "{method} {path}: refused, got {} {}",
-            r.status,
-            r.text()
-        );
-    }
-    w.admin
-        .get(&format!("/api/projects/{o}"))
-        .expect(200, "the other project is untouched");
-    assert_eq!(
-        w.admin.get_json(&format!("/api/projects/{o}"))["name"],
-        "Evening news"
-    );
-    d.post("/api/projects", json!({ "name": "Copy", "from": o }))
-        .expect(404, "duplicating a project out of scope");
-    // Its data: the shared ones and those of its projects only.
-    let sources = d.get_json("/api/data/sources");
-    assert!(
-        !sources.to_string().contains("Secret feed"),
-        "another project's source: {sources}"
-    );
-
-    // Its own project: as any designer.
-    d.put(
-        &format!(
-            "/api/projects/{}/templates/{}?publish=true",
-            mine.project, mine.template
-        ),
-        content_template(&mine.template, "Morning strap", &mine.zone),
-    )
-    .expect(204, "edit own project");
-    d.put(
-        &format!("/api/projects/{}", mine.project),
-        json!({ "name": "Morning show HD", "width": 1920, "height": 1080, "frameRate": { "num": 50, "den": 1 } }),
-    )
-    .expect(204, "rename own project");
-    // On a channel, the other project is not shown to them.
-    let (_, station) = declare_station(&w.admin, "Gallery");
-    w.admin
-        .put("/api/channels/main/project", json!({ "projectId": o }))
-        .expect(204, "the other project on air");
-    d.get("/api/channels/main/preview.png")
-        .expect(404, "the picture of a project out of scope");
-    at_station(&d, &station, || {
-        d.post(
-            "/api/channels/main/command",
-            json!({ "action": "take", "templateId": other.template }),
-        )
-        .expect(404, "driving a project out of scope");
-        d.put("/api/channels/main/project", json!({ "projectId": o }))
-            .expect(404, "loading a project out of scope");
-        d.put(
-            "/api/channels/main/project",
-            json!({ "projectId": mine.project }),
-        )
-        .expect(404, "replacing a project out of scope on air");
-    });
-    w.admin
-        .put("/api/channels/main/project", json!({ "projectId": null }))
-        .expect(204, "the channel freed");
-    at_station(&d, &station, || {
-        d.put(
-            "/api/channels/main/project",
-            json!({ "projectId": mine.project }),
-        )
-        .expect(204, "loading its own project");
-    });
-}
-
-/// A designer limited to some projects creates a new one: it should be
-/// theirs to see (they made it).
-#[test]
-fn a_scoped_designer_sees_the_project_they_create() {
-    let w = World::new();
-    create_user(
-        &w.admin,
-        "morning",
-        "designer",
-        json!({ "projects": [w.show.project] }),
-    );
-    let d = browser(&w.server, "morning");
-    let id = create_project(&d, "Brand new");
-    d.get(&format!("/api/projects/{id}"))
-        .expect(200, "the project just created");
-    assert!(d
-        .get_json("/api/projects")
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|p| p["id"] == id.as_str()));
 }

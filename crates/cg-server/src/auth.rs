@@ -1,33 +1,41 @@
-//! Users, roles and sessions.
+//! Who makes a request.
 //!
-//! Users live in `<data>/users.json` (Argon2 password hashes); the file is
-//! re-read when it changes on disk so `strata-server user …` works while the
-//! server runs. Sessions are random tokens kept in memory, sent as an
-//! HttpOnly cookie to browsers or as `Authorization: Bearer` to automation.
+//! The accounts, their groups and the sign-in are those of Strata Core: the
+//! Core checks the person and says who it is in its headers (`X-Strata-*`),
+//! with the rights its groups have in Graphics (`X-Strata-Rights`, declared
+//! in `strata-app.toml`). The plugin listens on the machine only, behind
+//! the Core, so these headers come from the Core.
+//!
+//! The rights make the roles Graphics always had:
+//! - an admin of the servers, or `graphics.admin`: Admin (channels, API
+//!   keys, everything);
+//! - `graphics.design`: Designer (projects and templates);
+//! - `graphics.operate`: Operator (channels on air, rundowns);
+//! - the others: Viewer.
+//!
+//! Automation (Companion, a newsroom plugin, scripts) uses API keys
+//! (`pcg_…`, as `Authorization: Bearer` or `?key=`), made by an admin in
+//! Graphics, each with its role, on the paths the Core leaves public.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
-use std::time::{Duration, Instant, SystemTime};
 
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use argon2::Argon2;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 
-pub const COOKIE: &str = "cg_session";
-/// Languages of the interface.
-pub const LANGS: [&str; 2] = ["en", "fr"];
-/// Colour themes of the interface ("system" follows the computer's).
-pub const THEMES: [&str; 3] = ["dark", "light", "system"];
-const SESSION_TTL: Duration = Duration::from_secs(14 * 24 * 3600);
+/// The rights Graphics declares to the Core (`strata-app.toml`).
+pub const RIGHT_ADMIN: &str = "graphics.admin";
+pub const RIGHT_DESIGN: &str = "graphics.design";
+pub const RIGHT_OPERATE: &str = "graphics.operate";
+pub const RIGHT_ACCESS: &str = "graphics.access";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
-    /// Everything, including users, channels and server settings.
+    /// Everything: channels, API keys, the settings of Graphics.
     Admin,
     /// Creates and edits projects (templates); can operate channels.
     Designer,
@@ -59,13 +67,9 @@ pub struct User {
     /// Colour theme of the interface ("dark", "light", "system"); empty = dark.
     #[serde(default)]
     pub theme: String,
-    /// Signed in through the company's directory (SSO): "issuer|subject".
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub sso: String,
-    /// The role an admin set stays: the directory's groups do not change it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub role_fixed: bool,
-    password_hash: String,
+    /// May see Graphics at all (`graphics.access`, or a higher right).
+    #[serde(default)]
+    pub access: bool,
 }
 
 /// A user as sent to clients.
@@ -81,7 +85,6 @@ pub struct PublicUser {
     pub disabled: bool,
     pub lang: String,
     pub theme: String,
-    /// Signs in through the company's directory.
     pub sso: bool,
     pub role_fixed: bool,
 }
@@ -98,14 +101,52 @@ impl From<&User> for PublicUser {
             disabled: u.disabled,
             lang: u.lang.clone(),
             theme: u.theme.clone(),
-            sso: !u.sso.is_empty(),
-            role_fixed: u.role_fixed,
+            sso: false,
+            role_fixed: false,
         }
     }
 }
 
 fn in_scope(scope: &Option<Vec<String>>, id: &str) -> bool {
     scope.as_ref().is_none_or(|ids| ids.iter().any(|i| i == id))
+}
+
+/// A header the Core percent-encodes (names with accents).
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn header_of(h: &HeaderMap, k: &str) -> Option<String> {
+    h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string)
+}
+
+/// The role the rights of the Core give (an admin of the servers: Admin).
+pub fn role_of(admin: bool, rights: Option<&[String]>) -> (Role, bool) {
+    let has = |r: &str| rights.is_some_and(|l| l.iter().any(|x| x == r));
+    if admin || has(RIGHT_ADMIN) {
+        (Role::Admin, true)
+    } else if has(RIGHT_DESIGN) {
+        (Role::Designer, true)
+    } else if has(RIGHT_OPERATE) {
+        (Role::Operator, true)
+    } else {
+        // A Core that does not say the rights: everyone may look.
+        (Role::Viewer, rights.is_none() || has(RIGHT_ACCESS))
+    }
 }
 
 impl User {
@@ -141,103 +182,73 @@ impl User {
         matches!(self.role, Role::Admin | Role::Designer | Role::Operator)
             && self.sees_channel(channel)
     }
-}
 
-pub fn hash_password(password: &str) -> anyhow::Result<String> {
-    // UUID v4 comes from the OS random generator.
-    let salt = SaltString::encode_b64(uuid::Uuid::new_v4().as_bytes())
-        .map_err(|e| anyhow::anyhow!("salt: {e}"))?;
-    Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
-        .map(|h| h.to_string())
-        .map_err(|e| anyhow::anyhow!("cannot hash password: {e}"))
-}
-
-fn verify_password(password: &str, hash: &str) -> bool {
-    PasswordHash::new(hash).is_ok_and(|h| {
-        Argon2::default()
-            .verify_password(password.as_bytes(), &h)
-            .is_ok()
-    })
-}
-
-pub fn validate_password(password: &str) -> Result<(), String> {
-    if password.chars().count() < 8 {
-        return Err("passwords need at least 8 characters".into());
+    /// The person the Core says (None: no headers, not through the Core).
+    pub fn from_headers(h: &HeaderMap) -> Option<User> {
+        let id = header_of(h, "x-strata-user-id").filter(|v| !v.is_empty())?;
+        let admin = matches!(header_of(h, "x-strata-admin").as_deref(), Some("1" | "true"));
+        let rights: Option<Vec<String>> = header_of(h, "x-strata-rights").map(|v| {
+            v.split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(str::to_string)
+                .collect()
+        });
+        let (role, access) = role_of(admin, rights.as_deref());
+        Some(User {
+            id,
+            username: decode(&header_of(h, "x-strata-user").unwrap_or_default()),
+            display_name: decode(&header_of(h, "x-strata-user-name").unwrap_or_default()),
+            role,
+            projects: None,
+            channels: None,
+            disabled: false,
+            lang: header_of(h, "x-strata-lang").unwrap_or_default(),
+            theme: header_of(h, "x-strata-theme").unwrap_or_default(),
+            access,
+        })
     }
-    Ok(())
-}
 
-fn validate_username(name: &str) -> Result<(), String> {
-    let ok = !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '@'));
-    if ok {
-        Ok(())
-    } else {
-        Err("user names use letters, digits and . - _ @".into())
+    /// Graphics started alone, to develop it (`STRATA_GRAPHICS_DEV=1`): an admin.
+    fn dev() -> Option<User> {
+        std::env::var("STRATA_GRAPHICS_DEV")
+            .is_ok_and(|v| v == "1")
+            .then(|| User {
+                id: "dev".into(),
+                username: "dev".into(),
+                display_name: "Développement".into(),
+                role: Role::Admin,
+                projects: None,
+                channels: None,
+                disabled: false,
+                lang: String::new(),
+                theme: String::new(),
+                access: true,
+            })
     }
 }
 
-/// Fields an admin can set when creating or editing a user.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UserInput {
-    pub username: String,
-    #[serde(default)]
-    pub display_name: String,
-    pub role: Role,
-    #[serde(default)]
-    pub projects: Option<Vec<String>>,
-    #[serde(default)]
-    pub channels: Option<Vec<String>>,
-    #[serde(default)]
-    pub disabled: bool,
-    /// Required on creation; empty keeps the current password on edit.
-    #[serde(default)]
-    pub password: String,
-    /// The role stays as set here (SSO accounts: the groups do not change it).
-    #[serde(default)]
-    pub role_fixed: bool,
-}
-
-/// Who the directory says signed in.
-#[derive(Debug, Clone)]
-pub struct SsoIdentity {
-    /// "issuer|subject": stable.
-    pub key: String,
-    /// Their e-mail or sign-in name.
-    pub login: String,
-    pub name: String,
-    /// An address the provider vouches for (a verified e-mail, Entra's
-    /// UPN): the only one that can claim an account made ahead.
-    pub vouched: Option<String>,
-}
-
-struct Session {
-    user_id: String,
-    expires: Instant,
-}
-
-/// Permanent token for automation (Companion, MOS gateways, scripts). It
-/// acts with the rights of its user. A SHA-256 of it checks requests; a
-/// sealed copy lets an admin see it again (after typing their password).
+/// An API key: a secret an automation sends instead of a person, acting with
+/// its role. Only a SHA-256 of it is kept: it is shown once, when made.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiKey {
     pub id: String,
     pub name: String,
+    /// What it may do.
+    #[serde(default = "operator")]
+    pub role: Role,
+    /// Who made it (an account of the Core).
+    #[serde(default)]
     pub user_id: String,
     /// First characters, to recognise a key in lists.
     pub prefix: String,
     pub created_at: i64,
     hash: String,
-    /// The secret sealed with the server's key (`keys.secret`), hex; "" for
-    /// a key made before keys could be shown again.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    sealed: String,
+}
+
+fn operator() -> Role {
+    Role::Operator
 }
 
 /// An API key as listed to clients (never the secret).
@@ -246,6 +257,7 @@ pub struct ApiKey {
 pub struct PublicApiKey {
     pub id: String,
     pub name: String,
+    pub role: Role,
     pub user_id: String,
     pub prefix: String,
     pub created_at: i64,
@@ -262,388 +274,54 @@ fn sha256_hex(s: &str) -> String {
         .collect()
 }
 
-struct Keys {
-    list: Vec<ApiKey>,
-    mtime: Option<SystemTime>,
-}
-
-struct Users {
-    list: Vec<User>,
-    mtime: Option<SystemTime>,
-}
-
 pub struct Auth {
-    path: PathBuf,
-    users: RwLock<Users>,
-    sessions: Mutex<HashMap<String, Session>>,
     keys_path: PathBuf,
-    /// The key that seals the API keys' secrets.
-    seal_path: PathBuf,
-    keys: RwLock<Keys>,
+    keys: RwLock<Vec<ApiKey>>,
     /// Key id -> last use (ms), kept in memory.
     key_use: Mutex<HashMap<String, i64>>,
-    /// Sessions closed by a sign-in on another computer (their tokens):
-    /// their live connections are told and close.
+    /// Sessions closed (never, now: kept for the live pages that listen).
     ended: tokio::sync::broadcast::Sender<String>,
-    /// Users changed (role, scope, disabled, password, deleted): their live
-    /// pages reconnect and see what they are now allowed.
+    /// What people may do changed (the Core said so): live pages reconnect
+    /// and see what they are now allowed.
     changed: tokio::sync::broadcast::Sender<String>,
-}
-
-fn mtime(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 impl Auth {
     pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join("users.json");
-        let list = Self::read(&path);
         let keys_path = data_dir.join("api_keys.json");
-        let keys = Self::read(&keys_path);
-        Self {
-            users: RwLock::new(Users {
-                list,
-                mtime: mtime(&path),
-            }),
-            path,
-            sessions: Mutex::new(HashMap::new()),
-            keys: RwLock::new(Keys {
-                list: keys,
-                mtime: mtime(&keys_path),
-            }),
+        let keys = std::fs::read(&keys_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Vec<ApiKey>>(&b).ok())
+            .unwrap_or_default();
+        Auth {
             keys_path,
-            seal_path: data_dir.join("keys.secret"),
+            keys: RwLock::new(keys),
             key_use: Mutex::new(HashMap::new()),
-            ended: tokio::sync::broadcast::channel(64).0,
+            ended: tokio::sync::broadcast::channel(16).0,
             changed: tokio::sync::broadcast::channel(64).0,
         }
     }
 
-    /// The sealing key, made on first use (readable by the server only).
-    fn seal_key(&self) -> anyhow::Result<ring::aead::LessSafeKey> {
-        use ring::aead::{LessSafeKey, UnboundKey, CHACHA20_POLY1305};
-        let bytes = match std::fs::read(&self.seal_path) {
-            Ok(b) if b.len() == 32 => b,
-            _ => {
-                let mut b = vec![0u8; 32];
-                ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b)
-                    .map_err(|_| anyhow::anyhow!("no random source"))?;
-                std::fs::write(&self.seal_path, &b)?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(
-                        &self.seal_path,
-                        std::fs::Permissions::from_mode(0o600),
-                    );
-                }
-                b
-            }
-        };
-        let key = UnboundKey::new(&CHACHA20_POLY1305, &bytes)
-            .map_err(|_| anyhow::anyhow!("invalid sealing key"))?;
-        Ok(LessSafeKey::new(key))
-    }
-
-    fn seal(&self, secret: &str) -> anyhow::Result<String> {
-        use ring::aead::{Aad, Nonce, NONCE_LEN};
-        let mut nonce = [0u8; NONCE_LEN];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
-            .map_err(|_| anyhow::anyhow!("no random source"))?;
-        let mut data = secret.as_bytes().to_vec();
-        self.seal_key()?
-            .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut data)
-            .map_err(|_| anyhow::anyhow!("cannot seal"))?;
-        Ok(nonce
-            .iter()
-            .chain(&data)
-            .map(|b| format!("{b:02x}"))
-            .collect())
-    }
-
-    fn unseal(&self, sealed: &str) -> Option<String> {
-        use ring::aead::{Aad, Nonce, NONCE_LEN};
-        let bytes: Vec<u8> = (0..sealed.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(sealed.get(i..i + 2)?, 16).ok())
-            .collect::<Option<_>>()?;
-        if bytes.len() <= NONCE_LEN {
-            return None;
-        }
-        let (n, ct) = bytes.split_at(NONCE_LEN);
-        let nonce = Nonce::try_assume_unique_for_key(n).ok()?;
-        let mut data = ct.to_vec();
-        let plain = self
-            .seal_key()
-            .ok()?
-            .open_in_place(nonce, Aad::empty(), &mut data)
-            .ok()?;
-        String::from_utf8(plain.to_vec()).ok()
-    }
-
-    fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Vec<T> {
-        match std::fs::read(path) {
-            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
-                tracing::error!(?path, "invalid file: {e}");
-                Vec::new()
-            }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            // E.g. owned by root, unreadable by the service account.
-            Err(e) => {
-                tracing::error!(?path, "cannot read: {e}");
-                Vec::new()
-            }
-        }
-    }
-
-    /// Picks up edits made by the command line while the server runs.
-    fn refresh(&self) {
-        let current = mtime(&self.path);
-        let stale = self
-            .users
-            .read()
-            .map(|u| u.mtime != current)
-            .unwrap_or(true);
-        if stale {
-            let list = Self::read(&self.path);
-            if let Ok(mut u) = self.users.write() {
-                *u = Users {
-                    list,
-                    mtime: current,
-                };
-            }
-        }
-    }
-
-    fn write_private<T: Serialize>(path: &Path, list: &[T]) -> anyhow::Result<()> {
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(list)?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-        }
-        std::fs::rename(&tmp, path)?;
-        Ok(())
-    }
-
-    fn save(&self, list: Vec<User>) -> anyhow::Result<()> {
-        Self::write_private(&self.path, &list)?;
-        let mut u = self
-            .users
-            .write()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
-        *u = Users {
-            list,
-            mtime: mtime(&self.path),
-        };
-        Ok(())
-    }
-
-    pub fn users(&self) -> Vec<User> {
-        self.refresh();
-        self.users
-            .read()
-            .map(|u| u.list.clone())
-            .unwrap_or_default()
-    }
-
-    pub fn needs_setup(&self) -> bool {
-        self.users().is_empty()
-    }
-
-    pub fn create(&self, input: UserInput) -> Result<User, String> {
-        validate_username(&input.username)?;
-        validate_password(&input.password)?;
-        let mut list = self.users();
-        if list
-            .iter()
-            .any(|u| u.username.eq_ignore_ascii_case(&input.username))
-        {
-            return Err(format!("user `{}` already exists", input.username));
-        }
-        let user = User {
-            id: cg_core::new_id(),
-            display_name: if input.display_name.trim().is_empty() {
-                input.username.clone()
-            } else {
-                input.display_name.trim().to_string()
-            },
-            username: input.username,
-            role: input.role,
-            projects: input.projects,
-            channels: input.channels,
-            disabled: input.disabled,
-            lang: String::new(),
-            theme: String::new(),
-            sso: String::new(),
-            role_fixed: input.role_fixed,
-            password_hash: hash_password(&input.password).map_err(|e| e.to_string())?,
-        };
-        list.push(user.clone());
-        self.save(list).map_err(|e| e.to_string())?;
-        Ok(user)
-    }
-
-    pub fn update(&self, id: &str, input: UserInput) -> Result<User, String> {
-        validate_username(&input.username)?;
-        let mut list = self.users();
-        if list
-            .iter()
-            .any(|u| u.id != id && u.username.eq_ignore_ascii_case(&input.username))
-        {
-            return Err(format!("user `{}` already exists", input.username));
-        }
-        let idx = list.iter().position(|u| u.id == id).ok_or("no such user")?;
-        let u = &mut list[idx];
-        u.username = input.username;
-        u.display_name = if input.display_name.trim().is_empty() {
-            u.username.clone()
-        } else {
-            input.display_name.trim().to_string()
-        };
-        u.role = input.role;
-        u.role_fixed = input.role_fixed;
-        u.projects = input.projects;
-        u.channels = input.channels;
-        u.disabled = input.disabled;
-        if !input.password.is_empty() {
-            validate_password(&input.password)?;
-            u.password_hash = hash_password(&input.password).map_err(|e| e.to_string())?;
-        }
-        let updated = u.clone();
-        if !list.iter().any(|u| u.role == Role::Admin && !u.disabled) {
-            return Err("at least one active admin is required".into());
-        }
-        self.save(list).map_err(|e| e.to_string())?;
-        // Disabled, or a new password: everywhere logged in is logged out.
-        if updated.disabled || !input.password.is_empty() {
-            self.drop_sessions_of(&updated.id);
-        }
-        let _ = self.changed.send(updated.id.clone());
-        Ok(updated)
-    }
-
-    /// The language a user chose for the interface.
-    pub fn set_lang(&self, id: &str, lang: &str) -> Result<User, String> {
-        if !LANGS.contains(&lang) {
-            return Err(format!("unknown language `{lang}`"));
-        }
-        let mut list = self.users();
-        let u = list.iter_mut().find(|u| u.id == id).ok_or("no such user")?;
-        u.lang = lang.to_string();
-        let updated = u.clone();
-        self.save(list).map_err(|e| e.to_string())?;
-        Ok(updated)
-    }
-
-    /// A project its user just made joins their scope (when they have one).
-    pub fn grant_project(&self, id: &str, project: &str) -> Result<(), String> {
-        let mut list = self.users();
-        let u = list.iter_mut().find(|u| u.id == id).ok_or("no such user")?;
-        match &mut u.projects {
-            Some(ids) if !ids.iter().any(|p| p == project) => ids.push(project.to_string()),
-            _ => return Ok(()),
-        }
-        self.save(list).map_err(|e| e.to_string())?;
-        let _ = self.changed.send(id.to_string());
-        Ok(())
-    }
-
-    /// Removed channels leave the users' scopes.
-    pub fn forget_channels(&self, gone: &[String]) -> Result<(), String> {
-        let mut list = self.users();
-        let mut changed = Vec::new();
-        for u in &mut list {
-            if let Some(ids) = &mut u.channels {
-                let before = ids.len();
-                ids.retain(|c| !gone.contains(c));
-                if ids.len() != before {
-                    changed.push(u.id.clone());
-                }
-            }
-        }
-        if changed.is_empty() {
-            return Ok(());
-        }
-        self.save(list).map_err(|e| e.to_string())?;
-        for id in changed {
-            let _ = self.changed.send(id);
-        }
-        Ok(())
-    }
-
-    /// The colour theme a user chose for the interface.
-    pub fn set_theme(&self, id: &str, theme: &str) -> Result<User, String> {
-        if !THEMES.contains(&theme) {
-            return Err(format!("unknown theme `{theme}`"));
-        }
-        let mut list = self.users();
-        let u = list.iter_mut().find(|u| u.id == id).ok_or("no such user")?;
-        u.theme = theme.to_string();
-        let updated = u.clone();
-        self.save(list).map_err(|e| e.to_string())?;
-        Ok(updated)
-    }
-
-    pub fn delete(&self, id: &str) -> Result<(), String> {
-        let mut list = self.users();
-        let before = list.len();
-        list.retain(|u| u.id != id);
-        if list.len() == before {
-            return Err("no such user".into());
-        }
-        if !list.iter().any(|u| u.role == Role::Admin && !u.disabled) {
-            return Err("at least one active admin is required".into());
-        }
-        self.save(list).map_err(|e| e.to_string())?;
-        self.drop_sessions_of(id);
-        // Their API keys go with them.
-        let keys: Vec<ApiKey> = self
-            .api_keys_raw()
-            .into_iter()
-            .filter(|k| k.user_id != id)
-            .collect();
-        self.save_keys(keys).map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    fn api_keys_raw(&self) -> Vec<ApiKey> {
-        let current = mtime(&self.keys_path);
-        let stale = self.keys.read().map(|k| k.mtime != current).unwrap_or(true);
-        if stale {
-            let list = Self::read(&self.keys_path);
-            if let Ok(mut k) = self.keys.write() {
-                *k = Keys {
-                    list,
-                    mtime: current,
-                };
-            }
-        }
-        self.keys.read().map(|k| k.list.clone()).unwrap_or_default()
-    }
-
-    fn save_keys(&self, list: Vec<ApiKey>) -> anyhow::Result<()> {
-        Self::write_private(&self.keys_path, &list)?;
-        let mut k = self
-            .keys
-            .write()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
-        *k = Keys {
-            list,
-            mtime: mtime(&self.keys_path),
-        };
-        Ok(())
+    fn save_keys(&self, list: &[ApiKey]) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(list).map_err(|e| e.to_string())?;
+        let tmp = self.keys_path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)
+            .and_then(|()| std::fs::rename(&tmp, &self.keys_path))
+            .map_err(|e| e.to_string())
     }
 
     pub fn api_keys(&self) -> Vec<PublicApiKey> {
-        let uses = self.key_use.lock().map(|m| m.clone()).unwrap_or_default();
-        self.api_keys_raw()
+        let used = self.key_use.lock().map(|m| m.clone()).unwrap_or_default();
+        self.keys
+            .read()
+            .map(|l| l.clone())
+            .unwrap_or_default()
             .into_iter()
             .map(|k| PublicApiKey {
-                last_used: uses.get(&k.id).copied(),
+                last_used: used.get(&k.id).copied(),
                 id: k.id,
                 name: k.name,
+                role: k.role,
                 user_id: k.user_id,
                 prefix: k.prefix,
                 created_at: k.created_at,
@@ -651,18 +329,16 @@ impl Auth {
             .collect()
     }
 
-    /// Creates a key for `user_id`; the secret is returned once.
+    /// Makes a key: its secret (shown once) and what is kept of it.
     pub fn create_api_key(
         &self,
         user_id: &str,
         name: &str,
+        role: Role,
     ) -> Result<(String, PublicApiKey), String> {
-        if !self.users().iter().any(|u| u.id == user_id) {
-            return Err("no such user".into());
-        }
         let name = name.trim();
         if name.is_empty() || name.len() > 80 {
-            return Err("give the key a name (what uses it)".into());
+            return Err("give the key a name (80 characters at most)".into());
         }
         let secret = format!(
             "{API_KEY_PREFIX}{}{}",
@@ -670,20 +346,23 @@ impl Auth {
             uuid::Uuid::new_v4().simple()
         );
         let key = ApiKey {
-            id: cg_core::new_id(),
-            name: name.into(),
-            user_id: user_id.into(),
-            prefix: secret[..API_KEY_PREFIX.len() + 6].into(),
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_string(),
+            role,
+            user_id: user_id.to_string(),
+            prefix: secret[..API_KEY_PREFIX.len() + 6].to_string(),
             created_at: crate::state::now_ms(),
             hash: sha256_hex(&secret),
-            sealed: self.seal(&secret).map_err(|e| e.to_string())?,
         };
-        let mut list = self.api_keys_raw();
-        list.push(key.clone());
-        self.save_keys(list).map_err(|e| e.to_string())?;
+        let mut list = self.keys.write().map_err(|e| e.to_string())?;
+        let mut next = list.clone();
+        next.push(key.clone());
+        self.save_keys(&next)?;
+        *list = next;
         let public = PublicApiKey {
             id: key.id,
             name: key.name,
+            role: key.role,
             user_id: key.user_id,
             prefix: key.prefix,
             created_at: key.created_at,
@@ -692,267 +371,95 @@ impl Auth {
         Ok((secret, public))
     }
 
-    /// The secret of a key, again, for an admin who types their password.
-    pub fn reveal_api_key(
-        &self,
-        id: &str,
-        admin_id: &str,
-        password: &str,
-    ) -> Result<String, String> {
-        let admin = self
-            .users()
-            .into_iter()
-            .find(|u| u.id == admin_id && u.role == Role::Admin && !u.disabled)
-            .ok_or("admins only")?;
-        if !verify_password(password, &admin.password_hash) {
-            return Err("wrong password".into());
-        }
-        let key = self
-            .api_keys_raw()
-            .into_iter()
-            .find(|k| k.id == id)
-            .ok_or("no such key")?;
-        if key.sealed.is_empty() {
-            return Err(
-                "this key was made before keys could be shown again: create a new one".into(),
-            );
-        }
-        self.unseal(&key.sealed)
-            .filter(|s| sha256_hex(s) == key.hash)
-            .ok_or_else(|| "the key cannot be read back (keys.secret changed)".into())
-    }
-
     pub fn delete_api_key(&self, id: &str) -> Result<ApiKey, String> {
-        let mut list = self.api_keys_raw();
-        let idx = list.iter().position(|k| k.id == id).ok_or("no such key")?;
-        let key = list.remove(idx);
-        self.save_keys(list).map_err(|e| e.to_string())?;
-        Ok(key)
+        let mut list = self.keys.write().map_err(|e| e.to_string())?;
+        let at = list
+            .iter()
+            .position(|k| k.id == id)
+            .ok_or("no such API key")?;
+        let mut next = list.clone();
+        let gone = next.remove(at);
+        self.save_keys(&next)?;
+        *list = next;
+        Ok(gone)
     }
 
-    /// Who acts on air with `token`: its user, or the API key by its name
-    /// (a control surface, an automation).
-    pub fn actor_for_token(&self, token: &str) -> Option<(User, crate::antenna::Actor)> {
-        let user = self.user_for_token(token)?;
-        if token.starts_with(API_KEY_PREFIX) {
-            let hash = sha256_hex(token);
-            let key = self.api_keys_raw().into_iter().find(|k| k.hash == hash)?;
-            let actor = crate::antenna::Actor {
-                kind: crate::antenna::ActorKind::Api,
-                id: key.id,
-                name: key.name,
-            };
-            return Some((user, actor));
-        }
-        let actor = crate::antenna::Actor::user(&user);
-        Some((user, actor))
-    }
-
-    fn user_for_api_key(&self, secret: &str) -> Option<User> {
+    fn key_of(&self, secret: &str) -> Option<ApiKey> {
         let hash = sha256_hex(secret);
-        let key = self.api_keys_raw().into_iter().find(|k| k.hash == hash)?;
+        let key = self
+            .keys
+            .read()
+            .ok()?
+            .iter()
+            .find(|k| k.hash == hash)
+            .cloned()?;
         if let Ok(mut m) = self.key_use.lock() {
             m.insert(key.id.clone(), crate::state::now_ms());
         }
-        self.users()
-            .into_iter()
-            .find(|u| u.id == key.user_id && !u.disabled)
+        Some(key)
     }
 
-    /// Sets a password from the command line.
-    pub fn set_password(&self, username: &str, password: &str) -> Result<(), String> {
-        validate_password(password)?;
-        let mut list = self.users();
-        let u = list
-            .iter_mut()
-            .find(|u| u.username.eq_ignore_ascii_case(username))
-            .ok_or("no such user")?;
-        u.password_hash = hash_password(password).map_err(|e| e.to_string())?;
-        let id = u.id.clone();
-        self.save(list).map_err(|e| e.to_string())?;
-        self.drop_sessions_of(&id);
+    fn user_of_key(key: &ApiKey) -> User {
+        User {
+            id: format!("key:{}", key.id),
+            username: key.name.clone(),
+            display_name: key.name.clone(),
+            role: key.role,
+            projects: None,
+            channels: None,
+            disabled: false,
+            lang: String::new(),
+            theme: String::new(),
+            access: true,
+        }
+    }
+
+    /// The automation a key stands for, and who it acts as on air.
+    pub fn actor_for_token(&self, token: &str) -> Option<(User, crate::antenna::Actor)> {
+        let key = self.key_of(token.strip_prefix(API_KEY_PREFIX).map(|_| token)?)?;
+        let actor = crate::antenna::Actor {
+            kind: crate::antenna::ActorKind::Api,
+            id: key.id.clone(),
+            name: key.name.clone(),
+        };
+        Some((Self::user_of_key(&key), actor))
+    }
+
+    /// The automation an API key stands for.
+    pub fn user_for_token(&self, token: &str) -> Option<User> {
+        if !token.starts_with(API_KEY_PREFIX) {
+            return None;
+        }
+        self.key_of(token).map(|k| Self::user_of_key(&k))
+    }
+
+    /// Projects and channels are seen by everyone Graphics lets in: nothing
+    /// to grant or forget.
+    pub fn grant_project(&self, _id: &str, _project: &str) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn forget_channels(&self, _gone: &[String]) -> Result<(), String> {
         Ok(())
     }
 
-    fn drop_sessions_of(&self, user_id: &str) {
-        if let Ok(mut s) = self.sessions.lock() {
-            s.retain(|_, v| v.user_id != user_id);
-        }
-        let _ = self.changed.send(user_id.to_string());
-    }
-
-    /// Checks credentials and opens a session.
-    pub fn login(&self, username: &str, password: &str) -> Option<(String, User)> {
-        let user = self
-            .users()
-            .into_iter()
-            .find(|u| u.username.eq_ignore_ascii_case(username.trim()));
-        // Hash even for unknown users so timing does not reveal them.
-        let hash = user.as_ref().map(|u| u.password_hash.clone()).unwrap_or_else(|| "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$ZmFrZWZha2VmYWtlZmFrZWZha2VmYWtlZmFrZWZha2U".into());
-        let ok = verify_password(password, &hash);
-        let user = user.filter(|u| ok && !u.disabled)?;
-        Some((self.open_session(&user.id), user))
-    }
-
-    /// One computer at a time: a sign-in closes the user's other sessions
-    /// (the computer before is told, see [`Auth::ended`]).
-    fn open_session(&self, user_id: &str) -> String {
-        let token = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
-        if let Ok(mut s) = self.sessions.lock() {
-            s.retain(|_, v| v.expires > Instant::now());
-            let before: Vec<String> = s
-                .iter()
-                .filter(|(_, v)| v.user_id == user_id)
-                .map(|(k, _)| k.clone())
-                .collect();
-            for t in before {
-                s.remove(&t);
-                let _ = self.ended.send(t);
-            }
-            s.insert(
-                token.clone(),
-                Session {
-                    user_id: user_id.to_string(),
-                    expires: Instant::now() + SESSION_TTL,
-                },
-            );
-        }
-        token
-    }
-
-    /// Someone the company's directory vouched for: their account (found by
-    /// their directory id, or a pre-made one named after their e-mail;
-    /// made on the first sign-in), its role from their groups unless an admin
-    /// fixed it. `role`: what the groups (or the default) give, if anything.
-    pub fn sso_login(
-        &self,
-        who: &SsoIdentity,
-        role: Option<Role>,
-    ) -> Result<(String, User), String> {
-        let mut list = self.users();
-        let login = who.login.trim();
-        let vouched = who.vouched.as_deref().map(str::trim).unwrap_or("");
-        let idx = list.iter().position(|u| u.sso == who.key).or_else(|| {
-            list.iter().position(|u| {
-                u.sso.is_empty()
-                    && u.username.contains('@')
-                    && u.username.eq_ignore_ascii_case(vouched)
-            })
-        });
-        let user = match idx {
-            Some(i) => {
-                let u = &mut list[i];
-                if u.disabled {
-                    return Err("this account is disabled".into());
-                }
-                if !u.role_fixed {
-                    let r = role.ok_or("no group of yours gives access to Strata")?;
-                    // Never the last admin lost through the directory.
-                    let other_admin = list
-                        .iter()
-                        .enumerate()
-                        .any(|(j, x)| j != i && x.role == Role::Admin && !x.disabled);
-                    let u = &mut list[i];
-                    if u.role != Role::Admin || r == Role::Admin || other_admin {
-                        u.role = r;
-                    }
-                }
-                let u = &mut list[i];
-                u.sso = who.key.clone();
-                if !who.name.trim().is_empty() {
-                    u.display_name = who.name.trim().to_string();
-                }
-                u.clone()
-            }
-            None => {
-                let role = role.ok_or("no group of yours gives access to Strata")?;
-                let base: String = login
-                    .chars()
-                    .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '@'))
-                    .take(60)
-                    .collect();
-                let base = if base.is_empty() {
-                    "user".to_string()
-                } else {
-                    base
-                };
-                let mut name = base.clone();
-                let mut n = 2;
-                while list.iter().any(|u| u.username.eq_ignore_ascii_case(&name)) {
-                    name = format!("{base}-{n}");
-                    n += 1;
-                }
-                let u = User {
-                    id: cg_core::new_id(),
-                    display_name: if who.name.trim().is_empty() {
-                        name.clone()
-                    } else {
-                        who.name.trim().to_string()
-                    },
-                    username: name,
-                    role,
-                    projects: None,
-                    channels: None,
-                    disabled: false,
-                    lang: String::new(),
-                    theme: String::new(),
-                    sso: who.key.clone(),
-                    role_fixed: false,
-                    // No password: signs in through the directory only.
-                    password_hash: String::new(),
-                };
-                list.push(u.clone());
-                u
-            }
-        };
-        self.save(list).map_err(|e| e.to_string())?;
-        Ok((self.open_session(&user.id), user))
-    }
-
-    /// The sessions a sign-in elsewhere closes, as they go.
     pub fn ended(&self) -> tokio::sync::broadcast::Receiver<String> {
         self.ended.subscribe()
     }
 
-    /// The ids of users just changed or removed.
+    /// What people may do changed: their live pages reconnect.
     pub fn users_changed(&self) -> tokio::sync::broadcast::Receiver<String> {
         self.changed.subscribe()
     }
 
-    pub fn logout(&self, token: &str) {
-        if let Ok(mut s) = self.sessions.lock() {
-            s.remove(token);
-        }
-    }
-
-    pub fn user_for_token(&self, token: &str) -> Option<User> {
-        if token.starts_with(API_KEY_PREFIX) {
-            return self.user_for_api_key(token);
-        }
-        let user_id = {
-            let mut s = self.sessions.lock().ok()?;
-            let session = s.get_mut(token)?;
-            if session.expires < Instant::now() {
-                s.remove(token);
-                return None;
-            }
-            session.expires = Instant::now() + SESSION_TTL;
-            session.user_id.clone()
-        };
-        self.users()
-            .into_iter()
-            .find(|u| u.id == user_id && !u.disabled)
+    /// The Core changed rights or groups: every live page reconnects.
+    pub fn everyone_changed(&self) {
+        let _ = self.changed.send("*".into());
     }
 }
 
-/// Session token from the cookie or an `Authorization: Bearer` header.
+/// An API key from `?key=pcg_…` (pages embedded in other applications) or
+/// `Authorization: Bearer`.
 pub fn token_from(parts: &Parts) -> Option<String> {
-    // `?key=pcg_…`: pages embedded in other applications (newsroom MOS
-    // plugin) cannot use our cookie; only API keys are accepted this way.
     if let Some(q) = parts.uri.query() {
         if let Some(k) = q.split('&').find_map(|kv| kv.strip_prefix("key=")) {
             if k.starts_with(API_KEY_PREFIX) {
@@ -960,30 +467,31 @@ pub fn token_from(parts: &Parts) -> Option<String> {
             }
         }
     }
-    if let Some(v) = parts
+    parts
         .headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-    {
-        if let Some(t) = v.strip_prefix("Bearer ") {
-            return Some(t.trim().to_string());
-        }
-    }
-    parts
-        .headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter_map(|kv| kv.trim().split_once('='))
-        .find(|(k, _)| *k == COOKIE)
-        .map(|(_, v)| v.to_string())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| t.trim().to_string())
+        .filter(|t| t.starts_with(API_KEY_PREFIX))
 }
 
-/// The logged-in user (401 otherwise).
+/// The person (as the Core says) or the automation (its API key).
+fn who(parts: &Parts, s: &crate::state::Shared) -> Option<(User, crate::antenna::Actor)> {
+    if let Some(u) = User::from_headers(&parts.headers).or_else(User::dev) {
+        if !u.access {
+            return None;
+        }
+        let actor = crate::antenna::Actor::user(&u);
+        return Some((u, actor));
+    }
+    token_from(parts).and_then(|t| s.auth.actor_for_token(&t))
+}
+
+/// The signed-in user (401 otherwise).
 pub struct CurrentUser(pub User);
 
-/// The logged-in user, if any.
+/// The signed-in user, if any.
 pub struct MaybeUser(pub Option<User>);
 
 impl FromRequestParts<crate::state::Shared> for MaybeUser {
@@ -993,15 +501,14 @@ impl FromRequestParts<crate::state::Shared> for MaybeUser {
         parts: &mut Parts,
         s: &crate::state::Shared,
     ) -> Result<Self, Self::Rejection> {
-        Ok(MaybeUser(
-            token_from(parts).and_then(|t| s.auth.user_for_token(&t)),
-        ))
+        Ok(MaybeUser(who(parts, s).map(|(u, _)| u)))
     }
 }
 
-/// The logged-in user and who they act as on air (themselves, or the API
-/// key they came with).
+/// The user and who they act as on air (themselves, or the API key).
 pub struct Acting(pub User, pub crate::antenna::Actor);
+
+const OPEN_FROM_CORE: &str = "open Strata Graphics from Strata Core";
 
 impl FromRequestParts<crate::state::Shared> for Acting {
     type Rejection = (StatusCode, String);
@@ -1010,10 +517,9 @@ impl FromRequestParts<crate::state::Shared> for Acting {
         parts: &mut Parts,
         s: &crate::state::Shared,
     ) -> Result<Self, Self::Rejection> {
-        token_from(parts)
-            .and_then(|t| s.auth.actor_for_token(&t))
+        who(parts, s)
             .map(|(u, a)| Acting(u, a))
-            .ok_or((StatusCode::UNAUTHORIZED, "login required".into()))
+            .ok_or((StatusCode::UNAUTHORIZED, OPEN_FROM_CORE.into()))
     }
 }
 
@@ -1024,10 +530,9 @@ impl FromRequestParts<crate::state::Shared> for CurrentUser {
         parts: &mut Parts,
         s: &crate::state::Shared,
     ) -> Result<Self, Self::Rejection> {
-        token_from(parts)
-            .and_then(|t| s.auth.user_for_token(&t))
-            .map(CurrentUser)
-            .ok_or((StatusCode::UNAUTHORIZED, "login required".into()))
+        who(parts, s)
+            .map(|(u, _)| CurrentUser(u))
+            .ok_or((StatusCode::UNAUTHORIZED, OPEN_FROM_CORE.into()))
     }
 }
 
@@ -1035,173 +540,38 @@ impl FromRequestParts<crate::state::Shared> for CurrentUser {
 mod tests {
     use super::*;
 
-    fn input(name: &str, role: Role, pw: &str) -> UserInput {
-        UserInput {
-            username: name.into(),
-            display_name: String::new(),
-            role,
-            projects: None,
-            channels: None,
-            disabled: false,
-            password: pw.into(),
-            role_fixed: false,
-        }
+    #[test]
+    fn the_core_says_who_and_the_rights_make_the_role() {
+        let mut h = HeaderMap::new();
+        assert!(User::from_headers(&h).is_none());
+        h.insert("x-strata-user-id", "u1".parse().unwrap());
+        h.insert("x-strata-user", "ann".parse().unwrap());
+        h.insert("x-strata-user-name", "Ann%20L%C3%A9vy".parse().unwrap());
+        h.insert("x-strata-rights", "graphics.access,graphics.operate".parse().unwrap());
+        let u = User::from_headers(&h).unwrap();
+        assert_eq!((u.display_name.as_str(), u.role, u.access), ("Ann Lévy", Role::Operator, true));
+        assert!(u.can_operate("a") && !u.can_design("p"));
+        h.insert("x-strata-rights", "".parse().unwrap());
+        let u = User::from_headers(&h).unwrap();
+        assert_eq!((u.role, u.access), (Role::Viewer, false));
+        h.insert("x-strata-admin", "1".parse().unwrap());
+        assert_eq!(User::from_headers(&h).unwrap().role, Role::Admin);
     }
 
     #[test]
-    fn one_computer_at_a_time() {
-        let dir = std::env::temp_dir().join(format!("cg-auth-one-{}", std::process::id()));
+    fn api_keys_act_with_their_role() {
+        let dir = std::env::temp_dir().join(format!("cg-auth-keys-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let auth = Auth::load(&dir);
-        auth.create(input("marie", Role::Operator, "correct horse"))
-            .unwrap();
-        auth.create(input("paul", Role::Operator, "battery staple"))
-            .unwrap();
-        let mut told = auth.ended();
-        let (first, _) = auth.login("marie", "correct horse").unwrap();
-        let (paul, _) = auth.login("paul", "battery staple").unwrap();
-        let (second, _) = auth.login("marie", "correct horse").unwrap();
-        // The computer before is signed out, and told; the other users are not.
-        assert!(auth.user_for_token(&first).is_none());
-        assert!(auth.user_for_token(&second).is_some());
-        assert!(auth.user_for_token(&paul).is_some());
-        assert_eq!(told.try_recv().unwrap(), first);
-        assert!(told.try_recv().is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn directory_accounts_follow_their_groups_unless_fixed() {
-        let dir = std::env::temp_dir().join(format!("cg-auth-sso-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let auth = Auth::load(&dir);
-        auth.create(input("admin", Role::Admin, "correct horse"))
-            .unwrap();
-        let marie = SsoIdentity {
-            key: "https://id|42".into(),
-            login: "marie@redac.fr".into(),
-            name: "Marie".into(),
-            vouched: Some("marie@redac.fr".into()),
-        };
-        // No role given: refused, no account made.
-        assert!(auth.sso_login(&marie, None).is_err());
-        let (token, u) = auth.sso_login(&marie, Some(Role::Operator)).unwrap();
-        assert_eq!(
-            (u.username.as_str(), u.role),
-            ("marie@redac.fr", Role::Operator)
-        );
-        assert_eq!(auth.user_for_token(&token).unwrap().id, u.id);
-        // No password works for it.
-        assert!(auth.login("marie@redac.fr", "").is_none());
-        // Her groups changed.
-        let (_, u2) = auth.sso_login(&marie, Some(Role::Designer)).unwrap();
-        assert_eq!((u2.id.as_str(), u2.role), (u.id.as_str(), Role::Designer));
-        // An admin fixed her role: the groups no longer change it.
-        let mut fixed = input("marie@redac.fr", Role::Viewer, "");
-        fixed.role_fixed = true;
-        auth.update(&u.id, fixed).unwrap();
-        let (_, u3) = auth.sso_login(&marie, Some(Role::Admin)).unwrap();
-        assert_eq!(u3.role, Role::Viewer);
-        // An account made ahead under her e-mail is hers on first sign-in.
-        auth.create(input("paul@redac.fr", Role::Designer, "a long password"))
-            .unwrap();
-        // Not by an address the provider does not vouch for.
-        let mallory = SsoIdentity {
-            key: "https://id|8".into(),
-            login: "paul@redac.fr".into(),
-            name: String::new(),
-            vouched: None,
-        };
-        let (_, m) = auth.sso_login(&mallory, Some(Role::Viewer)).unwrap();
-        assert_eq!(m.username, "paul@redac.fr-2");
-        let paul = SsoIdentity {
-            key: "https://id|7".into(),
-            login: "Paul@Redac.fr".into(),
-            name: String::new(),
-            vouched: Some("Paul@Redac.fr".into()),
-        };
-        let (_, p) = auth.sso_login(&paul, Some(Role::Operator)).unwrap();
-        assert_eq!(
-            (p.username.as_str(), p.role, p.sso.as_str()),
-            ("paul@redac.fr", Role::Operator, "https://id|7")
-        );
-        // A local name without @ is never taken over.
-        let other = SsoIdentity {
-            key: "https://id|9".into(),
-            login: "admin".into(),
-            name: String::new(),
-            vouched: None,
-        };
-        let (_, o) = auth.sso_login(&other, Some(Role::Viewer)).unwrap();
-        assert_eq!(o.username, "admin-2");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn users_sessions_and_rights() {
-        let dir = std::env::temp_dir().join(format!("cg-auth-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let auth = Auth::load(&dir);
-        assert!(auth.needs_setup());
-        let admin = auth
-            .create(input("admin", Role::Admin, "correct horse"))
-            .unwrap();
-        assert!(auth.create(input("x", Role::Viewer, "short")).is_err());
-        let mut op = input("op", Role::Operator, "operator pw");
-        op.channels = Some(vec!["studio-a".into()]);
-        op.projects = Some(vec!["news".into()]);
-        let op = auth.create(op).unwrap();
-
-        assert!(auth.login("admin", "wrong").is_none());
-        let (token, u) = auth.login("ADMIN", "correct horse").unwrap();
-        assert_eq!(u.id, admin.id);
-        assert_eq!(auth.user_for_token(&token).unwrap().username, "admin");
-        auth.logout(&token);
-        assert!(auth.user_for_token(&token).is_none());
-
-        assert!(op.can_operate("studio-a") && !op.can_operate("studio-b"));
-        assert!(op.can_edit_rundown("news") && !op.can_design("news") && !op.sees_project("sport"));
-
-        // API keys act as their user and die with it.
-        let (secret, key) = auth.create_api_key(&op.id, "Companion").unwrap();
+        let (secret, key) = auth.create_api_key("u1", "Companion", Role::Operator).unwrap();
         assert!(secret.starts_with(API_KEY_PREFIX) && secret.starts_with(&key.prefix));
-        assert_eq!(auth.user_for_token(&secret).unwrap().id, op.id);
+        assert_eq!(auth.user_for_token(&secret).unwrap().role, Role::Operator);
         assert!(auth.user_for_token("pcg_wrong").is_none());
-        assert!(!std::fs::read_to_string(dir.join("api_keys.json"))
-            .unwrap()
-            .contains(&secret));
-        // An admin sees it again with their password, nobody else.
-        assert_eq!(
-            auth.reveal_api_key(&key.id, &admin.id, "correct horse")
-                .unwrap(),
-            secret
-        );
-        assert_eq!(
-            auth.reveal_api_key(&key.id, &admin.id, "wrong")
-                .unwrap_err(),
-            "wrong password"
-        );
-        assert!(auth.reveal_api_key(&key.id, &op.id, "operator pw").is_err());
-        auth.delete(&op.id).unwrap();
-        assert!(auth.user_for_token(&secret).is_none() && auth.api_keys().is_empty());
-
-        // Each user keeps the language of their interface.
-        assert_eq!(admin.lang, "");
-        assert_eq!(auth.set_lang(&admin.id, "fr").unwrap().lang, "fr");
-        assert!(auth.set_lang(&admin.id, "de").is_err());
-        // …and the colour theme of it.
-        assert_eq!(admin.theme, "");
-        assert_eq!(auth.set_theme(&admin.id, "light").unwrap().theme, "light");
-        assert!(auth.set_theme(&admin.id, "pink").is_err());
-
-        // The last admin cannot be removed; data survives a reload.
-        assert!(auth.delete(&admin.id).is_err());
-        assert_eq!(Auth::load(&dir).users().len(), 1);
-        assert_eq!(Auth::load(&dir).users()[0].lang, "fr");
-        assert_eq!(Auth::load(&dir).users()[0].theme, "light");
-        std::fs::remove_dir_all(dir).unwrap();
+        assert!(!std::fs::read_to_string(dir.join("api_keys.json")).unwrap().contains(&secret));
+        assert_eq!(Auth::load(&dir).api_keys().len(), 1);
+        auth.delete_api_key(&key.id).unwrap();
+        assert!(auth.user_for_token(&secret).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -137,7 +137,8 @@ fn a_viewer_watches_everything_and_changes_nothing() {
             "/api/stations".into(),
             Some(json!({ "name": "Mine" })),
         ),
-        ("GET", "/api/users".into(), None),
+        ("GET", "/api/stations".into(), None),
+        ("GET", "/strata/settings".into(), None),
     ];
     at_station(v, &station, || {
         for (method, path, body) in &writes {
@@ -164,131 +165,6 @@ fn a_viewer_watches_everything_and_changes_nothing() {
         "the program is as it was"
     );
     // Their own preferences are theirs.
-    v.put("/api/me/theme", json!({ "theme": "dark" }))
-        .expect(200, "own theme");
-    v.put("/api/me/theme", json!({ "theme": "neon" }))
-        .expect(400, "unknown theme");
-    assert_eq!(v.get_json("/api/auth/state")["user"]["theme"], "dark");
-}
-
-/// A person limited to some projects, on a channel playing another
-/// project: its picture, programmed takes and status are hidden (404 /
-/// left out). The program's state and the as-run log should be too.
-#[test]
-fn a_viewer_limited_to_a_project_does_not_see_another_project_on_air() {
-    let w = World::new();
-    let mine = make_show(&w.admin, "Late show");
-    declare_station(&w.admin, "Gallery");
-    w.admin
-        .put(
-            "/api/channels/main/project",
-            json!({ "projectId": w.show.project }),
-        )
-        .expect(204, "the other show on air");
-    w.admin
-        .post_empty(&format!("/api/channels/main/items/{}/take", w.show.item))
-        .expect(200, "take");
-    w.admin
-        .post(
-            "/api/channels/main/schedule",
-            json!({ "action": "out", "zone": w.show.zone, "when": { "kind": "in", "secs": 3600 } }),
-        )
-        .expect(201, "program an out");
-    create_user(
-        &w.admin,
-        "late",
-        "viewer",
-        json!({ "projects": [mine.project] }),
-    );
-    let v = browser(&w.server, "late");
-    v.get("/api/channels/main/preview.png")
-        .expect(404, "the picture of another project");
-    assert_eq!(
-        v.get_json("/api/channels/main/schedule"),
-        json!([]),
-        "programmed takes of another project"
-    );
-    let status = v.get_json("/api/v1/main/status");
-    assert!(!status.to_string().contains("Alice Martin"), "{status}");
-}
-
-#[test]
-fn the_state_of_a_channel_hides_a_project_out_of_scope() {
-    let w = World::new();
-    let mine = make_show(&w.admin, "Late show");
-    declare_station(&w.admin, "Gallery");
-    w.admin
-        .put(
-            "/api/channels/main/project",
-            json!({ "projectId": w.show.project }),
-        )
-        .expect(204, "the other show on air");
-    w.admin
-        .post_empty(&format!("/api/channels/main/items/{}/take", w.show.item))
-        .expect(200, "take");
-    create_user(
-        &w.admin,
-        "late",
-        "viewer",
-        json!({ "projects": [mine.project] }),
-    );
-    let v = browser(&w.server, "late");
-    let r = v.get("/api/channels/main/state");
-    assert!(
-        r.status == 404 || !r.text().contains("Alice Martin"),
-        "the values of another project on air: {} {}",
-        r.status,
-        r.text()
-    );
-}
-
-#[test]
-fn the_as_run_log_hides_projects_out_of_scope() {
-    let w = World::new();
-    let mine = make_show(&w.admin, "Late show");
-    declare_station(&w.admin, "Gallery");
-    w.admin
-        .put(
-            "/api/channels/main/project",
-            json!({ "projectId": w.show.project }),
-        )
-        .expect(204, "the other show on air");
-    w.admin
-        .post_empty(&format!("/api/channels/main/items/{}/take", w.show.item))
-        .expect(200, "take");
-    create_user(
-        &w.admin,
-        "late",
-        "viewer",
-        json!({ "projects": [mine.project] }),
-    );
-    let v = browser(&w.server, "late");
-    let all = w.admin.get_json("/api/asrun");
-    assert!(all.to_string().contains("Alice Martin"), "logged: {all}");
-    let log = v.get_json("/api/asrun");
-    assert!(
-        !log.to_string().contains("Alice Martin") && !log.to_string().contains("Evening news"),
-        "another project's entries: {log}"
-    );
-}
-
-#[test]
-fn a_viewer_limited_to_nothing_sees_nothing() {
-    let w = World::new();
-    create_user(
-        &w.admin,
-        "guest",
-        "viewer",
-        json!({ "projects": [], "channels": [] }),
-    );
-    let g = browser(&w.server, "guest");
-    assert_eq!(g.get_json("/api/projects"), json!([]));
-    assert_eq!(g.get_json("/api/channels"), json!([]));
-    g.get(&format!("/api/projects/{}", w.show.project))
-        .expect(404, "a project out of scope");
-    g.get("/api/channels/main/state")
-        .expect(404, "a channel out of scope");
-    g.get("/api/channels/main/preview.png")
-        .expect(404, "a channel out of scope");
-    assert_eq!(g.get_json("/api/outputs/status"), json!({}));
+    v.patch("/api/me/display", json!({ "rundownColumns": 3 }))
+        .expect_ok("own display");
 }
