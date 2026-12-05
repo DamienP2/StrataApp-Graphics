@@ -1,8 +1,8 @@
 # Strata Graphics
 
-**Serveur d'habillage broadcast temps réel.** Strata dessine les habillages d'antenne (synthés, bandeaux, scores, classements, murs de messages…) à partir de modèles conçus dans le navigateur, les alimente avec des données en direct et les envoie vers les sorties du studio : HTML5, NDI, flux SRT / RTMP / HLS, SDI (DeckLink) et SMPTE ST 2110-20 fill + key.
+**Habillage broadcast temps réel, plugin de Strata Core.** Strata Graphics dessine les habillages d'antenne (synthés, bandeaux, scores, classements, murs de messages…) à partir de modèles conçus dans le navigateur, les alimente avec des données en direct et les envoie aux destinations du Core (SDI, ST 2110, NDI, flux réseau) en fill + key, ou en page HTML5 servie par le Core.
 
-Un seul exécutable par plateforme, un moteur de rendu en Rust, une interface web pour le designer, l'opérateur et le modérateur.
+Linux. Installé, lancé, mis à jour et protégé par Strata Core : comptes, droits, sources et destinations sont ceux du Core.
 
 ![Page d'accueil : les projets](docs/screenshots/home.png)
 
@@ -17,7 +17,7 @@ Un seul exécutable par plateforme, un moteur de rendu en Rust, une interface we
 7. [Données](#7-données)
 8. [Réseaux sociaux](#8-réseaux-sociaux)
 9. [Diffusion](#9-diffusion)
-10. [Système](#10-système)
+10. [Automatisation](#10-automatisation)
 11. [Intégrations et API](#11-intégrations-et-api)
 12. [Développement](#12-développement)
 13. [Documentation complémentaire](#13-documentation-complémentaire)
@@ -39,8 +39,8 @@ Un seul exécutable par plateforme, un moteur de rendu en Rust, une interface we
 - Le **Designer** compose les modèles : calques, widgets, animation sur une timeline, logique entre valeurs, câblage des données.
 - L'**Opérateur** joue les modèles publiés sur une chaîne : conducteur, zones d'écran, take, continue, out, mise à jour à chaud.
 - Les **Données** alimentent les modèles : API JSON, CSV, Google Sheets, RSS, XML, valeurs poussées par l'automation, et les messages validés des réseaux sociaux.
-- La **Diffusion** règle les chaînes, leurs formats et leurs destinations, ainsi que les entrées vidéo en direct.
-- Le **Système** surveille la machine, journalise l'antenne et gère les comptes.
+- La **Diffusion** règle les chaînes, leurs formats et les destinations du Core qu'elles alimentent, ainsi que les sources du Core en entrée.
+- L'**Automatisation** journalise l'antenne et regroupe les postes de production, les clés d'API et le MOS.
 
 ### 1.2 Les pages
 
@@ -50,54 +50,43 @@ Un seul exécutable par plateforme, un moteur de rendu en Rust, une interface we
 | **Widget Builder** | galerie des widgets | les widgets construits (partagés et ceux de chaque projet), leur création et leur éditeur |
 | **Ressources** | médias partagés | images, vidéos, sons et polices communs à tous les projets |
 | **Données** | sources partagées | connecteurs de données et connexions aux réseaux sociaux |
-| **Diffusion** | Flux vidéo · Matériel · MOS | chaînes, formats, destinations, entrées ; cartes SDI, ST 2110, synchro ; rédaction |
-| **Système** | Performances · Journal d'antenne · Utilisateurs · API · Paramètres | supervision, as-run, comptes et droits, clés d'API, réglages du serveur |
+| **Diffusion** | Sorties · Entrées · Tracking | chaînes, formats, destinations du Core et HTML5 ; sources du Core ; tracking caméra |
+| **Automatisation** | Journal d'antenne · Postes · Clés d'API · MOS · API | as-run, postes de production, automation, rédaction |
+
+Les réglages de Graphics (sorties publiques, fuseau, contrôle OSC / TCP) sont dans **Strata Core › Applications › Graphics**.
 
 Un projet s'ouvre dans son propre onglet du navigateur et a ses pages : **Designer**, **Opérateur**, **Social**, **Données**, **Ressources** et **Paramètres**.
 
-### 1.3 Les rôles
+### 1.3 Les droits
 
-| Rôle | Peut |
-| --- | --- |
-| **Admin** | tout : utilisateurs, chaînes, réglages du serveur |
-| **Designer** | créer et modifier les projets et les modèles, modérer, opérer |
-| **Operator** | charger un projet sur une chaîne, jouer les habillages, modérer, modifier le conducteur et ses données |
-| **Viewer** | consulter les projets et les moniteurs programme |
+Les comptes et les groupes sont ceux de Strata Core ; les droits de Graphics se donnent aux groupes dans **Strata Core › Applications › Graphics › Droits**.
 
-L'interface est en **français ou en anglais**, au choix de chaque utilisateur (sélecteur à côté de son nom). Ce qui passe à l'antenne ne dépend pas de la langue de l'interface.
+| Droit | Rôle | Peut |
+| --- | --- | --- |
+| admin du Core ou `graphics.admin` | **Admin** | tout : chaînes, sorties, entrées, clés d'API, MOS |
+| `graphics.design` | **Designer** | créer et modifier les projets et les modèles, modérer, opérer |
+| `graphics.operate` | **Operator** | charger un projet sur une chaîne, jouer les habillages, modérer, modifier le conducteur et ses données |
+| `graphics.access` | **Viewer** | consulter les projets et les moniteurs programme |
+
+La langue et le thème viennent du compte du Core.
 
 ---
 
 ## 2. Installation
 
-Le serveur est **un exécutable autonome** par plateforme : il embarque l'interface web, les polices et le moteur. Il s'installe en service natif.
+Dans **Strata Core › Bibliothèque**, installez **Strata Graphics** (release GitHub ou archive `graphics-<version>-linux-x86_64.tar.gz`). Le Core le lance, le relaie (port 8103), le met à jour et le surveille ; aucune commande n'est à taper sur le serveur.
 
-| Plateforme | Paquet | Service |
-| --- | --- | --- |
-| **Windows** | installateur `.msi` avec l'app Strata Graphics (zone de notification) ; déploiement silencieux `msiexec /qn` | service Windows |
-| **macOS** | installateur `.pkg` universel (Apple Silicon + Intel) avec l'app Strata Graphics (barre des menus), livré en image disque | launchd |
-| **Linux** | archive avec binaire statique et `sudo ./install.sh` | systemd |
-
-Les commandes de service sont les mêmes partout :
-
-```bash
-strata-server service install | uninstall | start | stop | status
-```
-
-Les **mises à jour** se font sans désinstaller, depuis **Système › Paramètres › Mises à jour** : en ligne (releases GitHub) ou en déposant l'archive de la version pour un serveur hors ligne, avec retour automatique à la version précédente si la nouvelle ne démarre pas.
-
-ffmpeg est nécessaire aux sorties Stream, aux entrées vidéo (sauf NDI) et à la conversion des vidéos : les installateurs l'embarquent. Le runtime NDI est livré avec les installateurs macOS et Windows ; sous Linux, installez-le ou indiquez son chemin.
-
-Guide complet, dossiers de données, pare-feu, proxy : [`docs/INSTALL.md`](docs/INSTALL.md).
+Les images partent par MXL vers les destinations du Core : le Core doit avoir MXL. Les entrées viennent des sources du Core, en MXL aussi.
 
 ---
 
 ## 3. Premiers pas
 
-1. Ouvrez `http://<serveur>:8080`. Sur le serveur lui-même, la page propose de **créer le compte administrateur** ; à distance, utilisez `strata-server user add admin`.
-2. Une chaîne de sortie **`main`** (1080p50) est créée ; la liste des projets est vide. La sortie HTML5 de la chaîne est sur `http://<serveur>:8080/output/main`.
+1. Ouvrez **Graphics** depuis Strata Core.
+2. Une chaîne **`main`** (1080p50) est créée. Sa page HTML5 est servie par le Core, sans connexion : `<adresse de Graphics dans le Core>/output/main`.
 3. Dans **Projets › Exemples**, créez un projet à partir d'un des **21 exemples** : journal télévisé, info continue, football, soirée électorale, météo, bourse, talk-show, e-sport, grand prix, tennis, podcast, festival, documentaire, keynote, cérémonie, jeu télévisé, basket, cyclisme, matinale, live shopping, réseaux sociaux. Chacun est complet : modèles, conducteur, sources de données.
 4. Ouvrez le projet dans le **Designer** pour voir comment il est fait, puis dans l'**Opérateur** pour le jouer sur la chaîne.
+5. Dans **Diffusion › Sorties**, reliez la chaîne à une destination du Core (une sortie SDI, une paire 2110, un NDI, un flux).
 
 ---
 
@@ -307,69 +296,32 @@ Dans le Designer, la section **Source** du mur social, du bandeau, du badge soci
 
 ## 9. Diffusion
 
-### 9.1 Flux vidéo : sorties
+### 9.1 Sorties
 
-![Flux vidéo : une chaîne et ses destinations](docs/screenshots/outputs.png)
-
-Une **chaîne** est un programme indépendant : son format vidéo, sa propre horloge de playout, ses graphiques à l'antenne. Les chaînes se rangent par **site** (studio, car, cellule web). Chaque chaîne se règle sur un canvas : *Programme* → *Formats* (l'image principale et d'autres proportions du même programme : 9:16, 1:1, 4:5…) → *Destinations*. On ajoute une destination avec les boutons du haut ou en tirant un fil depuis un format.
+Une **chaîne** est un programme indépendant : son format vidéo, sa propre horloge de playout, ses graphiques à l'antenne. Les chaînes se rangent par **site**. Chaque chaîne se règle sur un canvas : *Programme* → *Formats* (l'image principale et d'autres proportions : 9:16, 1:1, 4:5…) → *Destinations*.
 
 | Destination | Détail |
 | --- | --- |
-| **HTML5** | lien `/output/<chaîne>[/<format>]`, fond transparent, noir ou vert, pour OBS, vMix, un lecteur web ou un écran |
-| **NDI** | nom de source, groupes, avec ou sans alpha ; runtime livré avec les installateurs |
-| **Stream** | SRT (appelant ou écoute), UDP (unicast, multicast), RTMP / RTMPS, HLS servi par Strata ; H.264 ou HEVC, débit, encodage matériel, piste audio muette |
-| **SDI** | carte Blackmagic DeckLink : fill + key (keyer externe), keyer interne ou fill seul ; genlock |
-| **ST 2110** | fill + key (deux flux 2110-20 4:2:2 10 bits), RGBA ou YCbCrA ; multicast, TTL, SDP ; SMPTE 2022-7 sur les réseaux rouge et bleu |
+| **Core** | une destination de Strata Core (sortie SDI, paire ST 2110, NDI, flux SRT / RTMP / HLS / UDP) : Graphics lui donne le fill, la key et le son de l'image, en MXL ; le Core l'envoie |
+| **HTML5** | page `/output/<chaîne>[/<format>]` servie par le Core sans connexion, fond transparent, noir ou vert, pour OBS, vMix, un lecteur web ou un écran |
 
-Quand aucun projet n'est chargé, la chaîne envoie une **mire** (ou du transparent). Une **avance de rendu** d'une ou deux images garde une cadence régulière même quand une image est en retard ; chaque sortie envoie depuis son propre fil.
+Quand aucun projet n'est chargé, la chaîne envoie une **mire** (ou du transparent). Une **avance de rendu** d'une ou deux images garde une cadence régulière. L'horloge des chaînes suit celle du serveur (grille TAI, PTP quand le Core est synchronisé).
 
-![La sortie HTML5 d'une chaîne](docs/screenshots/output.png)
+### 9.2 Entrées
 
-### 9.2 Flux vidéo : entrées
-
-Les **entrées en direct** alimentent le widget *Vidéo* : SRT, UDP, RTMP, HLS, RTSP, toute URL lue par ffmpeg, **NDI** (sources découvertes sur le réseau) et **SDI** (DeckLink). Chaque entrée est décodée à la taille et à la cadence choisies, avec un tampon de lissage réglable ; la page montre une vignette, l'état, les images reçues et les pertes. Une entrée qui tombe se reconnecte seule.
-
-### 9.3 Matériel et synchronisation
-
-- **SDI · DeckLink** : cartes détectées, rôle de chaque connecteur (sortie fill, key, entrée, référence).
-- **SMPTE ST 2110** : flux déclarés, interfaces, PTP.
-- **Rôles réseau** : contrôle, NDI, média rouge, média bleu, PTP.
-- **Référence d'horloge** des chaînes : libre, PTP (grille ST 2059) ou DeckLink (genlock) ; état NTP et PTP, alertes dans Performances. Mise en place : [`docs/SYNC.md`](docs/SYNC.md).
+Les **entrées** alimentent le widget *Vidéo* : une source du Core (SDI, ST 2110, NDI, flux réseau, mire…), lue en MXL et mise à la taille de la chaîne. Le tracking caméra (FreeD) reste dans Graphics.
 
 ---
 
-## 10. Système
+## 10. Automatisation
 
-### 10.1 Performances
-
-![Performances](docs/screenshots/performance.png)
-
-- **Vue d'ensemble** : processeurs, mémoire, part de Strata et de ffmpeg, avertissements (rendu en retard, images perdues, entrée en défaut, horloge), puis par chaîne la cadence réelle, le temps de rendu, la charge, et par sortie ou entrée les images par seconde et les pertes.
-- **Capacité** : combien de rendus, de sorties et d'entrées la machine peut encore prendre, à partir de mesures faites sur ce serveur.
-- **Journal** : les journaux du serveur en direct (niveau, recherche, pause, téléchargement).
-
-La barre **CPU** à côté du nom de l'utilisateur, sur toutes les pages, résume l'occupation de la machine.
-
-### 10.2 Journal d'antenne
-
-![Journal d'antenne](docs/screenshots/asrun.png)
+### 10.1 Journal d'antenne
 
 Chaque action à l'antenne est journalisée : quoi, qui, quand, sur quelle chaîne, avec quelles valeurs. Filtres par période, chaîne, action, acteur, et export CSV (`GET /api/asrun.csv`).
 
-### 10.3 Utilisateurs
+### 10.2 Postes et clés d'API
 
-![Utilisateurs](docs/screenshots/users.png)
-
-Les comptes en cartes, filtrés par rôle. Pour chaque utilisateur (hors admin), l'accès peut être limité à **certains projets** et à **certaines chaînes**. Mots de passe hachés (Argon2), session dans un cookie HttpOnly, jeton Bearer pour l'automation. Les pages `/output/<chaîne>` restent accessibles sans connexion pour les sources navigateur ; l'option se désactive dans les Paramètres.
-
-```bash
-strata-server user add <nom> [--role admin|designer|operator|viewer]
-strata-server user list | passwd <nom> | delete <nom>
-```
-
-### 10.4 Paramètres
-
-Général (nom du serveur, fuseau horaire, sorties publiques), Réseau (adresse d'écoute, rôles réseau), Mises à jour, Système (redémarrage du moteur). Tout est dans `config.json` du dossier de données ; *Appliquer* redémarre les sorties sans redémarrer le service.
+Les **postes de production** (ordinateurs d'opérateurs) et les **clés d'API** (`pcg_…`, avec leur propre rôle) se gèrent ici.
 
 ---
 
@@ -396,15 +348,15 @@ Chemins courts sous `/api/v1/{chaîne}/…` (POST, clé d'API `Authorization: Be
 | undo · trigger | `undo` · `trigger/{nom}` |
 | widgets · lignes | `widget/{zone}/{widget}/{start\|pause\|toggle\|reset\|…}` · `row/{zone}/{next\|prev\|n}` |
 
-Retours : `GET /api/v1/status` et le WebSocket `/api/v1/feedback?key=…`. Sans HTTP : **OSC** sur UDP 9000 (`/strata/main/take/2`) et **texte** sur TCP 9001 (`main take 2`), activés dans *Système › API*.
+Retours : `GET /api/v1/status` et le WebSocket `/api/v1/feedback?key=…`. Sans HTTP : **OSC** sur UDP 9000 (`/strata/main/take/2`) et **texte** sur TCP 9001 (`main take 2`), activés dans *Strata Core › Applications › Graphics*.
 
 ### 11.4 API REST et WebSocket
 
-La page **Système › API** documente toute l'API (OpenAPI), gère les clés et propose les actions à copier. Les routes principales :
+La page **Automatisation › API** documente toute l'API (OpenAPI), gère les clés et propose les actions à copier. Les routes principales :
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
-| `POST` | `/api/auth/login` · `/logout` | session (cookie et jeton Bearer) |
+| `GET` | `/api/auth/state` | qui est connecté (identité donnée par le Core) |
 | `GET` `POST` `PUT` `DELETE` | `/api/projects[/{id}]` · `/export` · `/import` · `/api/examples/{id}` | projets, import, export, exemples |
 | `PUT` `DELETE` `POST` | `/api/projects/{id}/templates/{tid}` · `/publish` · `/draft` · `/lock` | modèles, publication, brouillon, verrou |
 | `GET` | `/api/projects/{id}/templates/{tid}/thumbnail.png` | rendu serveur d'un modèle |
@@ -413,20 +365,15 @@ La page **Système › API** documente toute l'API (OpenAPI), gère les clés et
 | `GET` `PUT` `DELETE` `POST` | `/api/social/sources[/{id}]` · `/test` · `/messages` · `/api/social/hook/{id}` | connexions aux réseaux sociaux, test, webhooks |
 | `GET` `PUT` `POST` | `/api/projects/{id}/social` · `/follow` · `/rules` · `/hashtags` · `/display` · `/{action}` | modération : connexions suivies, règles, mots-dièse, pool, actions (`approve`, `reject`, `next`, `retire`, `restore`, `rule`…) |
 | `GET` `PUT` `POST` | `/api/channels` · `/{id}/state` · `/{id}/project` · `/{id}/command` · `/preview.png` | chaînes, état, chargement d'un projet, commandes de playout, rendu du programme |
-| `GET` | `/api/outputs/status` · `/api/channels/{id}/outputs/{oid}/fill.sdp` · `/key.sdp` | état des sorties, SDP ST 2110 |
+| `GET` | `/api/outputs/status` · `/api/core/destinations` · `/api/core/sources` | état des sorties, destinations et sources du Core |
 | `GET` | `/api/asrun` · `/api/asrun.csv` | journal d'antenne |
-| `GET` | `/api/system/metrics` · `/api/system/logs` · `/api/health` | supervision |
-| `GET` `POST` | `/api/system/update` · `/check` · `/install` · `/upload` · `/rollback` | mises à jour |
 | `GET` `PUT` `DELETE` | `/api/media[/{nom}]` · `/api/projects/{id}/media[/{nom}]` | ressources |
-| `GET` `POST` `PUT` `DELETE` | `/api/users[/{id}]` · `PUT /api/me/lang` · `/api/me/display` | utilisateurs, langue et affichage de l'utilisateur |
 | `WS` | `/ws` · `/ws?channel={id}` | évènements temps réel et commandes |
 
 ```bash
-TOKEN=$(curl -s localhost:8080/api/auth/login -H 'content-type: application/json' \
-  -d '{"username":"automation","password":"…"}' | jq -r .token)
-curl -X POST localhost:8080/api/channels/main/command -H "Authorization: Bearer $TOKEN" \
-  -H 'content-type: application/json' \
-  -d '{"action":"take","zone":"lower-third","templateId":"lower-third","data":{"name":"Ada Lovelace"}}'
+# <graphics> : l'adresse de Graphics dans Strata Core ; /api/v1/ passe le relais avec une clé d'API.
+curl -X POST <graphics>/api/v1/main/take/lower-third -H "Authorization: Bearer pcg_…" \
+  -H 'content-type: application/json' -d '{"name":"Ada Lovelace"}'
 # actions : take | continue | takeOut | update | clear | trigger | widget | row — ciblées par "zone" (ou "layer")
 ```
 
@@ -434,87 +381,40 @@ curl -X POST localhost:8080/api/channels/main/command -H "Authorization: Bearer 
 
 ## 12. Développement
 
-Pré-requis : Rust stable (1.80 ou plus) et Node 22.
+Pré-requis : Rust stable, Node 22, Linux.
 
 ```bash
-# 1. Web app (Designer, Opérateur, pages, sortie HTML5), embarquée ensuite dans le binaire
-cd web && npm install && npm run build && cd ..
-
-# 2. Serveur (API, WebSocket, playout, sorties)
-cargo run --release -p cg-server -- --data-dir data
-# → http://localhost:8080/
-# → http://localhost:8080/output/main
+cd web && npm ci && npm run build && cd ..
+cargo build --release -p strata-graphics
 ```
 
-En développement de l'interface, `npm run dev` dans `web/` sert l'UI sur le port 5173 et relaie l'API vers le port 8080.
+Le binaire `strata-graphics` est lancé par Strata Core avec les variables du contrat des plugins (`STRATA_APP_ID`, `STRATA_APP_PORT`, `STRATA_APP_BIND`, `STRATA_APP_DATA`, `STRATA_CORE_URL`, `STRATA_SERVER_NAME`, `STRATA_MXL_DOMAIN`) et reçoit l'identité des personnes par les en-têtes `X-Strata-*` du relais. Il écoute en local seulement.
 
-### 12.1 Options du serveur
+| Fichier | Rôle |
+| --- | --- |
+| `strata-app.toml` | fiche du plugin lue par le Core : port, droits, chemins publics du relais (`/output/`…), réglages |
+| `scripts/set-version.sh` | version d'une release dans Cargo, la fiche et le web |
+| `scripts/release-manifest.mjs` | fiche et empreintes de la release |
 
-| Option | Variable | Défaut |
-| --- | --- | --- |
-| `--bind` | `CG_BIND` | `0.0.0.0:8080` |
-| `--data-dir` | `CG_DATA_DIR` | dossier de données de l'utilisateur ; pour le service : `/var/lib/strata-graphics`, `/Library/Application Support/Strata Graphics` ou `%ProgramData%\Strata Graphics` |
-| `--web-dir` | `CG_WEB_DIR` | UI embarquée (`web/dist` en développement) |
-| | `FFMPEG_PATH` · `NDI_LIB_PATH` | ffmpeg et runtime NDI, si hors des emplacements livrés |
-
-### 12.2 Configuration (`config.json`)
-
-```json
-{
-  "name": "Strata",
-  "bind": "0.0.0.0:8080",
-  "publicOutputs": true,
-  "timezone": "Europe/Paris",
-  "locations": [{ "id": "studio-a", "name": "Studio A" }],
-  "channels": [
-    {
-      "id": "news", "name": "News", "location": "studio-a",
-      "width": 1920, "height": 1080, "frameRate": { "num": 50, "den": 1 },
-      "projectId": "journal-20h",
-      "outputs": {
-        "html5": [{ "id": "html5-1", "name": "Web page", "background": "" }],
-        "ndi": [{ "id": "ndi-1", "name": "STRATA NEWS", "groups": "", "alpha": true }],
-        "streams": [{ "id": "stream-1", "name": "Web", "protocol": "srt", "url": "srt://0.0.0.0:9000", "listen": true, "bitrate": 8000, "codec": "h264", "background": "#000000", "audio": true }],
-        "sdi": [{ "id": "sdi-1", "name": "CG1-SDI", "device": 0, "externalKey": true, "fillOnly": false, "genlock": true }],
-        "st2110": [{ "id": "st2110-1", "name": "CG1", "encoding": "fillKey", "fill": "239.100.1.1:5004", "key": "239.100.1.2:5004", "interface": "10.10.0.21" }]
-      },
-      "renditions": [{ "id": "vertical", "name": "Vertical 9:16", "width": 1080, "height": 1920, "outputs": { "ndi": [{ "id": "ndi-2", "name": "STRATA NEWS 9:16", "groups": "", "alpha": true }] } }]
-    }
-  ],
-  "inputs": [
-    { "id": "input-1", "name": "Caméra 1", "kind": "srt", "url": "srt://0.0.0.0:10000", "listen": true, "width": 1920, "height": 1080, "fps": 25 },
-    { "id": "input-2", "name": "Régie", "kind": "ndi", "ndiSource": "REGIE (Program)" }
-  ]
-}
-```
-
-### 12.3 Arborescence
+### 12.1 Arborescence
 
 ```
 crates/
   cg-core     modèle, keyframes et easing, widgets, logique, playout (sans I/O)
   cg-render   moteur de rendu logiciel (tiny-skia, texte vectoriel)
-  cg-output   ST 2110-20 (RFC 4175, fill + key, SDP), SDI DeckLink, NDI, flux
-  cg-server   axum : REST, WebSocket, chaînes, projets, données, réseaux sociaux, utilisateurs, UI embarquée, services OS
-    examples/ les 21 projets d'exemple
-    src/openapi.json
-assets/fonts  polices Inter (OFL) embarquées : rendu identique sur tous les OS
-packaging/    installateurs Linux, macOS, Windows ; ffmpeg ; NDI ; panneau Premiere
-integrations/ panneau Adobe Premiere Pro
-web/          React + TypeScript : pages, Designer, Opérateur, Social, sortie HTML5 ; i18n/ (FR / EN)
-docs/         installation, architecture, After Effects, MOS, synchronisation, captures d'écran
+  cg-output   écriture MXL (fill, key, son), conversions v210
+  cg-server   strata-graphics : REST, WebSocket, chaînes, projets, données, réseaux sociaux, contrat du Core, UI embarquée
+vendor/       strata-mxl (copié du Core)
+web/          React + TypeScript : pages, Designer, Opérateur, Social, sortie HTML5 ; @strata/ui (web/vendor)
+docs/         architecture, After Effects, MOS
 ```
 
-### 12.4 Tests et vérifications
+### 12.2 Tests
 
 ```bash
-cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cd web && npx tsc --noEmit -p . && npm run build
-node web/scripts/i18n-check.mjs          # textes sans traduction française
-cargo run --release -p cg-render --example bench_render       # environ 1,5 ms par image 1080p
-cargo run --release -p cg-output --example bench_packetize    # environ 7 ms par image 1080p
+cd web && npm run build && node scripts/i18n-check.mjs
 ```
 
 ---
@@ -523,11 +423,7 @@ cargo run --release -p cg-output --example bench_packetize    # environ 7 ms par
 
 | Document | Sujet |
 | --- | --- |
-| [`docs/INSTALL.md`](docs/INSTALL.md) | installation sur Windows, macOS et Linux, dossiers, ffmpeg, NDI, mises à jour |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | architecture du serveur, du moteur et de l'interface, choix techniques |
 | [`docs/AFTER_EFFECTS.md`](docs/AFTER_EFFECTS.md) | import After Effects, Lottie, MOGRT |
 | [`docs/MOS.md`](docs/MOS.md) | mise en service du MOS avec la rédaction |
-| [`docs/SYNC.md`](docs/SYNC.md) | PTP, linuxptp, référence d'horloge, ST 2110 |
 | [`integrations/premiere/README.md`](integrations/premiere/README.md) | panneau Adobe Premiere Pro |
-
-NDI® est une marque déposée de Vizrt NDI AB. Blackmagic DeckLink et Desktop Video sont des produits de Blackmagic Design.

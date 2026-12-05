@@ -491,6 +491,15 @@ export const operator: Record<string, string> = {
   'Sound cards are played on macOS and Windows.': 'Cartes son : macOS et Windows uniquement.',
   'No sound card found.': 'Aucune carte son trouvée.',
   'Network priority': 'Priorité réseau',
+  // Outputs: Strata Core
+  Core: 'Core',
+  Destination: 'Destination',
+  'Core destination': 'Destination du Core',
+  'Strata Core unreachable': 'Strata Core injoignable',
+  'Not in the Core': 'Absente du Core',
+  'No source': 'Aucune source',
+  Disconnected: 'Déconnectée',
+  Pattern: 'Mire',
   // Personal / shared playlists
   'New personal playlist': 'Nouvelle playlist personnelle',
   'New shared playlist': 'Nouvelle playlist partagée',

@@ -1,5 +1,4 @@
-import { ArrowRightToLine, Blocks, Crosshair, MessagesSquare, Database, FolderOpen, Library as LibraryIcon, MonitorPlay, PenTool, Radio, Server, TriangleAlert } from 'lucide-react';
-import { needsLook, useHealth, useHealthStore } from './perf/health';
+import { ArrowRightToLine, ArrowUpRight, Ban, Blocks, Crosshair, MessagesSquare, Database, FolderOpen, Library as LibraryIcon, MonitorPlay, PenTool, Radio, Settings, Workflow } from 'lucide-react';
 import { Brand } from './ui/Brand';
 import { DialogHost } from './ui/dialogs';
 import { lazy, Suspense, useEffect, useState } from 'react';
@@ -7,10 +6,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { HOST_PROJECT } from './widgetLibrary';
 import { Output } from './output/Output';
 import { t, tc, useLang } from './i18n';
-import { Login } from './pages/Login';
 import { Projects } from './pages/Projects';
 import { navigate, parseRoute, projectPath, type ProjectPage, type Route } from './router';
-import { can, useApp } from './store';
+import { can, cockpitUrl, useApp } from './store';
 import { StatusPill } from './ui/StatusPill';
 import { UserMenu } from './ui/UserMenu';
 import { NavGroup, type NavEntry } from './ui/NavMenu';
@@ -60,6 +58,15 @@ function useRoute(): Route {
     return () => removeEventListener('popstate', onPop);
   }, []);
   return route;
+}
+
+/** Graphics' settings in the Core (Strata Core › Applications › Graphics). */
+function coreSettingsUrl(): string {
+  try {
+    return new URL('reglages/applis/graphics', new URL(cockpitUrl(), location.href)).toString();
+  } catch {
+    return '/reglages/applis/graphics';
+  }
 }
 
 /** While a page's code loads. */
@@ -118,14 +125,24 @@ function Studio({ route }: { route: Exclude<Route, { page: 'output' | 'mosPlugin
   }, [route, user, projects, channels]);
 
   if (!auth) return <div className="loading">{t('Connecting…')}</div>;
-  if (!user) return <Login key={lang} />;
+  // No one said by Strata Core: Graphics is opened from it (it signs in).
+  if (!user)
+    return (
+      <div className="no-rights" key={lang}>
+        <Ban size={28} />
+        <h1>{t('Open Strata Graphics from Strata Core')}</h1>
+        <p>
+          <a className="btn primary" href={cockpitUrl()}>
+            Strata Core
+          </a>
+        </p>
+      </div>
+    );
   if (prefsOf !== user.id) return <div className="loading">{t('Connecting…')}</div>;
 
   return (
     <div className="app" key={lang}>
       {route.page === 'project' ? <ProjectShell route={route} /> : route.page === 'legacyDesigner' || route.page === 'legacyOperator' ? <div className="loading">{t('Opening…')}</div> : <Home route={route} />}
-      {/* Not over a project's own bars (the Operator's on-air buttons). */}
-      {can.admin(user) && route.page !== 'project' && <CrashBanner />}
       <DialogHost />
       <ShortcutsOverlay />
       <Coach />
@@ -158,7 +175,6 @@ function MainTabs({ current }: { current: Route['page'] }) {
   );
   const entry = (id: Route['page'], path: string, icon: React.ReactNode, label: string): NavEntry => ({ id, path, icon, label });
   const admin = can.admin(user);
-  const health = useHealthStore((x) => x.health);
   const broadcast = admin ? [entry('outputs', '/outputs', <MonitorPlay size={14} />, t('Output streams')), entry('inputs', '/inputs', <ArrowRightToLine size={14} />, t('Video inputs')), entry('tracking', '/tracking', <Crosshair size={14} />, tc('page', 'Camera tracking'))] : [];
   return (
     <div className="tabs home-tabs ux1-home-tabs">
@@ -168,14 +184,19 @@ function MainTabs({ current }: { current: Route['page'] }) {
       {can.design(user) && tab('data', '/data', <Database size={14} />, t('Data'))}
       <NavGroup icon={<Radio size={14} />} label={tc('menu', 'Broadcast')} entries={broadcast} current={current} />
       <button className={current === 'system' ? 'on' : ''} aria-current={current === 'system' ? 'page' : undefined} onClick={() => navigate('/system')}>
-        <Server size={14} /> <span className="tab-label">{t('System')}</span>
-        {admin && needsLook(health) && <span className="nav-dot warn" />}
+        <Workflow size={14} /> <span className="tab-label">{t('Automation')}</span>
       </button>
+      {admin && (
+        <button className="core-settings" title={t('Settings (in Strata Core)')} aria-label={t('Settings (in Strata Core)')} onClick={() => (location.href = coreSettingsUrl())}>
+          <Settings size={14} />
+          <ArrowUpRight size={10} />
+        </button>
+      )}
     </div>
   );
 }
 
-/** Projects, users and server settings. A project opens in its own browser tab. */
+/** Projects, library, data, automation. A project opens in its own browser tab. */
 function Home({ route }: { route: Extract<Route, { page: 'projects' | 'media' | 'widgets' | 'data' | 'outputs' | 'inputs' | 'tracking' | 'system' | 'shortcuts' | 'learn' }> }) {
   const user = useApp((s) => s.auth?.user);
   useEffect(() => {
@@ -336,24 +357,5 @@ function ProjectShell({ route }: { route: Extract<Route, { page: 'project' }> })
         <Suspense fallback={pageLoading()}>{page}</Suspense>
       </div>
     </>
-  );
-}
-
-/** After a crash, for admins: said once, until looked at (System › Health). */
-function CrashBanner() {
-  const health = useHealth(true);
-  const seen = useHealthStore((s) => s.seen);
-  if (!health?.unseenCrash || !health.lastCrash) return null;
-  return (
-    <div className="crash-banner" role="alert">
-      <TriangleAlert size={15} />
-      <span>{t('Strata stopped unexpectedly on {when} and started again.', { when: new Date(health.lastCrash).toLocaleString(useLang.getState().lang, { dateStyle: 'short', timeStyle: 'short' }) })}</span>
-      <button className="btn small" onClick={() => (void seen(), navigate('/system/health'))}>
-        {t('See')}
-      </button>
-      <button className="btn small ghost" onClick={() => void seen()}>
-        {t('OK')}
-      </button>
-    </div>
   );
 }

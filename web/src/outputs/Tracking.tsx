@@ -40,7 +40,7 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
     const id = `input-${n}`;
     // OpenTrackIO: the multicast group of source 1, on its port.
     const name = t('Camera {n}', { n: cams.length + 1 });
-    edit((c) => void (c.inputs ??= []).push({ id, name, kind: 'tracking', url: '', port: 55555, multicast: true, source: 1, delay: 0, listen: false, ndiSource: '', device: 0, width: 1920, height: 1080, fps: 25, buffer: 2, hwDecode: false }));
+    edit((c) => void (c.inputs ??= []).push({ id, name, kind: 'tracking', url: '', port: 55555, multicast: true, source: 1, delay: 0, coreSource: '', width: 1920, height: 1080, fps: 25, buffer: 2 }));
     setSel(id);
   };
   const remove = (id: string) => {

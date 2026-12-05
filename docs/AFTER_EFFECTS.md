@@ -25,7 +25,7 @@ Par l'API, la même opération s'écrit :
 
 ```bash
 curl -H "Authorization: Bearer pcg_…" --data-binary @data.json \
-  "http://serveur:8080/api/projects/<projet>/import/after-effects?name=Bandeau"
+  "<adresse de Graphics dans Strata Core>/api/projects/<projet>/import/after-effects?name=Bandeau"
 ```
 
 ## Ce qui est converti

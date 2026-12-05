@@ -1,11 +1,11 @@
-import { ArrowLeftRight, ArrowRightToLine, Check, ChevronRight, Copy, Cpu, ExternalLink, Frame, ImageOff, MapPin, Network, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, Volume2, Radio, RadioTower, RefreshCw, Save, Trash2, Tv, Globe, MonitorPlay } from 'lucide-react';
-import { HexColorField, NumberField } from '../ui/fields';
+import { ArrowLeftRight, ArrowRightToLine, Check, ChevronRight, Copy, ExternalLink, Frame, ImageOff, MapPin, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RadioTower, RefreshCw, Save, Trash2, Globe, MonitorPlay } from 'lucide-react';
+import { NumberField } from '../ui/fields';
 import { Dropdown } from '../ui/Dropdown';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, can, useApp, useChanged } from '../store';
-import { KIND_COLOR, VIDEO_FORMATS, slateStyleOf, videoFormatIndex, type AudioOutput, type AudioState, type ChannelConfig, type InputConfig, type InputKind, type HardwareConfig, type Html5Output, type NdiOutput, type OutputState, type OutputsConfig, type SdiOutput, type ServerConfig, type SlateStyle, type St2110Output, type StreamOutput, type StreamProtocol, type SystemInfo } from './types';
-import { CLOCKS, ENCODINGS, clockLabel, fillSdi, fillSt2110, hardwareOf, modeLabel, sdiOutputLabel, sdiPorts, usedHardware } from '../hardware/model';
+import { KIND_COLOR, VIDEO_FORMATS, emptyOutputs, slateStyleOf, videoFormatIndex, type ChannelConfig, type CoreDestination, type CoreOutput, type CoreSource, type Html5Output, type InputConfig, type OutputState, type OutputsConfig, type ServerConfig, type SlateStyle, type SystemInfo } from './types';
+import { coreKindLabel, useCoreDestinations, useCoreSources, type CoreList } from './core';
 import { AssetLibrary } from '../designer/AssetPicker';
 import { navigate } from '../router';
 import { ResizeCorner, useCanvasView } from '../ui/canvasView';
@@ -13,26 +13,21 @@ import { autoLayout, measureNodes } from '../ui/autoLayout';
 import { confirmDialog, promptDialog } from '../ui/dialogs';
 import { t, tc, tn } from '../i18n';
 import { friendlyError } from '../ui/serverError';
-import { InfoTip } from '../ui/InfoTip';
-import { InputsMode } from './Inputs';
+import { InputsMode, SourceLogo } from './Inputs';
 import { TrackingMode } from './Tracking';
 import { useInputs } from '../engine/liveInputs';
 import { OnSwitch } from './OnSwitch';
-import { useMetrics, type OutputMetrics } from '../engine/metrics';
-import { corePct, fps as fpsText, fpsTone, num, outputTone, pct, pictureTone } from '../perf/format';
 import './streams.css';
-import '../perf/perf.css';
 
 /*
  * Video outputs as a node canvas: each channel (an independent playout) feeds
  * its pictures (the main format and extra renditions such as 9:16), which
- * feed the destinations: web pages, SDI, ST 2110, NDI and streams (SRT, UDP,
- * RTMP, HLS). Channels are sorted by location (a studio, a truck, the web
+ * feed the destinations: web pages and the destinations of Strata Core. Channels are sorted by location (a studio, a truck, the web
  * desk…). The INPUTS mode of the page lists the live video inputs (Inputs.tsx).
  */
 
-type Kind = 'program' | 'picture' | 'source' | 'html5' | 'sdi' | 'st2110' | 'ndi' | 'stream' | 'audio';
-type DestKind = Exclude<Kind, 'program' | 'picture' | 'source' | 'audio'>;
+type Kind = 'program' | 'picture' | 'source' | 'html5' | 'core';
+type DestKind = Exclude<Kind, 'program' | 'picture' | 'source'>;
 
 /** Labels translated where shown. */
 const KIND: Record<Kind, { label: string; color: string; icon: typeof Play }> = {
@@ -40,30 +35,21 @@ const KIND: Record<Kind, { label: string; color: string; icon: typeof Play }> = 
   picture: { label: 'Format', color: KIND_COLOR.picture, icon: Frame },
   source: { label: 'Source', color: KIND_COLOR.source, icon: ArrowRightToLine },
   html5: { label: 'HTML5', color: KIND_COLOR.html5, icon: Globe },
-  sdi: { label: 'SDI', color: KIND_COLOR.sdi, icon: Tv },
-  st2110: { label: 'ST 2110', color: KIND_COLOR.st2110, icon: Network },
-  ndi: { label: 'NDI', color: KIND_COLOR.ndi, icon: Radio },
-  stream: { label: 'Stream', color: KIND_COLOR.stream, icon: RadioTower },
-  audio: { label: 'Sound', color: KIND_COLOR.audio, icon: Volume2 },
+  core: { label: 'Core', color: KIND_COLOR.core, icon: RadioTower },
 };
 
-const DEST_KINDS: DestKind[] = ['html5', 'ndi', 'stream', 'sdi', 'st2110'];
+const DEST_KINDS: DestKind[] = ['core', 'html5'];
 /** An output of its own (an « Écran plateau »): its colour on the canvas. */
 const OUTPUT_COLOR = KIND_COLOR.output;
 
-/** Live inputs placed as sources, by family (a stream is SRT, UDP, RTMP, HLS, RTSP or a URL). */
-type SrcFamily = 'sdi' | 'ndi' | 'st2110' | 'stream';
-const SRC_FAMILIES: SrcFamily[] = ['sdi', 'ndi', 'st2110', 'stream'];
-const familyOf = (k: InputKind): SrcFamily => (k === 'sdi' || k === 'ndi' || k === 'st2110' ? k : 'stream');
 /** What the add menu of the canvas offers, by family. */
-type AddFamily = 'format' | 'output' | 'source' | 'dest' | 'sound';
-const ADD_FAMILIES: AddFamily[] = ['format', 'output', 'source', 'dest', 'sound'];
+type AddFamily = 'format' | 'output' | 'source' | 'dest';
+const ADD_FAMILIES: AddFamily[] = ['format', 'output', 'source', 'dest'];
 const ADD_LOOK: Record<AddFamily, { label: string; color: string; icon: typeof Play }> = {
   format: KIND.picture,
   output: { label: 'Output', color: KIND_COLOR.output, icon: MonitorPlay },
   source: KIND.source,
   dest: { label: 'Destination', color: KIND.html5.color, icon: Globe },
-  sound: KIND.audio,
 };
 /** A menu opened at the pointer moved back into the window when it overflows. */
 const keepInWindow = (el: HTMLElement | null) => {
@@ -72,37 +58,6 @@ const keepInWindow = (el: HTMLElement | null) => {
   if (r.bottom > window.innerHeight - 8) el.style.top = `${Math.max(8, window.innerHeight - r.height - 8)}px`;
   if (r.right > window.innerWidth - 8) el.style.left = `${Math.max(8, window.innerWidth - r.width - 8)}px`;
 };
-/** Destinations that send to something Hardware declares. */
-const needsHardware = (k: DestKind) => k === 'sdi' || k === 'st2110';
-
-const PROTOCOLS: { value: StreamProtocol; label: string; placeholder: string }[] = [
-  { value: 'srt', label: 'SRT', placeholder: 'srt://host:9000' },
-  { value: 'udp', label: 'UDP', placeholder: 'udp://239.1.1.1:5000' },
-  { value: 'rtmp', label: 'RTMP', placeholder: 'rtmp://a.rtmp.youtube.com/live2/<key>' },
-  { value: 'hls', label: 'HLS', placeholder: '' },
-];
-const protocolLabel = (p: StreamProtocol) => PROTOCOLS.find((x) => x.value === p)?.label ?? p.toUpperCase();
-/** Audio outputs: AES67 / ST 2110-30, or a sound card. Labels translated where shown. */
-const AUDIO_KINDS: { value: AudioOutput['kind']; label: string }[] = [
-  { value: 'aes67', label: 'AES67 / ST 2110-30' },
-  { value: 'device', label: 'Sound card' },
-];
-/** "239.69.10.10:5004" / "DVS Transmit 1-2". */
-const audioSub = (a: AudioOutput) => (a.kind === 'aes67' ? `${a.dest ?? '239.69.10.10:5004'}\n48 kHz · 24 bits · 2 ch · 1 ms` : `${a.device || t('System default')}\n${t('Channels {a}-{b}', { a: a.firstChannel ?? 1, b: (a.firstChannel ?? 1) + 1 })}`);
-
-/** "SRT · Listener". */
-const streamBadge = (o: StreamOutput) => (o.protocol === 'srt' ? `SRT · ${tc('short', o.listen ? 'Listener' : 'Caller')}` : protocolLabel(o.protocol));
-/** SRT outputs: Strata calls the receiver, or waits for the receivers. Labels translated where shown. */
-const SRT_MODES = [
-  { listen: false, label: 'Caller' },
-  { listen: true, label: 'Listener' },
-];
-
-/** Where Strata serves an HLS stream output. */
-const hlsUrl = (channel: string, picture: string, output: string) => `${location.origin}/hls/${encodeURIComponent(channel)}/${encodeURIComponent(picture)}/${encodeURIComponent(output)}/index.m3u8`;
-
-/** A `#rrggbb` for the colour picker. */
-const hexColor = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? c : /^#[0-9a-f]{3}$/i.test(c) ? `#${[...c.slice(1)].map((x) => x + x).join('')}` : c === 'white' ? '#ffffff' : '#000000');
 
 const NODE_W = 232;
 const COL = { program: 40, picture: 330, dest: 690 };
@@ -171,15 +126,15 @@ const slateThumb = (style: SlateStyle, ch: ChannelConfig, p: Picture, w: number)
   `/api/slate.png?${new URLSearchParams({ style, channel: ch.name, width: `${p.width}`, height: `${p.height}`, num: `${ch.frameRate.num}`, den: `${ch.frameRate.den}`, w: `${w * 2}`, ...(style === 'custom' ? { image: p.slate ?? '' } : {}) })}`;
 
 /** `picture` is "" for a destination wired to no format. */
-type Dest = { kind: DestKind; picture: string; value: St2110Output | SdiOutput | NdiOutput | Html5Output | StreamOutput };
+type Dest = { kind: DestKind; picture: string; value: CoreOutput | Html5Output };
 
 /** The destinations whose wire was removed (kept, not started). */
-const UNWIRED: Picture = { id: '', name: '', width: 0, height: 0, outputs: { st2110: [], sdi: [] } };
+const UNWIRED: Picture = { id: '', name: '', width: 0, height: 0, outputs: emptyOutputs() };
 const unwiredOf = (ch: ChannelConfig): Picture => ({ ...UNWIRED, outputs: ch.unwired ?? UNWIRED.outputs });
 
 /** The destination list of a format, or of the unwired destinations (""). */
 const outputsOf = (c: ChannelConfig, picture: string): OutputsConfig => {
-  if (!picture) return (c.unwired ??= { st2110: [], sdi: [], ndi: [], html5: [], streams: [] });
+  if (!picture) return (c.unwired ??= emptyOutputs());
   return picture === 'main' ? c.outputs : (c.renditions ?? []).find((r) => r.id === picture)!.outputs;
 };
 
@@ -193,19 +148,11 @@ function dests(p: Picture): Dest[] {
   const o = p.outputs;
   return [
     ...(o.html5 ?? []).map((value) => ({ kind: 'html5' as const, picture: p.id, value })),
-    ...o.sdi.map((value) => ({ kind: 'sdi' as const, picture: p.id, value })),
-    ...o.st2110.map((value) => ({ kind: 'st2110' as const, picture: p.id, value })),
-    ...(o.ndi ?? []).map((value) => ({ kind: 'ndi' as const, picture: p.id, value })),
-    ...(o.streams ?? []).map((value) => ({ kind: 'stream' as const, picture: p.id, value })),
+    ...(o.core ?? []).map((value) => ({ kind: 'core' as const, picture: p.id, value })),
   ];
 }
 
-const listOf = (o: OutputsConfig, kind: DestKind) => {
-  if (kind === 'ndi') return (o.ndi ??= []);
-  if (kind === 'html5') return (o.html5 ??= []);
-  if (kind === 'stream') return (o.streams ??= []);
-  return (o[kind] ??= []) as (St2110Output | SdiOutput)[];
-};
+const listOf = (o: OutputsConfig, kind: DestKind): { id: string }[] => (kind === 'core' ? (o.core ??= []) : (o.html5 ??= []));
 
 const formatLabel = (ch: ChannelConfig) => {
   const f = VIDEO_FORMATS[videoFormatIndex(ch)];
@@ -284,8 +231,10 @@ export function Outputs({ mode }: { mode: Mode }) {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [cfg, setCfg] = useState<ServerConfig | null>(null);
   const [status, setStatus] = useState<Record<string, Record<string, OutputState>>>({});
-  const [audioStatus, setAudioStatus] = useState<AudioState[]>([]);
-  const [soundCards, setSoundCards] = useState<string[] | null>(null);
+  const coreDests = useCoreDestinations();
+  const coreSrcs = useCoreSources();
+  // The modal choosing a new destination of the Core, for a format ("": none).
+  const [coreModal, setCoreModal] = useState<{ picture: string; at?: { x: number; y: number } } | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [sel, setSel] = useState<string>('program');
   // Narrow screens: the inspector is a drawer over the graph.
@@ -298,7 +247,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   const [addMenu, setAddMenu] = useState<{ x: number; y: number; fams: AddFamily[]; picture?: string; at?: { x: number; y: number } } | null>(null);
   const [addSub, setAddSub] = useState<AddFamily | null>(null);
   const [slatePick, setSlatePick] = useState<string | null>(null);
-  const metrics = useMetrics();
   const inputLive = useInputs();
   const planeRef = useRef<HTMLDivElement>(null);
   // The add menu closes on a click elsewhere.
@@ -318,13 +266,6 @@ export function Outputs({ mode }: { mode: Mode }) {
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   });
-  // The sound cards, once an audio output is selected.
-  useEffect(() => {
-    if (!sel.startsWith('aud:') || soundCards) return;
-    api<string[]>('GET', '/api/audio/devices')
-      .then(setSoundCards)
-      .catch(() => setSoundCards([]));
-  }, [sel, soundCards]);
   // Arrange lays the nodes out from left to right (the graph is only known further down).
   const arrangeRef = useRef<() => void>(() => {});
   const cv = useCanvasView('outputs', '.oc-node', { onArrange: () => arrangeRef.current() });
@@ -367,15 +308,9 @@ export function Outputs({ mode }: { mode: Mode }) {
       api<Record<string, Record<string, OutputState>>>('GET', '/api/outputs/status')
         .then(setStatus)
         .catch(() => {});
-    const pollAudio = () =>
-      api<AudioState[]>('GET', '/api/audio/status')
-        .then(setAudioStatus)
-        .catch(() => {});
     poll();
-    pollAudio();
-    const ha = setInterval(() => document.hidden || void pollAudio(), 1500);
     const h = setInterval(() => document.hidden || void poll(), 3000);
-    return () => (clearInterval(h), clearInterval(ha));
+    return () => clearInterval(h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
@@ -420,11 +355,13 @@ export function Outputs({ mode }: { mode: Mode }) {
     const all = allDests.filter((x) => x.kind === d.kind);
     return all.length > 1 ? `#${all.findIndex((x) => x.value.id === d.value.id) + 1}` : undefined;
   };
-  const hw = hardwareOf(cfg);
-  const usedHw = usedHardware(cfg);
   // Live inputs placed as sources (a column between the program and the formats).
   // (Not the camera tracking inputs: no picture.)
   const inputs = (cfg.inputs ?? []).filter((i) => i.kind !== 'tracking');
+  const coreSourceOf = (i?: InputConfig) => (i ? coreSrcs.list?.find((s) => s.key === i.coreSource) : undefined);
+  const coreDestOf = (o: CoreOutput) => coreDests.list?.find((x) => x.id === o.destination);
+  /** The destinations of the Core some core output already sends to (but `except`). */
+  const usedCore = (except?: string) => new Set(cfg.channels.flatMap((c) => [...pictures(c), unwiredOf(c)].flatMap((p) => (p.outputs.core ?? []).filter((o) => o.id !== except).map((o) => o.destination))));
   const srcIds = ch ? (ch.sources ?? []).filter((id) => inputs.some((i) => i.id === id)) : [];
   const inputOf = (id: string) => inputs.find((i) => i.id === id);
   const shift = srcIds.length ? NODE_W + 80 : 0;
@@ -435,8 +372,6 @@ export function Outputs({ mode }: { mode: Mode }) {
     const ys = allDests.filter((d) => d.picture === p.id).map((d) => pos[d.value.id].y);
     pos[`pic:${p.id}`] = { x: COL.picture + shift, y: ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 50 + i * 170 };
   });
-  const audios = ch?.audio ?? [];
-  audios.forEach((a, i) => (pos[`aud:${a.id}`] = { x: COL.dest + shift, y: 50 + (allDests.length + i) * 128 + 30 }));
   const picYs = pics.map((p) => pos[`pic:${p.id}`].y);
   pos.program = { x: COL.program, y: picYs.length ? (Math.min(...picYs) + Math.max(...picYs)) / 2 : 50 };
   srcIds.forEach((id, i) => (pos[`src:${id}`] = { x: COL.program + shift, y: 50 + i * 128 }));
@@ -452,38 +387,17 @@ export function Outputs({ mode }: { mode: Mode }) {
     if (!isOn(d)) return { tone: 'idle', text: tc('output', 'Off') };
     if (!savedDest(d.value.id)) return { tone: 'idle', text: t('Not applied yet') };
     const s = status[ch.id]?.[d.value.id];
-    if (!s) return { tone: 'idle', text: t('Starting…') };
-    if (s.message === 'Off') return { tone: 'idle', text: tc('output', 'Off') };
-    return s.ok ? { tone: 'ok', text: !s.message || s.message === 'Running' ? t('Running') : friendlyError(s.message), raw: s.message } : { tone: 'warn', text: friendlyError(s.message), raw: s.message };
-  };
-  const savedAudio = (a: AudioOutput) => JSON.stringify(saved?.audio?.find((x) => x.id === a.id)) === JSON.stringify(a);
-  const audioState = (a: AudioOutput): { tone: 'ok' | 'warn' | 'idle'; text: string; raw?: string } => {
-    if (a.enabled === false) return { tone: 'idle', text: tc('output', 'Off') };
-    if (!savedAudio(a)) return { tone: 'idle', text: t('Not applied yet') };
-    const s = audioStatus.find((x) => x.channel === ch?.id && x.id === a.id);
-    if (!s) return { tone: 'idle', text: t('Starting…') };
-    if (s.error) return { tone: 'warn', text: friendlyError(s.error), raw: s.error };
-    if (!s.running) return { tone: 'idle', text: tc('output', 'Off') };
-    if (s.playing.length) return { tone: 'ok', text: s.playing.map((x) => decodeURIComponent(x.split('/').pop() ?? x)).join(', ') };
-    return { tone: 'ok', text: a.kind === 'aes67' ? t('Sending') : t('Running') };
+    if (s && !s.ok) return { tone: 'warn', text: friendlyError(s.message), raw: s.message };
+    if (coreDests.error) return { tone: 'warn', text: t('Strata Core unreachable'), raw: coreDests.error };
+    const cd = coreDestOf(d.value as CoreOutput);
+    if (coreDests.list && !cd) return { tone: 'warn', text: t('Not in the Core') };
+    if (cd?.status?.error) return { tone: 'warn', text: friendlyError(cd.status.error), raw: cd.status.error };
+    if (!s || !cd?.source) return { tone: 'idle', text: t('Starting…') };
+    return { tone: 'ok', text: t('Running') };
   };
   const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name;
   const liveCh = live.find((c) => c.id === ch?.id);
-  // Live rates of this channel (what the server measures).
-  const chMetrics = metrics?.channels.find((c) => c.id === ch?.id);
-  const outMetrics = (id: string): OutputMetrics | undefined => chMetrics?.pictures.flatMap((p) => p.outputs).find((o) => o.id === id);
-  const rateChip = (id: string): GNode['chip'] => {
-    if (!chMetrics) return undefined;
-    if (id.startsWith('pic:')) {
-      const p = chMetrics.pictures.find((x) => x.id === id.slice(4));
-      return p && { text: `${fpsText(p.fps)} fps · ${pct(p.load)}`, tone: pictureTone(p, chMetrics.rate), title: t('Frames per second · render time') };
-    }
-    const o = outMetrics(id);
-    return o && { text: `${fpsText(o.fps)} fps`, tone: outputTone(o, chMetrics.rate), title: o.dropped ? t('{n} frames dropped in the last 10 s', { n: o.dropped }) : t('Frames sent per second') };
-  };
-
-  type GNode = { id: string; kind: Kind; title: string; sub: string; tone: 'ok' | 'warn' | 'idle'; status: string; raw?: string; badge?: string; chip?: { text: string; tone: string; title: string }; on?: boolean; loose?: boolean; label?: string; color?: string; icon?: typeof Play; extra?: React.ReactNode };
-  const famLook = (f: SrcFamily) => (f === 'stream' ? KIND.stream : KIND[f]);
+  type GNode = { id: string; kind: Kind; title: string; sub: string; tone: 'ok' | 'warn' | 'idle'; status: string; raw?: string; badge?: string; on?: boolean; loose?: boolean; label?: string; color?: string; icon?: typeof Play; extra?: React.ReactNode };
   const bgInput = ch?.background && srcIds.includes(ch.background) ? inputOf(ch.background) : undefined;
   /** What a source sends and how it sits with the program's format. */
   const srcCheck = (id: string) => {
@@ -545,7 +459,7 @@ export function Outputs({ mode }: { mode: Mode }) {
         },
         ...srcIds.map((id): GNode => {
           const i = inputOf(id)!;
-          const f = famLook(familyOf(i.kind));
+          const cs = coreSourceOf(i);
           const wired = ch.background === id;
           const c = srcCheck(id);
           const st: [GNode['tone'], string] = !wired
@@ -560,35 +474,55 @@ export function Outputs({ mode }: { mode: Mode }) {
           return {
             id: `src:${id}`,
             kind: 'source',
-            label: `${t('Source')} · ${t(f.label)}`,
-            color: f.color,
-            icon: f.icon,
+            label: cs ? `${t('Source')} · ${coreKindLabel(cs.kind)}` : t('Source'),
             title: i.name,
             sub: i.enabled === false ? tc('output', 'Off') : c.f ? (c.state === 'differs' ? `${c.name} ≠ ${formatLabel(ch)}` : c.name) : '',
             tone: st[0],
             status: st[1],
             loose: !wired,
-            extra: wired ? sourceChoices(id, c) : null,
+            extra: (
+              <>
+                {cs?.logo && (
+                  <span className="oc-src-logo">
+                    <SourceLogo src={cs} size={16} />
+                  </span>
+                )}
+                {wired ? sourceChoices(id, c) : null}
+              </>
+            ),
           };
         }),
-        ...pics.map((p) => ({ id: `pic:${p.id}`, kind: 'picture' as const, ...((p.bus ?? 0) > 0 ? { label: t('Output {n}', { n: (p.bus ?? 0) + 1 }), color: OUTPUT_COLOR, icon: MonitorPlay } : {}), title: formatTitle(p, ch), sub: `${ratioOf(p.width, p.height)}${slateName(p) ? `\n${t('Without project: {name}', { name: slateName(p) })}` : ''}`, tone: 'ok' as const, status: tn(dests(p).length, '{n} destination', '{n} destinations'), chip: rateChip(`pic:${p.id}`) })),
-        ...allDests.map((d) => {
+        ...pics.map((p) => ({ id: `pic:${p.id}`, kind: 'picture' as const, ...((p.bus ?? 0) > 0 ? { label: t('Output {n}', { n: (p.bus ?? 0) + 1 }), color: OUTPUT_COLOR, icon: MonitorPlay } : {}), title: formatTitle(p, ch), sub: `${ratioOf(p.width, p.height)}${slateName(p) ? `\n${t('Without project: {name}', { name: slateName(p) })}` : ''}`, tone: 'ok' as const, status: tn(dests(p).length, '{n} destination', '{n} destinations') })),
+        ...allDests.map((d): GNode => {
           const st = destStatus(d);
-          return { id: d.value.id, kind: d.kind, title: destTitle(d), sub: destSub(d, ch, hw), tone: st.tone, status: st.text, raw: st.raw, badge: d.kind === 'stream' ? streamBadge(d.value as StreamOutput) : sameKind(d),  chip: d.kind === 'html5' || !d.picture ? undefined : rateChip(d.value.id), on: d.kind === 'html5' ? undefined : isOn(d), loose: !d.picture };
-        }),
-        ...audios.map((a): GNode => {
-          const st = audioState(a);
-          return { id: `aud:${a.id}`, kind: 'audio', title: a.name, sub: audioSub(a), badge: a.kind === 'aes67' ? 'AES67' : undefined, tone: st.tone, status: st.text, raw: st.raw, on: a.enabled !== false };
+          if (d.kind === 'html5') {
+            const o = d.value as Html5Output;
+            const bg = BACKGROUNDS.find((b) => b.value === o.background);
+            return { id: o.id, kind: 'html5', title: o.name || t('Web page'), sub: `/output/${o.path ?? ''}\n${bg ? t(bg.label) : o.background}`, tone: st.tone, status: st.text, raw: st.raw, badge: sameKind(d), loose: !d.picture };
+          }
+          const o = d.value as CoreOutput;
+          const cd = coreDestOf(o);
+          return {
+            id: o.id,
+            kind: 'core',
+            title: o.name || cd?.name || o.destination,
+            sub: cd ? `${coreKindLabel(cd.kind)}${cd.url ? ` · ${cd.url}` : ''}` : o.destination,
+            tone: st.tone,
+            status: st.text,
+            raw: st.raw,
+            badge: o.key !== false && cd?.alpha === true ? tc('sdi', 'Key') : undefined,
+            on: isOn(d),
+            loose: !d.picture,
+          };
         }),
       ]
     : [];
   // Format → destination wires can be removed (the destination stays, unwired).
   const edges: { from: string; to: string; color: string; dest?: string; src?: boolean; via?: string }[] = ch
     ? [
-        ...(bgInput ? [{ from: 'program', to: `src:${bgInput.id}`, color: famLook(familyOf(bgInput.kind)).color, src: true }] : []),
-        ...pics.map((p) => (bgInput && !graphicsOnly(p.id) ? { from: `src:${bgInput.id}`, to: `pic:${p.id}`, color: famLook(familyOf(bgInput.kind)).color, via: p.id } : { from: 'program', to: `pic:${p.id}`, color: KIND.picture.color })),
+        ...(bgInput ? [{ from: 'program', to: `src:${bgInput.id}`, color: KIND.source.color, src: true }] : []),
+        ...pics.map((p) => (bgInput && !graphicsOnly(p.id) ? { from: `src:${bgInput.id}`, to: `pic:${p.id}`, color: KIND.source.color, via: p.id } : { from: 'program', to: `pic:${p.id}`, color: KIND.picture.color })),
         ...allDests.filter((d) => d.picture).map((d) => ({ from: `pic:${d.picture}`, to: d.value.id, color: KIND[d.kind].color, dest: d.value.id })),
-        ...audios.map((a) => ({ from: 'program', to: `aud:${a.id}`, color: KIND.audio.color })),
       ]
     : [];
   // Program first, the destinations last (wired or not); saved like a drag of the nodes.
@@ -609,53 +543,40 @@ export function Outputs({ mode }: { mode: Mode }) {
   const selDest = allDests.find((d) => d.value.id === sel);
   const selPic = sel.startsWith('pic:') ? pics.find((p) => `pic:${p.id}` === sel) : undefined;
   const takenIds = () => new Set(allDests.map((d) => d.value.id));
-  // SDI and ST 2110 destinations send to what Hardware declares.
-  const freeSdi = hw.sdi.outputs.filter((o) => !usedHw.has(o.id));
-  const outFlows = hw.st2110.flows.filter((f) => f.direction === 'output');
-  const freeFlows = outFlows.filter((f) => !usedHw.has(f.id));
-  const hwMissing = (k: DestKind) => (k === 'sdi' ? !hw.sdi.outputs.length : k === 'st2110' ? !outFlows.length : false);
-  const hwHint = (k: DestKind) => (k === 'sdi' ? t('Define SDI outputs in Hardware') : t('Define ST 2110 output flows in Hardware'));
 
+  /** A new destination: the Core's opens its modal, a web page is added at once. */
   const addDest = (kind: DestKind, picture: string, at?: { x: number; y: number }) => {
-    if (needsHardware(kind)) {
-      if (hwMissing(kind)) return toast(hwHint(kind), 'info');
-      if (!(kind === 'sdi' ? freeSdi : freeFlows).length) return toast(kind === 'sdi' ? t('Every SDI output of Hardware is already used') : t('Every ST 2110 output flow of Hardware is already used'), 'info');
+    if (kind === 'core') {
+      coreDests.reload();
+      setCoreModal({ picture, at });
+      return;
     }
-    const taken = takenIds();
-    let k = 1;
-    while (taken.has(`${kind}-${k}`)) k++;
-    const id = `${kind}-${k}`;
-    const n = allDests.filter((d) => d.kind === kind).length + 1;
+    const id = freeId('html5');
     editCh((c, all) => {
       const p = pictures(c).find((x) => x.id === picture) ?? pictures(c)[0];
       // "": not wired to any format (the user draws the wire).
-      const picOutputs = outputsOf(c, picture ? p.id : '');
-      if (kind === 'st2110') {
-        const f = freeFlows[0];
-        const o: St2110Output = { id, name: f.name, hardware: f.id, encoding: f.encoding, fill: f.fill, key: null, interface: null, ttl: 32, payloadType: 96 };
-        fillSt2110(o, hw);
-        (picOutputs.st2110 ??= []).push(o);
-      } else if (kind === 'sdi') {
-        const d = freeSdi[0];
-        const o: SdiOutput = { id, name: d.name, hardware: d.id, device: 0, externalKey: true, fillOnly: false, genlock: false };
-        fillSdi(o, hw);
-        (picOutputs.sdi ??= []).push(o);
-      } else if (kind === 'ndi') {
-        const names = new Set(all.channels.flatMap((x) => pictures(x).flatMap((pp) => (pp.outputs.ndi ?? []).map((o) => o.name.toLowerCase()))));
-        let name = `${c.name}${p.id === 'main' ? '' : ` ${p.name}`}`;
-        for (let k = 2; names.has(name.toLowerCase()); k++) name = `${c.name}${p.id === 'main' ? '' : ` ${p.name}`} ${k}`;
-        (picOutputs.ndi ??= []).push({ id, name, groups: '', alpha: true });
-      } else if (kind === 'stream') {
-        // An SRT listener on a port no other stream (output or input) uses.
-        const urls = new Set([...all.channels.flatMap((x) => pictures(x).flatMap((pp) => (pp.outputs.streams ?? []).map((o) => o.url))), ...(all.inputs ?? []).map((i) => i.url)]);
-        let port = 9000;
-        while ([...urls].some((u) => u.endsWith(`:${port}`) || u.includes(`:${port}/`) || u.includes(`:${port}?`))) port++;
-        (picOutputs.streams ??= []).push({ id, name: t('Stream {n}', { n }), protocol: 'srt', url: `srt://0.0.0.0:${port}`, listen: true, bitrate: 8000, codec: 'h264', background: '#000000', audio: true });
-      } else {
-        (picOutputs.html5 ??= []).push({ id, name: t('Web page'), path: defaultPath(all, c, picture ? p : undefined), background: '' });
-      }
+      (outputsOf(c, picture ? p.id : '').html5 ??= []).push({ id, name: t('Web page'), path: defaultPath(all, c, picture ? p : undefined), background: '' });
     });
     placeAt(id, at);
+    setSel(id);
+  };
+  const freeId = (kind: DestKind) => {
+    const taken = takenIds();
+    let k = 1;
+    while (taken.has(`${kind}-${k}`)) k++;
+    return `${kind}-${k}`;
+  };
+  /** The modal's choice: a new destination of the Core. */
+  const saveCore = (v: Omit<CoreOutput, 'id'>) => {
+    const m = coreModal;
+    if (!m) return;
+    setCoreModal(null);
+    const id = freeId('core');
+    editCh((c) => {
+      const p = pictures(c).find((x) => x.id === m.picture);
+      (outputsOf(c, p ? p.id : '').core ??= []).push({ id, ...v });
+    });
+    placeAt(id, m.at);
     setSel(id);
   };
   /** A new node where the canvas was right-clicked (else in its column). */
@@ -664,7 +585,7 @@ export function Outputs({ mode }: { mode: Mode }) {
   const addPicture = (preset: (typeof PICTURE_PRESETS)[number], at?: { x: number; y: number }) => {
     const taken = new Set(pics.map((p) => p.id));
     const id = unique(preset.id, taken);
-    editCh((c) => void (c.renditions ??= []).push({ id, name: preset.name, width: preset.width, height: preset.height, outputs: { st2110: [], sdi: [], ndi: [], html5: [], streams: [] } }));
+    editCh((c) => void (c.renditions ??= []).push({ id, name: preset.name, width: preset.width, height: preset.height, outputs: emptyOutputs() }));
     placeAt(`pic:${id}`, at);
     setSel(`pic:${id}`);
   };
@@ -674,81 +595,40 @@ export function Outputs({ mode }: { mode: Mode }) {
     const taken = new Set(pics.map((p) => p.id));
     const bus = Math.max(0, ...(ch?.renditions ?? []).map((r) => r.bus ?? 0)) + 1;
     const id = unique(`output-${bus + 1}`, taken);
-    editCh((c) => void (c.renditions ??= []).push({ id, name: t('Output {n}', { n: bus + 1 }), width: c.width, height: c.height, bus, outputs: { st2110: [], sdi: [], ndi: [], html5: [], streams: [] } }));
+    editCh((c) => void (c.renditions ??= []).push({ id, name: t('Output {n}', { n: bus + 1 }), width: c.width, height: c.height, bus, outputs: emptyOutputs() }));
     placeAt(`pic:${id}`, at);
     setSel(`pic:${id}`);
   };
 
-  /** Places a live input as a source (the first of that family not placed yet; a new NDI or stream input when there is none); from the Program's « + », its video goes under the graphics when none does. */
-  const addSource = (fam: SrcFamily, at?: { x: number; y: number }, under = false) => {
-    const placed = new Set(ch.sources ?? []);
-    const existing = inputs.find((i) => familyOf(i.kind) === fam && !placed.has(i.id));
-    if (existing) {
+  /** Places a live input as a source (an input of the Core not placed yet, or a new one on a source of the Core); from the Program's « + », its video goes under the graphics when none does. */
+  const addSource = (pick: { input?: string; source?: CoreSource }, at?: { x: number; y: number }, under = false) => {
+    let id = pick.input;
+    if (id) {
+      const existing = id;
       editCh((c) => {
-        c.sources = [...(c.sources ?? []), existing.id];
-        if (under) c.background ??= existing.id;
+        c.sources = [...(c.sources ?? []), existing];
+        if (under) c.background ??= existing;
       });
-      placeAt(`src:${existing.id}`, at);
-      setSel(`src:${existing.id}`);
-      return;
-    }
-    if (fam === 'sdi' || fam === 'st2110') {
-      if (inputs.some((i) => familyOf(i.kind) === fam)) return toast(t('Every input of this kind is already a source of this channel'), 'info');
-      return toast(fam === 'sdi' ? t('Define SDI inputs in Hardware') : t('Define ST 2110 input flows in Hardware'), 'info');
-    }
-    const ids = new Set((cfg.inputs ?? []).map((i) => i.id));
-    let n = 1;
-    while (ids.has(`input-${n}`)) n++;
-    const id = `input-${n}`;
-    let port = 10000;
-    const used = new Set(inputs.map((i) => i.port).filter(Boolean));
-    while (used.has(port)) port++;
-    const input: InputConfig =
-      fam === 'ndi'
-        ? { id, name: t('Input {n}', { n }), kind: 'ndi', url: '', listen: false, ndiSource: '', device: 0, width: 1920, height: 1080, fps: 25, buffer: 2, hwDecode: false }
-        : { id, name: t('Input {n}', { n }), kind: 'srt', url: '', port, latency: 120, listen: true, ndiSource: '', device: 0, width: 1920, height: 1080, fps: 25, buffer: 2, hwDecode: false };
-    edit((c) => {
-      (c.inputs ??= []).push(input);
-      const cc = c.channels[chIndex];
-      cc.sources = [...(cc.sources ?? []), id];
-      if (under) cc.background ??= id;
-    });
+    } else if (pick.source) {
+      const src = pick.source;
+      const ids = new Set((cfg.inputs ?? []).map((i) => i.id));
+      let n = 1;
+      while (ids.has(`input-${n}`)) n++;
+      const made = `input-${n}`;
+      id = made;
+      edit((c) => {
+        (c.inputs ??= []).push({ id: made, name: src.label, kind: 'core', coreSource: src.key, url: '', width: 1920, height: 1080, fps: 25, buffer: 2 });
+        const cc = c.channels[chIndex];
+        cc.sources = [...(cc.sources ?? []), made];
+        if (under) cc.background ??= made;
+      });
+    } else return;
     placeAt(`src:${id}`, at);
     setSel(`src:${id}`);
   };
   const selSrc = sel.startsWith('src:') ? inputOf(sel.slice(4)) : undefined;
-  const selAudio = sel.startsWith('aud:') ? audios.find((a) => `aud:${a.id}` === sel) : undefined;
-  const editAudio = (id: string, fn: (a: AudioOutput) => void) =>
-    editCh((c) => {
-      const a = (c.audio ?? []).find((x) => x.id === id);
-      if (a) fn(a);
-    });
-  /** A new audio output on the channel (its id is unique on the server's channels). */
-  const addAudio = (kind: AudioOutput['kind'], at?: { x: number; y: number }) => {
-    if (!ch) return;
-    const taken = new Set(cfg.channels.flatMap((c) => [...pictures(c).flatMap((p) => dests(p).map((d) => d.value.id)), ...(c.audio ?? []).map((a) => a.id)]));
-    let n = 1;
-    while (taken.has(`audio-${n}`)) n++;
-    const id = `audio-${n}`;
-    // The next multicast group of the AES67 outputs (239.69.10.10, .11…).
-    const groups = new Set(cfg.channels.flatMap((c) => (c.audio ?? []).map((a) => a.dest)));
-    let g = 10;
-    while (groups.has(`239.69.10.${g}:5004`)) g++;
-    const a: AudioOutput = kind === 'aes67' ? { id, name: t('Audio {n}', { n }), kind, dest: `239.69.10.${g}:5004` } : { id, name: t('Audio {n}', { n }), kind, device: '', firstChannel: 1 };
-    editCh((c) => void (c.audio ??= []).push(a));
-    placeAt(`aud:${id}`, at);
-    setSel(`aud:${id}`);
-  };
 
   const removeSelected = async () => {
-    if (selAudio) {
-      editCh((c) => {
-        c.audio = (c.audio ?? []).filter((a) => a.id !== selAudio.id);
-        if (!c.audio.length) delete c.audio;
-      });
-      setSel('program');
-      return;
-    }
     if (selSrc) {
       editCh((c) => {
         c.sources = (c.sources ?? []).filter((x) => x !== selSrc.id);
@@ -760,7 +640,7 @@ export function Outputs({ mode }: { mode: Mode }) {
     }
     if (selDest) {
       editCh((c) => {
-        const list = listOf(outputsOf(c, selDest.picture), selDest.kind) as { id: string }[];
+        const list = listOf(outputsOf(c, selDest.picture), selDest.kind);
         list.splice(
           list.findIndex((x) => x.id === selDest.value.id),
           1,
@@ -780,12 +660,12 @@ export function Outputs({ mode }: { mode: Mode }) {
       const d = [...pictures(c).flatMap(dests), ...dests(unwiredOf(c))].find((x) => x.value.id === destId);
       if (!d || d.picture === to) return;
       if (to && !pictures(c).some((x) => x.id === to)) return;
-      const list = listOf(outputsOf(c, d.picture), d.kind) as { id: string }[];
+      const list = listOf(outputsOf(c, d.picture), d.kind);
       const [item] = list.splice(
         list.findIndex((x) => x.id === destId),
         1,
       );
-      (listOf(outputsOf(c, to), d.kind) as { id: string }[]).push(item);
+      listOf(outputsOf(c, to), d.kind).push(item);
       if (c.unwired && !dests(unwiredOf(c)).length) delete c.unwired;
     });
 
@@ -795,7 +675,7 @@ export function Outputs({ mode }: { mode: Mode }) {
       if (d) fn(d.value as T);
     });
   const editDest = <T,>(fn: (d: T) => void) => selDest && editDestById<T>(selDest.value.id, fn);
-  const setOn = (id: string, on: boolean) => (id.startsWith('aud:') ? editAudio(id.slice(4), (a) => void (a.enabled = on)) : editDestById<{ enabled?: boolean }>(id, (d) => void (d.enabled = on)));
+  const setOn = (id: string, on: boolean) => editDestById<{ enabled?: boolean }>(id, (d) => void (d.enabled = on));
   const setSlate = (picture: string, src: string) =>
     editCh((c) => {
       const target = picture === 'main' ? c : (c.renditions ?? []).find((r) => r.id === picture);
@@ -842,7 +722,7 @@ export function Outputs({ mode }: { mode: Mode }) {
     const id = `channel-${n}`;
     edit((c) => {
       c.locations = c.locations?.length ? c.locations : [...locations];
-      const made: ChannelConfig = { id, name: t('Channel {n}', { n }), width: first?.width ?? 1920, height: first?.height ?? 1080, frameRate: first?.frameRate ?? { num: 50, den: 1 }, projectId: null, location: loc, outputs: { st2110: [], sdi: [], ndi: [], html5: [], streams: [] }, renditions: [] };
+      const made: ChannelConfig = { id, name: t('Channel {n}', { n }), width: first?.width ?? 1920, height: first?.height ?? 1080, frameRate: first?.frameRate ?? { num: 50, den: 1 }, projectId: null, location: loc, outputs: emptyOutputs(), renditions: [] };
       made.outputs.html5!.push({ id: 'html5-1', name: t('Web page'), path: defaultPath(c, made), background: '' });
       c.channels.push(made);
     });
@@ -933,37 +813,46 @@ export function Outputs({ mode }: { mode: Mode }) {
           </span>
         </button>
       ));
-    if (f === 'source')
-      return SRC_FAMILIES.map((fam) => {
-        const look = famLook(fam);
-        const missing = (fam === 'sdi' || fam === 'st2110') && !inputs.some((i) => familyOf(i.kind) === fam);
+    if (f === 'source') {
+      const placed = new Set(ch.sources ?? []);
+      const free = inputs.filter((i) => i.kind === 'core' && !placed.has(i.id));
+      const read = new Set(inputs.map((i) => i.coreSource));
+      const more = (coreSrcs.list ?? []).filter((s) => !read.has(s.key));
+      if (!free.length && !more.length)
         return (
-          <button key={fam} className={missing ? 'unavailable' : ''} title={missing ? (fam === 'sdi' ? t('Define SDI inputs in Hardware') : t('Define ST 2110 input flows in Hardware')) : undefined} onClick={() => addRun(() => addSource(fam, at, !at))}>
-            <look.icon size={14} color={look.color} /> {t(look.label)}
+          <button className="unavailable" disabled>
+            {coreSrcs.error ? t('Strata Core unreachable') : t('No source')}
           </button>
         );
-      });
+      return (
+        <>
+          {free.map((i) => {
+            const cs = coreSourceOf(i);
+            return (
+              <button key={i.id} onClick={() => addRun(() => addSource({ input: i.id }, at, !at))}>
+                {cs?.logo ? <SourceLogo src={cs} size={14} /> : <ArrowRightToLine size={14} color={KIND.source.color} />} {i.name}
+                {cs && <span className="oc-add-hint">{coreKindLabel(cs.kind)}</span>}
+              </button>
+            );
+          })}
+          {more.map((s) => (
+            <button key={s.key} onClick={() => addRun(() => addSource({ source: s }, at, !at))}>
+              {s.logo ? <SourceLogo src={s} size={14} /> : <ArrowRightToLine size={14} color={KIND.source.color} />} {s.label}
+              <span className="oc-add-hint">{coreKindLabel(s.kind)}</span>
+            </button>
+          ))}
+        </>
+      );
+    }
     if (f === 'dest')
       return DEST_KINDS.map((k) => {
         const Icon = KIND[k].icon;
-        const missing = hwMissing(k);
         return (
-          <button key={k} className={missing ? 'unavailable' : ''} title={missing ? hwHint(k) : undefined} onClick={() => addRun(() => addDest(k, addMenu?.picture ?? '', at))}>
+          <button key={k} onClick={() => addRun(() => addDest(k, addMenu?.picture ?? '', at))}>
             <Icon size={14} color={KIND[k].color} /> {t(KIND[k].label)}
           </button>
         );
       });
-    if (f === 'sound')
-      return (
-        <>
-          <button onClick={() => addRun(() => addAudio('aes67', at))}>
-            <Volume2 size={14} color={KIND.audio.color} /> AES67
-          </button>
-          <button onClick={() => addRun(() => addAudio('device', at))}>
-            <Volume2 size={14} color={KIND.audio.color} /> {t('Sound card')}
-          </button>
-        </>
-      );
     return null;
   };
   /** The « + » after a node's output: what follows it, wired to it. */
@@ -1028,9 +917,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   const destCount = (c: ChannelConfig) => [...pictures(c), unwiredOf(c)].reduce((n, p) => n + dests(p).length, 0);
   const warns = (c: ChannelConfig) => Object.values(status[c.id] ?? {}).some((s) => !s.ok);
 
-  // The inspector's notes, gathered while it renders (shown as one "i").
-  const notes: string[] = [];
-  const note = (text: string) => void notes.push(text);
   return (
     <div className="vs-page">
       {mode === 'tracking' ? (
@@ -1241,15 +1127,9 @@ export function Outputs({ mode }: { mode: Mode }) {
                             <span className="oc-status-text" title={n.raw ?? n.status}>
                               {n.status}
                             </span>
-                            {n.chip && (
-                              <span className={`vs-fps tone-${n.chip.tone}`} title={n.chip.title}>
-                                {n.chip.text}
-                              </span>
-                            )}
                           </div>
                           {n.kind === 'picture' && <span className="oc-port in" />}
-                          {n.kind === 'audio' && <span className="oc-port in" />}
-                          {n.kind !== 'program' && n.kind !== 'picture' && n.kind !== 'source' && n.kind !== 'audio' && (
+                          {n.kind !== 'program' && n.kind !== 'picture' && n.kind !== 'source' && (
                             <span className="oc-port in grab" title={t('Drag to a format')} onPointerDown={(e) => startWire(e, allDests.find((d) => d.value.id === n.id)!.picture, n.id)} />
                           )}
                           {n.kind === 'program' && (srcIds.length > 0 ? <span className="oc-port out grab" title={t('Drag to a source or a format')} onPointerDown={(e) => startWire(e, 'program')} /> : <span className="oc-port out" />)}
@@ -1303,13 +1183,10 @@ export function Outputs({ mode }: { mode: Mode }) {
                         <small>{selNode.label ?? t(KIND[selNode.kind].label)}</small>
                         <strong>
                           {selNode.title}
-                          {/* The notes of the panel (filled while it renders, below). */}
-                          <Notes list={notes} />
                         </strong>
                       </div>
                       {selDest && selDest.kind !== 'html5' && <OnSwitch on={isOn(selDest)} onChange={(v) => setOn(selDest.value.id, v)} label={isOn(selDest) ? tc('output', 'On') : tc('output', 'Off')} />}
-                      {selAudio && <OnSwitch on={selAudio.enabled !== false} onChange={(v) => setOn(`aud:${selAudio.id}`, v)} label={selAudio.enabled !== false ? tc('output', 'On') : tc('output', 'Off')} />}
-                      {(selDest || selSrc || selAudio || (selPic && selPic.id !== 'main')) && (
+                      {(selDest || selSrc || (selPic && selPic.id !== 'main')) && (
                         <button className="icon-btn ghost" title={t('Remove')} onClick={removeSelected}>
                           <Trash2 size={15} />
                         </button>
@@ -1320,107 +1197,11 @@ export function Outputs({ mode }: { mode: Mode }) {
                     </div>
                   )}
 
-                  {selAudio &&
-                    (() => {
-                      const a = selAudio;
-                      const set = (fn: (x: AudioOutput) => void) => editAudio(a.id, fn);
-                      const destOk = /^(\d{1,3}\.){3}\d{1,3}:\d{1,5}$/.test(a.dest ?? '');
-                      const cards = soundCards ?? [];
-                      return (
-                        <>
-                          <Field label={t('Name')}>
-                            <input value={a.name} onChange={(e) => set((x) => void (x.name = e.target.value))} />
-                          </Field>
-                          <Field label={t('Type')}>
-                            <Dropdown
-                              value={a.kind}
-                              title={t('Type')}
-                              options={AUDIO_KINDS.map((k) => ({ value: k.value, label: t(k.label) }))}
-                              onChange={(v) =>
-                                set((x) => {
-                                  x.kind = v;
-                                  if (x.kind === 'aes67') x.dest ??= '239.69.10.10:5004';
-                                  else (x.device ??= ''), (x.firstChannel ??= 1);
-                                })
-                              }
-                            />
-                          </Field>
-                          {a.kind === 'aes67' && (
-                            <>
-                              <Field label={t('Multicast')}>
-                                <input value={a.dest ?? ''} aria-invalid={!destOk} placeholder="239.69.10.10:5004" spellCheck={false} onChange={(e) => set((x) => void (x.dest = e.target.value.trim()))} />
-                                {!destOk && <span className="set-error">{t('Address:port expected')}</span>}
-                              </Field>
-                              <Field label={t('Network interface')}>
-                                <Dropdown
-                                  value={a.interface ?? ''}
-                                  title={t('Network interface')}
-                                  options={[{ value: '', label: t('System default') }, ...(a.interface && !info.interfaces.some((i) => i.ip === a.interface) ? [{ value: a.interface, label: a.interface, note: t('not found') }] : []), ...info.interfaces.map((i) => ({ value: i.ip, label: i.name, note: i.ip }))]}
-                                  onChange={(v) => set((x) => void (x.interface = v || null))}
-                                />
-                              </Field>
-                              <Field label={t('Network priority')}>
-                                <Dropdown
-                                  value={String(a.dscp ?? 34)}
-                                  title={t('Network priority')}
-                                  options={[
-                                    ...(![34, 46, 0].includes(a.dscp ?? 34) ? [{ value: String(a.dscp), label: `DSCP ${a.dscp}` }] : []),
-                                    { value: '34', label: 'AES67 · AF41', note: '34' },
-                                    { value: '46', label: 'Dante · EF', note: '46' },
-                                    { value: '0', label: t('None'), note: '0' },
-                                  ]}
-                                  onChange={(v) => set((x) => void (x.dscp = Number(v)))}
-                                />
-                              </Field>
-                              <dl className="oc-hw-sum">
-                                <dt>{t('Format')}</dt>
-                                <dd>48 kHz · 24 bits · 2 ch · 1 ms</dd>
-                                <dt>{t('Clock')}</dt>
-                                <dd>PTP</dd>
-                              </dl>
-                              <div className="set-field">
-                                <span className="set-label">SDP</span>
-                                {savedAudio(a) ? (
-                                  <span className="oc-sdp">
-                                    <a href={`/api/audio/${encodeURIComponent(ch.id)}/${encodeURIComponent(a.id)}/sdp`}>{`${a.id}.sdp`}</a>
-                                  </span>
-                                ) : (
-                                  <span className="muted small">{t('Apply to generate the SDP files.')}</span>
-                                )}
-                              </div>
-                            </>
-                          )}
-                          {a.kind === 'device' && (
-                            <>
-                              <Field label={t('Sound card')}>
-                                <Dropdown
-                                  value={a.device ?? ''}
-                                  title={t('Sound card')}
-                                  options={[{ value: '', label: t('System default') }, ...[...new Set([...cards, ...(a.device ? [a.device] : [])])].map((d) => ({ value: d, label: d }))]}
-                                  onChange={(v) => set((x) => void (x.device = v))}
-                                />
-                              </Field>
-                              <Field label={t('Channels')}>
-                                <Dropdown
-                                  value={String(a.firstChannel ?? 1)}
-                                  title={t('Channels')}
-                                  options={Array.from({ length: 32 }, (_, i) => i * 2 + 1).map((c) => ({ value: String(c), label: `${c}-${c + 1}` }))}
-                                  onChange={(v) => set((x) => void (x.firstChannel = Number(v)))}
-                                />
-                              </Field>
-                              {soundCards && !soundCards.length && note(info.os === 'linux' ? t('Sound cards are played on macOS and Windows.') : t('No sound card found.'))}
-                            </>
-                          )}
-                        </>
-                      );
-                    })()}
-
                   {selNode?.kind === 'source' &&
                     selSrc &&
                     (() => {
-                      const fam = familyOf(selSrc.kind);
                       const placed = new Set(ch.sources ?? []);
-                      const choices = inputs.filter((i) => familyOf(i.kind) === fam && (i.id === selSrc.id || !placed.has(i.id)));
+                      const choices = inputs.filter((i) => i.id === selSrc.id || !placed.has(i.id));
                       const wired = ch.background === selSrc.id;
                       return (
                         <>
@@ -1428,7 +1209,10 @@ export function Outputs({ mode }: { mode: Mode }) {
                             <Dropdown
                               value={selSrc.id}
                               title={t('Input')}
-                              options={choices.map((i) => ({ value: i.id, label: i.name }))}
+                              options={choices.map((i) => {
+                                const cs = coreSourceOf(i);
+                                return { value: i.id, label: i.name, note: cs ? coreKindLabel(cs.kind) : undefined, icon: cs?.logo ? <SourceLogo src={cs} /> : undefined };
+                              })}
                               onChange={(next) => {
                                 editCh((c) => {
                                   c.sources = (c.sources ?? []).map((x) => (x === selSrc.id ? next : x));
@@ -1474,7 +1258,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                                 </div>
                                 <div>
                                   <span>{t('Added delay')}</span>
-                                  <span>{selSrc.kind === 'sdi' ? tn(0, '{n} frame', '{n} frames') : tn(selSrc.buffer ?? 2, '{n} frame', '{n} frames')}</span>
+                                  <span>{tn(selSrc.buffer ?? 2, '{n} frame', '{n} frames')}</span>
                                 </div>
                                 {wired && sourceChoices(selSrc.id, c, true)}
                               </div>
@@ -1538,14 +1322,6 @@ export function Outputs({ mode }: { mode: Mode }) {
                           title={t('Render ahead')}
                           options={RENDER_AHEAD.map((n) => ({ value: String(n), label: tn(n, '{n} frame', '{n} frames'), note: `${Math.round((n * 1000 * ch.frameRate.den) / ch.frameRate.num)} ms` }))}
                           onChange={(v) => editCh((c) => void (c.renderAhead = Number(v)))}
-                        />
-                      </Field>
-                      <Field label={t('Clock reference')}>
-                        <Dropdown
-                          value={ch.clock ?? ''}
-                          title={t('Clock reference')}
-                          options={[{ value: '', label: t('Default ({reference})', { reference: clockLabel(hardwareOf(cfg).sync?.reference ?? 'auto') }) }, ...CLOCKS.map((r) => ({ value: r, label: clockLabel(r) }))]}
-                          onChange={(v) => editCh((c) => void (c.clock = (v || null) as ChannelConfig['clock']))}
                         />
                       </Field>
                       {cfg.channels.length > 1 && (
@@ -1682,268 +1458,23 @@ export function Outputs({ mode }: { mode: Mode }) {
                       );
                     })()}
 
-                  {selDest?.kind === 'sdi' &&
+                  {selDest?.kind === 'core' &&
                     (() => {
-                      const o = selDest.value as SdiOutput;
-                      const def = hw.sdi.outputs.find((d) => d.id === o.hardware);
+                      const o = selDest.value as CoreOutput;
+                      const cd = coreDestOf(o);
                       return (
                         <>
-                          <Field label={t('Name')}>
-                            <input value={o.name} onChange={(e) => editDest<SdiOutput>((d) => void (d.name = e.target.value))} />
+                          <Field label={t('Destination')}>
+                            <Dropdown value={o.destination} title={t('Destination')} options={coreOptions(coreDests.list ?? [], usedCore(o.id), o)} onChange={(v) => editDest<CoreOutput>((d) => void Object.assign(d, { destination: v, name: coreDests.list?.find((x) => x.id === v)?.name ?? d.name }))} />
+                            {coreDests.error && <span className="set-error">{t('Strata Core unreachable')}</span>}
                           </Field>
-                          {(() => {
-                            // A card, then one of its outputs still free (a keyer pair is one output).
-                            const pick = (d: SdiOutput, next: (typeof hw.sdi.outputs)[number]) => {
-                              const prev = hw.sdi.outputs.find((x) => x.id === d.hardware);
-                              if (!prev || d.name === prev.name) d.name = next.name;
-                              d.hardware = next.id;
-                              fillSdi(d, hw);
-                            };
-                            const free = (cardId: string) => hw.sdi.outputs.filter((d) => d.card === cardId && (d.id === o.hardware || !usedHw.has(d.id)));
-                            const cardId = def?.card ?? '';
-                            return (
-                              <>
-                                <Field label={t('Card')}>
-                                  <Dropdown
-                                    value={cardId}
-                                    title={t('Card')}
-                                    options={[
-                                      ...(def ? [] : [{ value: '', label: t('— choose —') }]),
-                                      ...hw.sdi.cards.map((c) => {
-                                        const full = !free(c.id).length && c.id !== cardId;
-                                        return { value: c.id, label: c.name, disabled: full, note: full ? t('no free output') : undefined };
-                                      }),
-                                    ]}
-                                    onChange={(v) => {
-                                      const next = free(v)[0];
-                                      if (next) editDest<SdiOutput>((d) => pick(d, next));
-                                    }}
-                                  />
-                                </Field>
-                                <Field label={t('Output')}>
-                                  <Dropdown
-                                    value={o.hardware ?? ''}
-                                    title={t('Output')}
-                                    options={[...(def ? [] : [{ value: '', label: t('— choose —') }]), ...(cardId ? free(cardId) : []).map((d) => ({ value: d.id, label: sdiPorts(d), note: modeLabel(d.mode) }))]}
-                                    onChange={(v) => {
-                                      const next = hw.sdi.outputs.find((x) => x.id === v);
-                                      if (next) editDest<SdiOutput>((d) => pick(d, next));
-                                    }}
-                                  />
-                                </Field>
-                              </>
-                            );
-                          })()}
-                          {def && (
-                            <dl className="oc-hw-sum">
-                              <dt>Desktop Video</dt>
-                              <dd>{t('device {n}', { n: o.device })}</dd>
-                              <dt>Genlock</dt>
-                              <dd>{def.genlock ? t('Yes') : t('No')}</dd>
-                            </dl>
-                          )}
-                          <button type="button" className="btn small oc-hw-edit" onClick={() => navigate('/system/hardware')}>
-                            <Cpu size={13} /> {t('Edit in Hardware')}
-                          </button>
-                        </>
-                      );
-                    })()}
-
-                  {selDest?.kind === 'st2110' &&
-                    (() => {
-                      const o = selDest.value as St2110Output;
-                      const enc = o.encoding ?? 'fillKey';
-                      const two = enc === 'fillKey';
-                      const flow = outFlows.find((f) => f.id === o.hardware);
-                      const sdp = (k: 'fill' | 'key') => `/api/channels/${encodeURIComponent(ch.id)}/outputs/${encodeURIComponent(o.id)}/${k}.sdp`;
-                      return (
-                        <>
-                          <Field label={t('Name')}>
-                            <input value={o.name} onChange={(e) => editDest<St2110Output>((d) => void (d.name = e.target.value))} />
-                          </Field>
-                          <Field label={t('ST 2110 flow')}>
-                            <Dropdown
-                              value={o.hardware ?? ''}
-                              title={t('ST 2110 flow')}
-                              options={[...(flow ? [] : [{ value: '', label: t('— choose —') }]), ...outFlows.map((f) => ({ value: f.id, label: f.name, note: f.id !== o.hardware && usedHw.has(f.id) ? t('in use') : f.fill }))]}
-                              onChange={(v) =>
-                                editDest<St2110Output>((d) => {
-                                  const prev = outFlows.find((x) => x.id === d.hardware);
-                                  const next = outFlows.find((x) => x.id === v);
-                                  if (prev && d.name === prev.name && next) d.name = next.name;
-                                  d.hardware = v;
-                                  fillSt2110(d, hw);
-                                })
-                              }
-                            />
-                          </Field>
-                          {flow && (
-                            <dl className="oc-hw-sum">
-                              <dt>{t('Encoding')}</dt>
-                              <dd>{t(ENCODINGS.find((x) => x.value === enc)?.label ?? enc)}</dd>
-                              <dt>{two ? tc('sdi', 'Fill') : t('Stream')}</dt>
-                              <dd>
-                                <code>{o.fill}</code>
-                              </dd>
-                              {two && (
-                                <>
-                                  <dt>{tc('sdi', 'Key')}</dt>
-                                  <dd>{o.key ? <code>{o.key}</code> : t('no key')}</dd>
-                                </>
-                              )}
-                              <dt>{t('Network interface')}</dt>
-                              <dd>{o.interface ?? t('System default')}</dd>
-                              <dt>TTL · PT</dt>
-                              <dd>
-                                {o.ttl} · {o.payloadType}
-                              </dd>
-                            </dl>
-                          )}
-                          <button type="button" className="btn small oc-hw-edit" onClick={() => navigate('/system/hardware#st2110')}>
-                            <Cpu size={13} /> {t('Edit in Hardware')}
-                          </button>
-                          <div className="set-field">
-                            <span className="set-label">SDP</span>
-                            {savedDest(o.id) ? (
-                              <span className="oc-sdp">
-                                <a href={sdp('fill')}>{two ? 'fill.sdp' : `${enc}.sdp`}</a>
-                                {two && o.key && <a href={sdp('key')}>key.sdp</a>}
-                              </span>
-                            ) : (
-                              <span className="muted small">{t('Apply to generate the SDP files.')}</span>
-                            )}
-                          </div>
-                        </>
-                      );
-                    })()}
-
-                  {selDest?.kind === 'ndi' &&
-                    (() => {
-                      const o = selDest.value as NdiOutput;
-                      const key = o.name.trim().toLowerCase();
-                      const taken = !!key && cfg.channels.some((x) => pictures(x).some((pp) => (pp.outputs.ndi ?? []).some((n) => n !== o && n.name.trim().toLowerCase() === key)));
-                      const nameErr = !key ? t('Name required') : taken ? t('Name already used') : '';
-                      return (
-                        <>
-                          <Field label={t('Source name')}>
-                            <input value={o.name} aria-invalid={!!nameErr} onChange={(e) => editDest<NdiOutput>((d) => void (d.name = e.target.value))} />
-                            {nameErr && <span className="set-error">{nameErr}</span>}
-                          </Field>
-                          <Field label={t('Groups')}>
-                            <input value={o.groups} placeholder="public" onChange={(e) => editDest<NdiOutput>((d) => void (d.groups = e.target.value))} />
-                          </Field>
-                          <label className="check">
-                            <input type="checkbox" checked={o.alpha} onChange={(e) => editDest<NdiOutput>((d) => void (d.alpha = e.target.checked))} />
-                            {t('Send the alpha channel')}
-                          </label>
-                          <Field label={t('NDI runtime (all NDI outputs)')}>
-                            <input value={cfg.ndiLibrary ?? ''} placeholder={info.os === 'macos' ? '/usr/local/lib/libndi.dylib' : info.os === 'windows' ? 'C:\\Program Files\\NDI\\…\\Processing.NDI.Lib.x64.dll' : '/usr/lib/libndi.so.6'} onChange={(e) => edit((c) => void (c.ndiLibrary = e.target.value))} />
-                          </Field>
-                        </>
-                      );
-                    })()}
-
-                  {selDest?.kind === 'stream' &&
-                    (() => {
-                      const o = selDest.value as StreamOutput;
-                      const proto = PROTOCOLS.find((p) => p.value === o.protocol) ?? PROTOCOLS[0];
-                      const hls = hlsUrl(ch.id, selDest.picture, o.id);
-                      const setProtocol = (p: StreamProtocol) =>
-                        editDest<StreamOutput>((d) => {
-                          if (d.protocol === p) return;
-                          // Keep the port when going from SRT to UDP and back; else start again.
-                          const port = /:(\d+)(?:[/?]|$)/.exec(d.url)?.[1];
-                          d.protocol = p;
-                          d.url = p === 'srt' ? `srt://0.0.0.0:${port ?? 9000}` : p === 'udp' ? `udp://239.1.1.1:${port ?? 5000}` : '';
-                          d.listen = p === 'srt';
-                          if (p === 'rtmp') d.audio = true;
-                        });
-                      return (
-                        <>
-                          <Field label={t('Name')}>
-                            <input value={o.name} onChange={(e) => editDest<StreamOutput>((d) => void (d.name = e.target.value))} />
-                          </Field>
-                          <Group label={t('Protocol')}>
-                            <div className="seg vs-seg">
-                              {PROTOCOLS.map((p) => (
-                                <button key={p.value} type="button" className={o.protocol === p.value ? 'on' : ''} onClick={() => setProtocol(p.value)}>
-                                  {p.label}
-                                </button>
-                              ))}
-                            </div>
-                          </Group>
-                          {o.protocol === 'srt' && (
-                            <Group label={t('Mode')}>
-                              <div className="seg vs-seg">
-                                {SRT_MODES.map((m) => (
-                                  <button
-                                    key={m.label}
-                                    type="button"
-                                    className={!!o.listen === m.listen ? 'on' : ''}
-                                    onClick={() =>
-                                      editDest<StreamOutput>((d) => {
-                                        if (!!d.listen === m.listen) return;
-                                        // An address still the default of the other mode follows.
-                                        const port = /:(\d+)(?:[/?]|$)/.exec(d.url)?.[1] ?? '9000';
-                                        const def = (listen: boolean) => (listen ? `srt://0.0.0.0:${port}` : `srt://host:${port}`);
-                                        const was = !d.url.trim() || d.url === def(!!d.listen);
-                                        d.listen = m.listen;
-                                        if (was) d.url = def(m.listen);
-                                      })
-                                    }
-                                  >
-                                    {t(m.label)}
-                                  </button>
-                                ))}
-                              </div>
-                            </Group>
-                          )}
-                          {o.protocol === 'hls' ? (
+                          {cd?.alpha === true && (
                             <div className="set-field">
-                              <span className="set-label">{t('Playback address')}</span>
-                              <div className="oc-link">
-                                <code title={hls}>{hls}</code>
-                                <button className="icon-btn" title={t('Copy')} onClick={() => void copy(hls)}>
-                                  {copied === hls ? <Check size={14} /> : <Copy size={14} />}
-                                </button>
-                              </div>
+                              <span className="ux3-row">
+                                <OnSwitch on={o.key !== false} onChange={(v) => editDest<CoreOutput>((d) => void (d.key = v))} label={tc('sdi', 'Key')} />
+                              </span>
                             </div>
-                          ) : (
-                            <Field label={t('Address')}>
-                              <input value={o.url} placeholder={o.protocol === 'srt' && o.listen ? 'srt://0.0.0.0:9000' : proto.placeholder} spellCheck={false} onChange={(e) => editDest<StreamOutput>((d) => void (d.url = e.target.value))} />
-                            </Field>
                           )}
-                          <div className="oc-pair">
-                            <Group label={t('Bit rate (kbit/s)')}>
-                              <NumberField value={o.bitrate} min={100} max={100000} step={500} onChange={(v) => editDest<StreamOutput>((d) => void (v > 0 && (d.bitrate = Math.round(v))))} />
-                            </Group>
-                            <Field label={t('Codec')}>
-                              <Dropdown
-                                value={o.codec}
-                                title={t('Codec')}
-                                options={[
-                                  { value: 'h264', label: 'H.264' },
-                                  { value: 'hevc', label: 'HEVC' },
-                                ]}
-                                onChange={(v) => editDest<StreamOutput>((d) => void (d.codec = v))}
-                              />
-                            </Field>
-                          </div>
-                          <Group label={t('Background colour')}>
-                            <span className="vs-color">
-                              <HexColorField value={hexColor(o.background)} onChange={(c) => editDest<StreamOutput>((d) => void (d.background = c))} />
-                            </span>
-                          </Group>
-                          <label className="check">
-                            <input type="checkbox" checked={o.audio} onChange={(e) => editDest<StreamOutput>((d) => void (d.audio = e.target.checked))} />
-                            {t('Audio track (silent stereo)')}
-                          </label>
-                          {o.protocol === 'rtmp' && !o.audio && note(t('Most RTMP platforms (YouTube, Facebook, Twitch) refuse a stream without audio.'))}
-                          <div className="set-field">
-                            <span className="ux3-row">
-                              <OnSwitch on={!!o.hwEncode} onChange={(v) => editDest<StreamOutput>((d) => void (d.hwEncode = v))} label={t('Hardware encoding (GPU)')} />
-                            </span>
-                          </div>
                         </>
                       );
                     })()}
@@ -1954,31 +1485,6 @@ export function Outputs({ mode }: { mode: Mode }) {
                       {destStatus(selDest).text}
                     </div>
                   )}
-                  {selDest &&
-                    selDest.kind !== 'html5' &&
-                    chMetrics &&
-                    (() => {
-                      const o = outMetrics(selDest.value.id);
-                      if (!o) return null;
-                      return (
-                        <div className="vs-perf">
-                          <div>
-                            <small>FPS</small>
-                            <strong className={`tone-${o.ok ? fpsTone(o.fps, chMetrics.rate) : 'bad'}`}>
-                              {fpsText(o.fps)} / {fpsText(chMetrics.rate)}
-                            </strong>
-                          </div>
-                          <div>
-                            <small>{t('Dropped (10 s)')}</small>
-                            <strong className={o.dropped ? 'tone-warn' : ''}>{num(o.dropped)}</strong>
-                          </div>
-                          <div>
-                            <small>CPU</small>
-                            <strong>{corePct(o.cpu)}</strong>
-                          </div>
-                        </div>
-                      );
-                    })()}
                   {selDest && isOn(selDest) && selDest.picture && status[ch.id]?.[selDest.value.id]?.detail && status[ch.id][selDest.value.id].detail !== destStatus(selDest).text && (
                     <details className="oc-detail">
                       <summary>{t('Details')}</summary>
@@ -1991,6 +1497,8 @@ export function Outputs({ mode }: { mode: Mode }) {
           )}
         </div>
       )}
+
+      {coreModal && <CoreDestModal dests={coreDests} used={usedCore()} onClose={() => setCoreModal(null)} onSave={saveCore} />}
 
       {slatePick !== null && ch && (
         <AssetLibrary
@@ -2019,47 +1527,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   );
 }
 
-function destTitle(d: Dest): string {
-  switch (d.kind) {
-    case 'html5':
-      return (d.value as Html5Output).name || t('Web page');
-    case 'st2110':
-      return d.value.name;
-    default:
-      return d.value.name;
-  }
-}
-
-function destSub(d: Dest, ch: ChannelConfig, hw: HardwareConfig): string {
-  switch (d.kind) {
-    case 'html5': {
-      const o = d.value as Html5Output;
-      const bg = BACKGROUNDS.find((b) => b.value === o.background);
-      return `/output/${o.path ?? ''}\n${bg ? t(bg.label) : o.background}`;
-    }
-    case 'sdi': {
-      const o = d.value as SdiOutput;
-      const def = hw.sdi.outputs.find((x) => x.id === o.hardware);
-      const where = def ? sdiOutputLabel(hw, def) : `DeckLink #${o.device}`;
-      return `${where}\n${o.fillOnly ? t('Fill only') : o.externalKey ? 'Fill + Key' : t('Internal keyer')}${o.genlock ? ' · genlock' : ''}`;
-    }
-    case 'st2110': {
-      const o = d.value as St2110Output;
-      const enc = o.encoding ?? 'fillKey';
-      return enc === 'fillKey' ? `${o.fill}\n${o.key ? `key ${o.key}` : t('no key')}` : `${enc === 'rgba' ? 'RGBA' : 'YCbCrA'}\n${o.fill}`;
-    }
-    case 'ndi': {
-      const o = d.value as NdiOutput;
-      return `${o.groups || 'public'}\n${o.alpha ? t('with alpha') : t('no alpha')}`;
-    }
-    case 'stream': {
-      const o = d.value as StreamOutput;
-      const where = o.protocol === 'hls' ? `/hls/${ch.id}/${d.picture}/${o.id}/` : o.url || '—';
-      return `${where}\n${o.codec === 'hevc' ? 'HEVC' : 'H.264'}${o.hwEncode ? ' GPU' : ''} · ${bitrateLabel(o.bitrate)}${o.audio ? '' : ` · ${t('no audio')}`}`;
-    }
-  }
-}
-
 /** "16:9", "9:16"; "1.85:1" for the others. */
 function ratioOf(w: number, h: number): string {
   const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
@@ -2068,7 +1535,69 @@ function ratioOf(w: number, h: number): string {
   return a <= 32 && b <= 32 ? `${a}:${b}` : `${(w / h).toFixed(2)}:1`;
 }
 
-const bitrateLabel = (kbps: number) => (kbps >= 1000 ? `${+(kbps / 1000).toFixed(1)} Mbit/s` : `${kbps} kbit/s`);
+
+/** The destinations of the Core as options, by kind; those another output sends to are taken. */
+function coreOptions(list: CoreDestination[], used: Set<string>, current?: CoreOutput) {
+  const known = !current || list.some((d) => d.id === current.destination);
+  return [
+    ...(!current ? [{ value: '', label: t('— choose —') }] : []),
+    ...(!known && current ? [{ value: current.destination, label: current.name || current.destination, note: t('Not in the Core') }] : []),
+    ...list.map((d) => ({ value: d.id, label: d.name, group: coreKindLabel(d.kind), note: used.has(d.id) ? t('in use') : d.url || undefined, disabled: used.has(d.id) && d.id !== current?.destination })),
+  ];
+}
+
+/** A new destination of the Core: which one, its key, on or off. */
+function CoreDestModal({ dests, used, onClose, onSave }: { dests: CoreList<CoreDestination>; used: Set<string>; onClose: () => void; onSave: (v: Omit<CoreOutput, 'id'>) => void }) {
+  const [destination, setDestination] = useState('');
+  const [key, setKey] = useState(true);
+  const [enabled, setEnabled] = useState(true);
+  const d = dests.list?.find((x) => x.id === destination);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && (e.preventDefault(), onClose());
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onClose]);
+  return createPortal(
+    <div className="modal-back" onPointerDown={onClose}>
+      <div className="modal wide oc-core-modal" role="dialog" aria-label={t('Core destination')} onPointerDown={(e) => e.stopPropagation()}>
+        <header>
+          <h2>{t('Core destination')}</h2>
+          <button type="button" className="icon-btn ghost" title={t('Refresh')} onClick={dests.reload}>
+            <RefreshCw size={14} />
+          </button>
+        </header>
+        {dests.error && (
+          <div className="oc-state warn">
+            <span className="oc-dot warn" />
+            <span className="grow" title={dests.error}>
+              {t('Strata Core unreachable')}
+            </span>
+          </div>
+        )}
+        <Field label={t('Destination')}>
+          <Dropdown value={destination} title={t('Destination')} options={coreOptions(dests.list ?? [], used)} onChange={setDestination} />
+        </Field>
+        {d?.alpha === true && (
+          <div className="set-field">
+            <OnSwitch on={key} onChange={setKey} label={tc('sdi', 'Key')} />
+          </div>
+        )}
+        <div className="set-field">
+          <OnSwitch on={enabled} onChange={setEnabled} label={t('Enabled')} />
+        </div>
+        <footer>
+          <button type="button" className="btn" onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="button" className="btn primary" disabled={!d} onClick={() => d && onSave({ destination: d.id, name: d.name, key: d.alpha === true ? key : false, enabled })}>
+            {t('Add')}
+          </button>
+        </footer>
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -2087,9 +1616,4 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
       {children}
     </div>
   );
-}
-
-/** The notes of the inspector, as one "i" after its title. */
-function Notes({ list }: { list: string[] }) {
-  return list.length ? <InfoTip text={list.join('\n\n')} /> : null;
 }

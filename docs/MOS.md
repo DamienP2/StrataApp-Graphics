@@ -16,8 +16,8 @@ Strata est un **MOS device** (MOS 2.8.5). Il fonctionne avec Saga (Fonn Group), 
    - **État renvoyé à la rédaction** : adresse du système de rédaction et son port haut (10541 par défaut). Strata y envoie l'état de chaque habillage (voir plus bas). Vide : rien n'est envoyé.
 
    Enregistrer : le moteur redémarre et les ports s'ouvrent. L'état (*Listening* ou *Connected*) et le nombre de connexions s'affichent en haut de la page ; *Running orders* liste les conducteurs reçus.
-2. **Utilisateurs** : créer un compte `saga-plugin` de rôle **Operator**, limité aux projets des émissions concernées, puis une **clé d'API** pour ce compte (onglet **API** → *API keys*, en la faisant agir en tant que ce compte).
-3. Le pare-feu du serveur doit autoriser les ports 10540-10541 et 8080 depuis le réseau de la rédaction.
+2. **Clé d'API** : dans **Automatisation › Clés d'API**, créer une clé `saga-plugin` de rôle **Operator**.
+3. Le pare-feu du serveur doit autoriser les ports 10540-10541 et l'adresse de Graphics dans Strata Core depuis le réseau de la rédaction.
 
 ## 2. Côté Saga (Fonn Group)
 
@@ -31,7 +31,7 @@ Strata est un **MOS device** (MOS 2.8.5). Il fonctionne avec Saga (Fonn Group), 
    - encodage UCS-2 (UTF-16), standard MOS. Strata accepte aussi l'UTF-8.
 2. **Déclarer le plugin HTML5** de ce MOS device :
    ```
-   http://<serveur-strata>:8080/mos/plugin?key=pcg_…
+   <adresse de Graphics dans Strata Core>/mos/plugin?key=pcg_…
    ```
    La clé est celle du compte `saga-plugin`. Le plugin communique avec Saga par `postMessage` (`<ncsItem>`, MOS 2.8.5) et accepte aussi le **glisser-déposer** de l'élément dans le texte du sujet.
 3. Activer l'envoi des conducteurs (MOS « running order ») vers ce device pour les émissions concernées.

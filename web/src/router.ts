@@ -10,7 +10,7 @@ export type Route =
   | { page: 'inputs' }
   | { page: 'tracking' }
   | { page: 'data' }
-  /** Administration and supervision, one page: `section` (empty: the first one this user has). */
+  /** Automation (as-run log, stations, API keys, MOS), one page: `section` (empty: the first one this user has). */
   | { page: 'system'; section: SystemSection | '' }
   /** Your keyboard shortcuts. */
   | { page: 'shortcuts' }
@@ -34,13 +34,10 @@ export type Route =
 const SUBS: ProjectPage[] = ['designer', 'operator', 'social', 'data', 'media', 'builder'];
 
 /** The sections of the System page. */
-export const SYSTEM_SECTIONS = ['performance', 'health', 'asrun', 'users', 'stations', 'keys', 'security', 'hardware', 'network', 'time', 'mos', 'api', 'general', 'updates', 'maintenance'] as const;
+export const SYSTEM_SECTIONS = ['asrun', 'stations', 'keys', 'mos', 'api'] as const;
 export type SystemSection = (typeof SYSTEM_SECTIONS)[number];
 
 const system = (section: string): Route => ({ page: 'system', section: (SYSTEM_SECTIONS as readonly string[]).includes(section) ? (section as SystemSection) : '' });
-
-/** Settings' sections before the System page (`/settings#network`…). */
-const OLD_SETTINGS: Record<string, SystemSection> = { general: 'general', network: 'network', time: 'time', sync: 'time', security: 'security', stations: 'stations', updates: 'updates', system: 'maintenance' };
 
 /** The path of a System section. */
 export const systemPath = (section: SystemSection) => `/system/${section}`;
@@ -66,15 +63,6 @@ export function parseRoute(path = location.pathname): Route {
       return { page: 'shortcuts' };
     case 'learn':
       return { page: 'learn' };
-    // Before the System page.
-    case 'settings': {
-      const h = location.hash.slice(1);
-      return h === 'shortcuts' ? { page: 'shortcuts' } : system(OLD_SETTINGS[h] ?? 'general');
-    }
-    case 'users':
-    case 'hardware':
-    case 'performance':
-    case 'health':
     case 'asrun':
       return system(first);
     case 'api-docs':

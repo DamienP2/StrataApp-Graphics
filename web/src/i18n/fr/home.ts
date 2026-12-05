@@ -807,4 +807,8 @@ export const home: Record<string, string> = {
   'Integrations': 'Intégrations',
   'API and Bitfocus': 'API et Bitfocus',
   'Maintenance': 'Maintenance',
+  'Open Strata Graphics from Strata Core': 'Ouvrez Strata Graphics depuis Strata Core',
+  'Automation': 'Automatisation',
+  'Settings (in Strata Core)': 'Réglages (dans Strata Core)',
+  'Server time': 'Heure du serveur',
 };

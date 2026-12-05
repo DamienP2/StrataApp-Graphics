@@ -290,8 +290,8 @@ struct AuthState {
     /// The server's name, as the Core says.
     server_name: String,
     public_outputs: bool,
-    /// Shown inside the Core (its top bar already names the server).
-    cockpit: bool,
+    /// The Core's address as the browser sees it (back, sign out).
+    cockpit: Option<String>,
     /// The server's time zone, for the clock of the top bar.
     timezone: String,
 }
@@ -309,7 +309,10 @@ async fn auth_state(
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| s.config.load().name.clone()),
         public_outputs: s.config.load().public_outputs,
-        cockpit: headers.contains_key("x-strata-cockpit"),
+        cockpit: headers
+            .get("x-strata-cockpit")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string),
         timezone: server_timezone(&s),
     })
 }

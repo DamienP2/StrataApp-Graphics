@@ -7,13 +7,13 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.28, <1"
+core = ">=0.5.92, <1"
 
 [run]
 command = "bin/strata-graphics"
 
 [relay]
-public = ["/output/", "/static/", "/assets/", "/fonts/", "/api/fonts/file/", "/api/qr"]
+public = ["/output/", "/static/", "/assets/", "/fonts/", "/api/fonts/file/", "/api/qr", "/api/v1/", "/api/social/hook/"]
 
 [outputs]
 name = "Sorties"

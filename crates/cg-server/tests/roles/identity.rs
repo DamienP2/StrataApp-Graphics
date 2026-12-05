@@ -40,7 +40,7 @@ fn the_core_says_who_comes_in() {
         (st["user"]["lang"].clone(), st["user"]["theme"].clone()),
         (json!("fr"), json!("light"))
     );
-    assert_eq!(st["cockpit"], false);
+    assert!(st["cockpit"].is_null());
 
     // An admin of the servers is an admin of Graphics, whatever the rights.
     let mut boss = Person::new("u-boss", "boss", "Boss", &[]);
@@ -50,12 +50,12 @@ fn the_core_says_who_comes_in() {
     boss.get("/api/stations").expect(200, "a Core admin");
     assert!(boss.get_json("/api/system")["config"].is_object());
 
-    // The Core's cockpit says so.
+    // The Core gives its address.
     let r = w
         .viewer
-        .try_request("GET", "/api/auth/state", None, &[("X-Strata-Cockpit", "1")])
+        .try_request("GET", "/api/auth/state", None, &[("X-Strata-Cockpit", "https://core.example/")])
         .unwrap();
-    assert_eq!(r.json()["cockpit"], true);
+    assert_eq!(r.json()["cockpit"], "https://core.example/");
 }
 
 #[test]

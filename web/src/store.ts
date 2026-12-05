@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { receiveCameras, type TimedSample } from './engine/tracking';
-import { lang, pickedByHand, setLang, t } from './i18n';
+import { setLang, t } from './i18n';
 import { setTheme } from './theme';
 import { create } from 'zustand';
 import { useData } from './data/dataStore';
@@ -59,10 +59,22 @@ export interface AuthState {
   user: User | null;
   serverName: string;
   publicOutputs: boolean;
-  /** The SSO button's name, when SSO is on. */
-  sso?: string | null;
-  /** Who may sign in with a password while SSO is on. */
-  localAccounts?: 'none' | 'adminOnly' | 'all';
+  /** Strata Core as the browser sees it (back, sign out); none outside the Core. */
+  cockpit?: string | null;
+  timezone?: string;
+}
+
+/** The Core's address, with `?logout=1` (the Core closes its session) or as it is. */
+export function cockpitUrl(logout = false): string {
+  const base = useApp.getState().auth?.cockpit || '/';
+  if (!logout) return base;
+  try {
+    const u = new URL(base, location.href);
+    u.searchParams.set('logout', '1');
+    return u.toString();
+  } catch {
+    return base;
+  }
 }
 
 /** Channel state plus when it arrived, to extrapolate widget time. */
@@ -104,9 +116,6 @@ interface AppStore {
   zoneLocks: Record<string, ZoneLock[]>;
 
   init: () => Promise<void>;
-  login: (username: string, password: string) => Promise<void>;
-  setup: (username: string, password: string, displayName: string) => Promise<void>;
-  logout: () => Promise<void>;
   connect: (outputChannel?: string) => void;
   openProject: (id: string | null) => Promise<void>;
   selectChannel: (id: string | null) => void;
@@ -229,7 +238,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     body: body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body),
   });
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
-    // Session expired: back to the login page.
+    // No one said by the Core any more.
     const a = useApp.getState().auth;
     if (a?.user) useApp.setState({ auth: { ...a, user: null } });
   }
@@ -283,29 +292,6 @@ export const useApp = create<AppStore>((set, get) => {
         get().toast(t('Cannot reach the server: {error}', { error: errText(e) }), 'error');
         setTimeout(() => get().init(), 2000);
       }
-    },
-
-    async login(username, password) {
-      const r = await api<{ user: User }>('POST', '/api/auth/login', { username, password });
-      // A language picked on the login page becomes the user's.
-      if (pickedByHand() && r.user.lang !== lang()) {
-        r.user.lang = lang();
-        void api('PUT', '/api/me/lang', { lang: r.user.lang }).catch(() => {});
-      } else setLang(r.user.lang);
-      setTheme(r.user.theme || 'dark');
-      set({ auth: { ...get().auth!, user: r.user }, elsewhere: false });
-      socket?.close();
-    },
-
-    async setup(username, password, displayName) {
-      const r = await api<{ user: User }>('POST', '/api/auth/setup', { username, password, displayName });
-      set({ auth: { ...get().auth!, needsSetup: false, user: r.user } });
-    },
-
-    async logout() {
-      await api('POST', '/api/auth/logout').catch(() => {});
-      socket?.close();
-      set({ auth: { ...get().auth!, user: null }, full: {}, projects: [], channels: [], live: {}, ...select(null, {}) });
     },
 
     connect(outputChannel) {
