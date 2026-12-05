@@ -11,7 +11,6 @@ import { navigate, parseRoute, projectPath, type ProjectPage, type Route } from 
 import { can, cockpitUrl, useApp } from './store';
 import { StatusPill } from './ui/StatusPill';
 import { UserMenu } from './ui/UserMenu';
-import { NavGroup, type NavEntry } from './ui/NavMenu';
 import { ShortcutsOverlay } from './operator/ShortcutsOverlay';
 import { loadDisplayPrefs, useDisplayPrefs } from './displayPrefs';
 import { HelpButton, TrainingBar } from './learn/Topbar';
@@ -165,35 +164,71 @@ function Toasts({ quiet }: { quiet: boolean }) {
   );
 }
 
-/** The main pages' tabs (the home pages, and the Widget Builder's editor). */
-function MainTabs({ current }: { current: Route['page'] }) {
-  const user = useApp((s) => s.auth?.user);
-  const tab = (page: Route['page'], path: string, icon: React.ReactNode, label: string) => (
-    <button className={current === page ? 'on' : ''} aria-current={current === page ? 'page' : undefined} onClick={() => navigate(path)}>
-      {icon} <span className="tab-label">{label}</span>
+/** A page in the rail on the left: its icon, its name in the tooltip (as in the other Strata plugins). */
+function RailTab({ on, icon, label, onClick }: { on: boolean; icon: React.ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button type="button" className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} aria-label={label} data-tip={label} onClick={onClick}>
+      {icon}
     </button>
   );
-  const entry = (id: Route['page'], path: string, icon: React.ReactNode, label: string): NavEntry => ({ id, path, icon, label });
-  const admin = can.admin(user);
-  const broadcast = admin ? [entry('outputs', '/outputs', <MonitorPlay size={14} />, t('Output streams')), entry('inputs', '/inputs', <ArrowRightToLine size={14} />, t('Video inputs')), entry('tracking', '/tracking', <Crosshair size={14} />, tc('page', 'Camera tracking'))] : [];
+}
+
+/** At the bottom of the rail, for the admins: the settings of Graphics, in Strata Core. */
+function CoreGear() {
+  const user = useApp((s) => s.auth?.user);
+  if (!can.admin(user)) return null;
   return (
-    <div className="tabs home-tabs ux1-home-tabs">
-      {tab('projects', '/projects', <FolderOpen size={14} />, t('Projects'))}
-      {can.design(user) && tab('widgets', '/widgets', <Blocks size={14} />, t('Widget Builder'))}
-      {tab('media', '/media', <LibraryIcon size={14} />, t('Library'))}
-      {can.design(user) && tab('data', '/data', <Database size={14} />, t('Data'))}
-      <NavGroup icon={<Radio size={14} />} label={tc('menu', 'Broadcast')} entries={broadcast} current={current} />
-      <button className={current === 'system' ? 'on' : ''} aria-current={current === 'system' ? 'page' : undefined} onClick={() => navigate('/system')}>
-        <Workflow size={14} /> <span className="tab-label">{t('Automation')}</span>
+    <>
+      <span className="gx-rail-sep" />
+      <button type="button" className="gx-rail-out" aria-label={t('Settings (in Strata Core)')} data-tip={t('Settings (in Strata Core)')} onClick={() => (location.href = coreSettingsUrl())}>
+        <Settings size={18} />
+        <ArrowUpRight size={10} className="gx-out" />
       </button>
-      {admin && (
-        <button className="core-settings" title={t('Settings (in Strata Core)')} aria-label={t('Settings (in Strata Core)')} onClick={() => (location.href = coreSettingsUrl())}>
-          <Settings size={14} />
-          <ArrowUpRight size={10} />
-        </button>
-      )}
-    </div>
+    </>
   );
+}
+
+/** The main pages, in the rail (the home pages, and the Widget Builder's editor). */
+function MainRail({ current }: { current: Route['page'] }) {
+  const user = useApp((s) => s.auth?.user);
+  const tab = (page: Route['page'], path: string, Icon: typeof FolderOpen, label: string) => <RailTab on={current === page} icon={<Icon size={19} />} label={label} onClick={() => navigate(path)} />;
+  return (
+    <aside className="gx-rail" aria-label="Pages">
+      {tab('projects', '/projects', FolderOpen, t('Projects'))}
+      {can.design(user) && tab('widgets', '/widgets', Blocks, t('Widget Builder'))}
+      {tab('media', '/media', LibraryIcon, t('Library'))}
+      {can.design(user) && tab('data', '/data', Database, t('Data'))}
+      {can.admin(user) && (
+        <>
+          <span className="gx-rail-sep" />
+          {tab('outputs', '/outputs', MonitorPlay, t('Output streams'))}
+          {tab('inputs', '/inputs', ArrowRightToLine, t('Video inputs'))}
+          {tab('tracking', '/tracking', Crosshair, tc('page', 'Camera tracking'))}
+        </>
+      )}
+      <span className="gx-rail-sep" />
+      {tab('system', '/system', Workflow, t('Automation'))}
+      <span className="spacer" />
+      <CoreGear />
+    </aside>
+  );
+}
+
+/** The page's name, in the middle of the top bar. */
+function homeTitle(page: Route['page']): string {
+  switch (page) {
+    case 'projects': return t('Projects');
+    case 'widgets': return t('Widget Builder');
+    case 'media': return t('Library');
+    case 'data': return t('Data');
+    case 'outputs': return t('Output streams');
+    case 'inputs': return t('Video inputs');
+    case 'tracking': return tc('page', 'Camera tracking');
+    case 'system': return t('Automation');
+    case 'shortcuts': return t('Keyboard shortcuts');
+    case 'learn': return t('Learn');
+    default: return '';
+  }
 }
 
 /** Projects, library, data, automation. A project opens in its own browser tab. */
@@ -209,14 +244,16 @@ function Home({ route }: { route: Extract<Route, { page: 'projects' | 'media' | 
     <>
       <nav className="topbar">
         <Brand />
-        <MainTabs current={route.page} />
+        <div className="gx-title">{homeTitle(route.page)}</div>
         <div className="spacer" />
         <TrainingBar />
         <StatusPill />
         <HelpButton on={route.page === 'learn'} />
         <UserMenu named />
       </nav>
-      <div className="content">
+      <div className="gx-body">
+        <MainRail current={route.page} />
+        <div className="content">
         <Suspense fallback={pageLoading()}>
           {route.page === 'projects' && <Projects />}
           {route.page === 'media' && <MediaLibrary />}
@@ -227,6 +264,7 @@ function Home({ route }: { route: Extract<Route, { page: 'projects' | 'media' | 
           {route.page === 'shortcuts' && <ShortcutsScreen />}
           {route.page === 'learn' && <LearnPage />}
         </Suspense>
+        </div>
       </div>
     </>
   );
@@ -282,12 +320,8 @@ function ProjectShell({ route }: { route: Extract<Route, { page: 'project' }> })
     useApp.getState().selectChannel(operated.id);
   }, [operated?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const tab = (s: ProjectPage, icon: React.ReactNode, label: string) =>
-    allowed(s) && (
-      <button className={sub === s ? 'on' : ''} title={label} onClick={() => navigate(projectPath(projectId, s, s === 'operator' ? operated?.id : null))}>
-        {icon} <span className="tab-label">{label}</span>
-      </button>
-    );
+  const tab = (s: ProjectPage, Icon: typeof PenTool, label: string) =>
+    allowed(s) && <RailTab on={sub === s} icon={<Icon size={19} />} label={label} onClick={() => navigate(projectPath(projectId, s, s === 'operator' ? operated?.id : null))} />;
   const ready = project && project.id === projectId;
   const projectName = host ? t('Shared widgets') : (summary?.name ?? project?.name ?? '…');
 
@@ -312,7 +346,7 @@ function ProjectShell({ route }: { route: Extract<Route, { page: 'project' }> })
       <>
         <nav className="topbar">
           <Brand />
-          <MainTabs current="widgets" />
+          <div className="gx-title">{t('Widget Builder')}</div>
           <div className="spacer" />
           <div id="topbar-slot" className="topbar-slot" />
           <TrainingBar />
@@ -320,8 +354,11 @@ function ProjectShell({ route }: { route: Extract<Route, { page: 'project' }> })
           <HelpButton />
           <UserMenu />
         </nav>
-        <div className="content">
-          <Suspense fallback={pageLoading()}>{page}</Suspense>
+        <div className="gx-body">
+          <MainRail current="widgets" />
+          <div className="content">
+            <Suspense fallback={pageLoading()}>{page}</Suspense>
+          </div>
         </div>
       </>
     );
@@ -330,20 +367,9 @@ function ProjectShell({ route }: { route: Extract<Route, { page: 'project' }> })
     <>
       <nav className="topbar">
         <Brand />
-        <span className="topbar-sep" aria-hidden />
-        <span className="project-title" title={summary?.description ? `${projectName}\n${summary.description}` : projectName}>
-          <small>{host ? t('Library') : t('Project')}</small>
-          <span>{projectName}</span>
-        </span>
-        {!host && (
-          <div className="tabs project-tabs">
-            {tab('designer', <PenTool size={14} />, t('Designer'))}
-            {tab('operator', <Radio size={14} />, t('Operator'))}
-            {tab('social', <MessagesSquare size={14} />, t('Social'))}
-            {tab('data', <Database size={14} />, t('Data'))}
-            {tab('media', <LibraryIcon size={14} />, t('Library'))}
-          </div>
-        )}
+        <div className="gx-title" title={summary?.description ? `${projectName}\n${summary.description}` : projectName}>
+          {projectName}
+        </div>
         <div className="spacer" />
         {/* Filled by the page (the Designer's undo, redo and history). */}
         <div id="topbar-slot" className="topbar-slot" />
@@ -353,8 +379,25 @@ function ProjectShell({ route }: { route: Extract<Route, { page: 'project' }> })
         <HelpButton />
         <UserMenu />
       </nav>
-      <div className="content">
-        <Suspense fallback={pageLoading()}>{page}</Suspense>
+      <div className="gx-body">
+        <aside className="gx-rail" aria-label="Pages">
+          <RailTab on={false} icon={<FolderOpen size={19} />} label={t('Projects')} onClick={() => navigate('/projects')} />
+          {!host && (
+            <>
+              <span className="gx-rail-sep" />
+              {tab('designer', PenTool, t('Designer'))}
+              {tab('operator', Radio, t('Operator'))}
+              {tab('social', MessagesSquare, t('Social'))}
+              {tab('data', Database, t('Data'))}
+              {tab('media', LibraryIcon, t('Library'))}
+            </>
+          )}
+          <span className="spacer" />
+          <CoreGear />
+        </aside>
+        <div className="content">
+          <Suspense fallback={pageLoading()}>{page}</Suspense>
+        </div>
       </div>
     </>
   );

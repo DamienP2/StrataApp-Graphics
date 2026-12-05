@@ -40,6 +40,9 @@ export function shown(sel: string): HTMLElement | null {
   return null;
 }
 /** An element whose text contains `text`. */
+/** A page of the rail on the left, by its name. */
+export const railItem = (label: string): HTMLElement | null => document.querySelector<HTMLElement>(`.gx-rail button[aria-label="${CSS.escape(label)}"]`);
+
 export function withText(sel: string, text: string | RegExp): HTMLElement | null {
   for (const el of document.querySelectorAll<HTMLElement>(sel)) {
     const s = el.textContent ?? '';

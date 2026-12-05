@@ -1,9 +1,9 @@
 import type { Lesson } from '../../types';
 import { t } from '../../../i18n';
-import { onPage, shown, withText } from '../../probe';
+import { onPage, railItem, shown } from '../../probe';
 
-/** A button of the main menu, by its label. */
-const menu = (label: string) => withText('.home-tabs > button, .ux1-navgroup > button', label);
+/** A page of the rail, by its name. */
+const menu = railItem;
 
 /** admin › start. */
 export const lessons: Lesson[] = [
@@ -20,18 +20,13 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: 'Cliquez Diffusion : sorties, entrées, tracking.', en: 'Click Broadcast: outputs, inputs, tracking.' },
-        at: '.ux1-navgroup > button',
-        done: () => !!shown('.ux1-navmenu'),
-      },
-      {
         say: { fr: 'Sorties, entrées, caméras. Cliquez Flux sorties.', en: 'Outputs, inputs, cameras. Click Output streams.' },
-        at: '.ux1-navmenu',
+        at: () => menu(t('Output streams')),
         done: () => onPage(/^\/outputs/),
       },
       {
-        say: { fr: 'Système : utilisateurs, matériel, réglages. Cliquez-le.', en: 'System: users, hardware, settings. Click it.' },
-        at: () => menu(t('System')),
+        say: { fr: 'Automatisation : clés d’API, postes. Cliquez-la.', en: 'Automation: API keys, stations. Click it.' },
+        at: () => menu(t('Automation')),
         done: () => onPage(/^\/system/),
       },
       {

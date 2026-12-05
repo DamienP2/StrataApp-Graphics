@@ -1,6 +1,7 @@
 import type { Lesson } from './types';
 import { addLesson } from './store';
-import { layers, onAir, path, template, withText } from './probe';
+import { t } from '../i18n';
+import { layers, onAir, path, railItem, template, withText } from './probe';
 
 /*
  * An example's tour: made for the example, on a training copy of it. In the
@@ -37,7 +38,7 @@ export function designerTour(example: string, name: string): Lesson {
       },
       {
         say: { fr: 'Essayez-le : ouvrez l’Opérateur.', en: 'Try it: open the Operator.' },
-        at: '.project-tabs button:nth-child(2)',
+        at: () => railItem(t('Operator')),
         done: () => /\/operator/.test(path()),
       },
       {

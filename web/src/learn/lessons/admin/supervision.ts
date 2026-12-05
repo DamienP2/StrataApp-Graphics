@@ -1,6 +1,6 @@
 import type { Lesson } from '../../types';
 import { t } from '../../../i18n';
-import { onPage, shown, withText } from '../../probe';
+import { onPage, railItem, shown, withText } from '../../probe';
 
 /** Unsaved changes on the page (its bar « Discard / Save »). */
 const dirty = () => !!shown('.save-bar.show');
@@ -191,7 +191,7 @@ export const lessons: Lesson[] = [
       },
       {
         say: { fr: 'Un projet seul : cliquez Projets.', en: 'One project alone: click Projects.' },
-        at: () => withText('.home-tabs > button', t('Projects')),
+        at: () => railItem(t('Projects')),
         done: () => onPage(/^\/projects/),
       },
       {

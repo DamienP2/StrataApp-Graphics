@@ -1,6 +1,6 @@
 import type { Lesson, Step } from '../../types';
 import { t } from '../../../i18n';
-import { onPage, shown, withText } from '../../probe';
+import { onPage, railItem, shown, withText } from '../../probe';
 
 /** Unsaved changes on the page (its bar « Discard / Apply »). */
 const dirty = () => !!shown('.save-bar.show');
@@ -154,13 +154,8 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: 'Ses sorties se branchent ensuite dans Diffusion. Cliquez Diffusion.', en: 'Its outputs are then wired in Broadcast. Click Broadcast.' },
-        at: '.ux1-navgroup > button',
-        done: () => !!shown('.ux1-navmenu'),
-      },
-      {
-        say: { fr: 'Sorties, entrées, caméras. Cliquez Flux sorties.', en: 'Outputs, inputs, cameras. Click Output streams.' },
-        at: '.ux1-navmenu',
+        say: { fr: 'Ses sorties se branchent ensuite dans Flux sorties. Cliquez-le.', en: 'Its outputs are then wired in Output streams. Click it.' },
+        at: () => railItem(t('Output streams')),
         done: () => onPage(/^\/outputs/),
       },
     ],

@@ -23392,3 +23392,17 @@ textarea.tx-grow {
 /* The gear of the main tabs: Graphics' settings, in Strata Core. */
 .home-tabs .core-settings { position: relative; margin-left: 4px; }
 .home-tabs .core-settings svg + svg { position: absolute; top: 4px; right: 2px; opacity: 0.7; }
+
+/* Rail des pages à gauche, nom de la page au centre de la barre du haut (comme les autres plugins Strata). */
+.topbar { position: relative; }
+.gx-title { position: absolute; left: 50%; transform: translateX(-50%); max-width: 40vw; overflow: hidden; text-overflow: ellipsis; font-size: 15px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.gx-body { flex: 1; min-height: 0; display: flex; }
+.gx-body > .content { flex: 1; min-width: 0; }
+.gx-rail { width: 52px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--line); background: var(--panel); }
+.gx-rail button { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; position: relative; }
+.gx-rail button:hover { background: var(--panel-2); color: var(--text); }
+.gx-rail button.on { background: var(--accent-soft); color: var(--accent-2); }
+.gx-rail button.on::before { content: ''; position: absolute; left: -7px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }
+.gx-rail .spacer { flex: 1; }
+.gx-rail-sep { width: 24px; height: 1px; background: var(--line); margin: 4px 0; }
+.gx-rail .gx-out { position: absolute; right: 4px; top: 4px; color: var(--accent-2); }
