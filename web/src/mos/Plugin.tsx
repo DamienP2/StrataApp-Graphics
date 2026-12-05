@@ -121,6 +121,16 @@ export function MosPlugin() {
   const [itemId, setItemId] = useState('');
   const [sent, setSent] = useState(false);
   const pending = useRef<Edited | null>(null);
+  /** The origin of the newsroom system that embeds us (from its address, then its messages). */
+  const host = useRef<string>(
+    (() => {
+      try {
+        return document.referrer ? new URL(document.referrer).origin : '*';
+      } catch {
+        return '*';
+      }
+    })(),
+  );
 
   useEffect(() => {
     document.documentElement.classList.add('mos-mode');
@@ -134,6 +144,9 @@ export function MosPlugin() {
       .catch((e) => setError(key || (e as { status?: number }).status !== 401 ? t('Cannot reach Strata: {error}', { error: (e as Error).message }) : t('Add ?key=pcg_… (an API key) to the plugin URL.')));
     // Editing an existing item: the newsroom system sends it to us.
     const onMessage = (ev: MessageEvent) => {
+      // Only the newsroom system that embeds us; its origin is where our items go.
+      if (ev.source !== window.parent || window.parent === window) return;
+      if (ev.origin && ev.origin !== 'null') host.current = ev.origin;
       if (typeof ev.data !== 'string' || !ev.data.includes('ncsItem')) return;
       const e = parseNcsItem(ev.data);
       if (!e) return;
@@ -182,7 +195,7 @@ export function MosPlugin() {
   const xml = info && project && template ? itemXml(info, project, template, data, shownSlug || template.name, itemId) : '';
   const send = () => {
     if (!xml) return;
-    if (window.parent !== window) window.parent.postMessage(`<mos><ncsItem>${xml}</ncsItem></mos>`, '*');
+    if (window.parent !== window) window.parent.postMessage(`<mos><ncsItem>${xml}</ncsItem></mos>`, host.current);
     else navigator.clipboard?.writeText(`<mos><ncsItem>${xml}</ncsItem></mos>`);
     setSent(true);
   };

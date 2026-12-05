@@ -75,6 +75,8 @@ Le Core envoie `roElementStat` (`element="ITEM"`, avec `roID`, `storyID`, `itemI
 | `PLAY` | L'habillage passe à l'antenne (sur n'importe quel canal). |
 | `STOP` | Il sort de l'antenne. |
 
+Le Core garde le dernier état de chaque élément et le renvoie jusqu'à l'accusé de réception de la rédaction ; Graphics redit `READY` / `NOT READY` toutes les 5 minutes.
+
 ## Limites actuelles
 
 - **Profils 3 à 7 non pris en charge.** Pas de contrôle de playout par la rédaction : le Take reste chez l'opérateur, ou passe par l'API (`POST /api/channels/{id}/items/{item}/take`).

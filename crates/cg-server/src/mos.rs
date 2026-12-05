@@ -578,6 +578,8 @@ async fn sync(state: &Shared, feed: Feed) {
         };
         let before = known.get(&ro.id);
         if before.is_some_and(|(p, r)| *p == pid && *r == ro) {
+            // Said again now and then: the Core keeps the last state and drops what it has.
+            report_ready(&ro, state.project(&pid).await.as_deref());
             continue;
         }
         // Moved to another project (the settings changed).
@@ -619,9 +621,11 @@ async fn unplace(state: &Shared, project_id: &str, ro_id: &str) -> Result<(), St
 
 // ------------------------------------------ the state sent to the NCS ----
 
-/// The items said READY / NOT READY since the start (not said again on each
-/// change).
-static SAID: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// The items said READY / NOT READY lately (not said again on each pass):
+/// forgotten every few minutes, and when a state did not reach the Core, so
+/// everything is said again — the Core drops what the newsroom already has.
+static SAID: Mutex<Option<(std::time::Instant, HashSet<String>)>> = Mutex::new(None);
+const SAY_AGAIN: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// `POST /api/mos/stat` of an item: `status` READY, NOT READY, PLAY, STOP.
 fn stat(ro: &RunningOrder, story: &Story, item: &MosItem, status: &str) -> Value {
@@ -647,17 +651,32 @@ fn send_stat(body: Value) {
         rt.spawn(async move {
             let mut failing = false;
             while let Some(b) = rx.recv().await {
-                let r = tokio::task::spawn_blocking(move || {
-                    crate::core::core().post("/api/mos/stat", &b)
-                })
-                .await;
-                match r.map_err(|e| e.to_string()).and_then(|r| r) {
-                    Ok(_) => failing = false,
-                    Err(e) if !failing => {
-                        failing = true;
-                        tracing::warn!("MOS: the state of an item did not reach the Core: {e}");
+                // A few tries (the Core restarting), then READY / NOT READY are said
+                // again on the next pass.
+                for attempt in 0..4 {
+                    let body = b.clone();
+                    let r = tokio::task::spawn_blocking(move || {
+                        crate::core::core().post("/api/mos/stat", &body)
+                    })
+                    .await;
+                    match r.map_err(|e| e.to_string()).and_then(|r| r) {
+                        Ok(_) => {
+                            failing = false;
+                            break;
+                        }
+                        Err(e) => {
+                            if !failing {
+                                failing = true;
+                                tracing::warn!(
+                                    "MOS: the state of an item did not reach the Core: {e}"
+                                );
+                            }
+                            *SAID.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            if attempt < 3 {
+                                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                            }
+                        }
                     }
-                    Err(_) => {}
                 }
             }
         });
@@ -668,12 +687,15 @@ fn send_stat(body: Value) {
     }
 }
 
-/// After a running order is received or changed: READY for our items the
-/// project can play, NOT READY for those it cannot (a template missing),
-/// once each.
+/// After a running order is received or changed, and again now and then:
+/// READY for our items the project can play, NOT READY for those it cannot
+/// (a template missing).
 fn report_ready(ro: &RunningOrder, project: Option<&Project>) {
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    let said = said.get_or_insert_with(Default::default);
+    if said.as_ref().is_some_and(|(at, _)| at.elapsed() > SAY_AGAIN) {
+        *said = None;
+    }
+    let (_, said) = said.get_or_insert_with(|| (std::time::Instant::now(), HashSet::new()));
     for story in &ro.stories {
         for item in &story.items {
             let ok = project.is_some_and(|p| p.template(&item.template).is_some());
