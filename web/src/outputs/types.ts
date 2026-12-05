@@ -9,7 +9,7 @@ export interface CoreOutput {
   enabled?: boolean;
   /** Its name in the Core. */
   name: string;
-  /** Its id in the Core (`ndi:<id>`, `sdi:<card>/<n>`, a stream's id). */
+  /** Its id in the Core (`ndi:<id>`, `sdi:<card>/<n>`, `2110:<flow>`, a stream's id). */
   destination: string;
   /** The key goes with the fill, when the destination takes one (true when missing). */
   key?: boolean;
@@ -34,7 +34,7 @@ export const emptyOutputs = (): OutputsConfig => ({ core: [], html5: [] });
 export interface CoreDestination {
   id: string;
   name: string;
-  kind: 'ndi' | 'sdi' | 'stream';
+  kind: 'ndi' | 'sdi' | '2110' | 'stream';
   enabled: boolean;
   /** What it sends now ("" = nothing). */
   source: string;

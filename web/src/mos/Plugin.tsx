@@ -21,7 +21,8 @@ import { t } from '../i18n';
  * URL: <Graphics' address in Strata Core>/mos/plugin?key=pcg_… (API key of
  * an operator account: the plugin cannot use a session inside another
  * application). Inside Strata Newsroom (same Core), no key: the session. It reads the API by `/mos/_/…` (publicPage.ts). The MOS
- * device is Strata Core: `mosId` is its MOS ID.
+ * device is Strata Core: `mosId` is its MOS ID, or `?mosID=` (the own device
+ * of Graphics, for another newsroom system).
  */
 
 const SCHEMA = 'https://stratagraphics.io/mos/v1';
@@ -137,7 +138,8 @@ export function MosPlugin() {
     setApiKey(key);
     Promise.all([api<Info>('GET', '/api/mos/info'), api<ProjectSummary[]>('GET', '/api/projects')])
       .then(([i, ps]) => {
-        setInfo(i);
+        // `?mosID=`: the own MOS device of Graphics (another newsroom system), else the Core's.
+        setInfo({ ...i, mosId: new URLSearchParams(location.search).get('mosID') || i.mosId });
         setProjects(ps);
         setProjectId((cur) => cur || (ps.some((p) => p.id === i.projectId) ? i.projectId : (ps[0]?.id ?? '')));
       })

@@ -228,6 +228,7 @@ mod tests {
     fn helpers() {
         assert_eq!(encode("2110in/retour"), "2110in/retour");
         assert_eq!(segment("sdi:0/1"), "sdi%3A0%2F1");
+        assert_eq!(segment("2110:pgm"), "2110%3Apgm");
         assert_eq!(encode("ndi-in/RÉGIE (1)"), "ndi-in/R%C3%89GIE%20%281%29");
         assert_eq!(flow_of("2110/rvid"), strata_mxl::flow_id("2110/rvid"));
         let id = strata_mxl::flow_id("x");

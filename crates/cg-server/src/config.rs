@@ -68,7 +68,7 @@ pub struct CoreOutputConfig {
     /// Its name in the Core (shown).
     #[serde(default)]
     pub name: String,
-    /// Its id in the Core (`ndi:<id>`, `sdi:<card>/<n>`, a stream's id).
+    /// Its id in the Core (`ndi:<id>`, `sdi:<card>/<n>`, `2110:<flow>`, a stream's id).
     pub destination: String,
     /// The key goes with the fill (an SDI pair, an NDI with alpha…), when
     /// the destination takes one.
