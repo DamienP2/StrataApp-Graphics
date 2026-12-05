@@ -158,7 +158,13 @@ fn item_of(c: CoreItem, device: &str) -> Option<MosItem> {
     metadata.sort_by_key(|m| m.schema.trim() != SCHEMA);
     let read = metadata.iter().any(|m| read_payload(&m.payload, &mut item))
         || (!c.xml.is_empty() && read_payload(&c.xml, &mut item));
-    let device = !item.mos_id.is_empty() && item.mos_id.eq_ignore_ascii_case(device);
+    // The Core's device carries the items of every Strata plugin: another plugin's
+    // (`livecut:…`) is not ours.
+    let other = item
+        .obj_id
+        .split_once(':')
+        .is_some_and(|(app, _)| !app.is_empty() && format!("{app}:") != OBJ_PREFIX);
+    let device = !other && !item.mos_id.is_empty() && item.mos_id.eq_ignore_ascii_case(device);
     (schema || read || device).then_some(item)
 }
 
@@ -785,7 +791,8 @@ mod tests {
                             {"schema": SCHEMA, "payload": "<strata project=\"demo\" template=\"lower-third\" zone=\"lower-third\"><field key=\"name\">Ada &amp; co</field><field key=\"title\">Mathematician</field></strata>"}
                          ], "xml": ""},
                         {"id": "2", "slug": "Video", "mosId": "video.server", "objId": "v", "channel": "", "abstract": "", "metadata": [], "xml": "<item><itemID>2</itemID></item>"},
-                        {"id": "3", "slug": "Unknown", "mosId": "STRATA.MOS", "objId": "z", "channel": "", "abstract": "", "metadata": [], "xml": ""}
+                        {"id": "3", "slug": "Unknown", "mosId": "STRATA.MOS", "objId": "z", "channel": "", "abstract": "", "metadata": [], "xml": ""},
+                        {"id": "4", "slug": "Clip", "mosId": "strata.mos", "objId": "livecut:7", "channel": "", "abstract": "", "metadata": [], "xml": ""}
                     ]},
                     {"id": "S2", "slug": "Sport", "items": [
                         {"id": "1", "slug": "Score", "mosId": "", "objId": "y", "channel": "", "abstract": "", "metadata": [],
@@ -805,7 +812,7 @@ mod tests {
         let ro = f.running_orders.into_iter().next().unwrap().into_model(&device);
         assert_eq!((ro.slug.as_str(), ro.stories.len()), ("Evening news", 2));
         let s1 = &ro.stories[0].items;
-        // The video server's item is not ours; the Core's device keeps its own.
+        // The video server's item is not ours, nor another plugin's; the Core's device keeps its own.
         assert_eq!(s1.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["1", "3"]);
         assert_eq!(
             (s1[0].project.as_str(), s1[0].template.as_str(), s1[0].zone.as_str(), s1[0].channel.as_str()),
