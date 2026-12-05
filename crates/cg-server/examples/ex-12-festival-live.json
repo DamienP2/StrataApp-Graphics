@@ -1,0 +1,3154 @@
+{
+ "meta": {
+  "id": "ex-12-festival-live",
+  "name": "Festival en direct",
+  "category": "Musique",
+  "tags": [
+   "Concert",
+   "Festival",
+   "Programme",
+   "Compte à rebours",
+   "Partenaire",
+   "9:16"
+  ],
+  "description": "La diffusion en direct d’un festival : synthé artiste et titre en très grand, présentation plein écran de l’artiste, programme de la soirée (tableau que la régie remplit ou importe), prochain concert avec compte à rebours, bug de scène avec l’heure et partenaire en rotation. Style franc et lisible de loin, déclinable en 9:16.", "summary": "Artiste à l’antenne, programme de la soirée et messages.",
+  "en": {
+   "name": "Live festival",
+   "description": "A festival live stream: very large artist and song strap, full screen artist intro, the night’s line-up (a table typed or imported), next show with its countdown, a stage bug with the time and rotating sponsors. Bold and readable from afar, with a 9:16 layout.", "summary": "Artist on stage, tonight’s line-up and messages."
+  },
+  "cover": "artist"
+ },
+ "project": {
+  "id": "ex-12-festival-live",
+  "name": "Festival en direct",
+  "description": "La diffusion en direct d’un festival : synthé artiste et titre en très grand, présentation plein écran de l’artiste, programme de la soirée (tableau que la régie remplit ou importe), prochain concert avec compte à rebours, bug de scène avec l’heure et partenaire en rotation. Style franc et lisible de loin, déclinable en 9:16.",
+  "width": 1920,
+  "height": 1080,
+  "frameRate": {
+   "num": 50,
+   "den": 1
+  },
+  "templates": [
+   {
+    "id": "stage",
+    "name": "Scène",
+    "duration": 80.0,
+    "markers": [
+     {
+      "id": "stage-air",
+      "frame": 40.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "stage",
+      "label": "Scène",
+      "kind": "text",
+      "default": "SCÈNE ÉCLIPSE"
+     }
+    ],
+    "layers": [
+     {
+      "id": "stage-1",
+      "name": "Scène",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 60.0,
+       "y": 48.0,
+       "width": 760.0,
+       "height": 74.0,
+       "anchorX": 0.0,
+       "anchorY": 0.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "clip": false,
+      "overrides": {
+       "vertical": {
+        "props": {
+         "x": 43.0,
+         "y": 96.0,
+         "scaleX": 1.2,
+         "scaleY": 1.2,
+         "width": 912.0,
+         "height": 88.8
+        }
+       }
+      }
+     },
+     {
+      "id": "stage-2",
+      "name": "Bloc",
+      "parent": "stage-1",
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 760.0,
+       "height": 74.0
+      },
+      "tracks": {
+       "cropRight": [
+        {
+         "frame": 0.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 14.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 40.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 52.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": true
+     },
+     {
+      "id": "stage-3",
+      "name": "Live",
+      "parent": "stage-2",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 132.0,
+       "height": 74.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {},
+      "shape": "parallelogram",
+      "skewPx": -16.0
+     },
+     {
+      "id": "stage-4",
+      "name": "Point",
+      "parent": "stage-2",
+      "type": "ellipse",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 26.0,
+       "y": 29.0,
+       "width": 16.0,
+       "height": 16.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        1.0
+       ]
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 10.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 30.0,
+         "value": 0.25,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 50.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 70.0,
+         "value": 0.25,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        }
+       ]
+      },
+      "bindings": {}
+     },
+     {
+      "id": "stage-5",
+      "name": "LIVE",
+      "parent": "stage-2",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 50.0,
+       "y": 2.0,
+       "width": 74.0,
+       "height": 74.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        1.0
+       ],
+       "fontSize": 40.0,
+       "letterSpacing": 1.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "LIVE",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "stage-6",
+      "name": "Plaque",
+      "parent": "stage-2",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 120.0,
+       "y": 0.0,
+       "width": 640.0,
+       "height": 74.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        0.9
+       ]
+      },
+      "tracks": {},
+      "bindings": {},
+      "shape": "parallelogram",
+      "skewPx": -16.0
+     },
+     {
+      "id": "stage-7",
+      "name": "Bloc · Scène",
+      "parent": "stage-2",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 162.0,
+       "y": 0.0,
+       "width": 400.0,
+       "height": 74.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 34.0,
+       "letterSpacing": 3.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{stage}}",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": true,
+      "lang": "fr"
+     },
+     {
+      "id": "stage-8",
+      "name": "Heure",
+      "parent": "stage-2",
+      "type": "clock",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 560.0,
+       "y": 0.0,
+       "width": 160.0,
+       "height": 74.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ],
+       "fontSize": 36.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "mode": "time",
+      "format": "HH:mm",
+      "timezone": "Europe/Paris",
+      "target": "",
+      "timerMode": "clock",
+      "lang": "fr-FR",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 700,
+      "align": "right",
+      "verticalAlign": "middle",
+      "uppercase": false
+     }
+    ],
+    "zone": "stage",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "sponsor",
+    "name": "Partenaire",
+    "duration": 80.0,
+    "markers": [
+     {
+      "id": "sponsor-air",
+      "frame": 40.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "sponsors",
+      "label": "Partenaires (un par ligne)",
+      "kind": "multiline",
+      "default": "RADIO ONDE\nBRASSERIE DU QUAI\nVILLE DE NANTES"
+     }
+    ],
+    "layers": [
+     {
+      "id": "sponsor-1",
+      "name": "Partenaire",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1330,
+       "y": 48,
+       "width": 530,
+       "height": 74,
+       "anchorX": 0,
+       "anchorY": 0
+      },
+      "tracks": {},
+      "bindings": {},
+      "clip": false,
+      "overrides": {
+       "vertical": {
+        "props": {
+         "x": 43,
+         "y": 230,
+         "scaleX": 1.6,
+         "scaleY": 1.6,
+         "width": 848,
+         "height": 118.4
+        }
+       }
+      }
+     },
+     {
+      "id": "sponsor-2",
+      "name": "Bloc",
+      "parent": "sponsor-1",
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0,
+       "y": 0,
+       "width": 530,
+       "height": 74
+      },
+      "tracks": {
+       "cropLeft": [
+        {
+         "frame": 0,
+         "value": 1,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1,
+          "x2": 0.3,
+          "y2": 1
+         }
+        },
+        {
+         "frame": 14,
+         "value": 0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 40,
+         "value": 0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0,
+          "x2": 0.84,
+          "y2": 0
+         }
+        },
+        {
+         "frame": 52,
+         "value": 1,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": true
+     },
+     {
+      "id": "sponsor-3",
+      "name": "Plaque",
+      "parent": "sponsor-2",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0,
+       "y": 0,
+       "width": 530,
+       "height": 74,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        0.9
+       ]
+      },
+      "tracks": {},
+      "bindings": {},
+      "shape": "parallelogram",
+      "skewPx": -16
+     },
+     {
+      "id": "sponsor-4",
+      "name": "Présenté par",
+      "parent": "sponsor-2",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 38,
+       "y": 0,
+       "width": 120,
+       "height": 74,
+       "fill": [
+        0.8314,
+        1,
+        0.2275,
+        1
+       ],
+       "fontSize": 17,
+       "letterSpacing": 2
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "PRÉSENTÉ\nPAR",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lineHeight": 1.05,
+      "lang": "fr"
+     },
+     {
+      "id": "sponsor-5",
+      "name": "Filet",
+      "parent": "sponsor-2",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 150,
+       "y": 18,
+       "width": 3,
+       "height": 38,
+       "fill": [
+        0.8314,
+        1,
+        0.2275,
+        1
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "sponsor-6",
+      "name": "Noms",
+      "type": "group",
+      "parent": "sponsor-2",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 170,
+       "y": 0,
+       "width": 340,
+       "height": 74
+      },
+      "tracks": {},
+      "bindings": {},
+      "clip": true,
+      "list": {
+       "key": "sponsors",
+       "layout": "column",
+       "gap": 0
+      },
+      "roll": {
+       "mode": "one",
+       "dir": "up",
+       "by": "speed",
+       "speed": 120,
+       "duration": 30,
+       "pause": 4,
+       "fade": 0
+      }
+     },
+     {
+      "id": "sponsor-6-txt",
+      "name": "Texte",
+      "type": "text",
+      "parent": "sponsor-6",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0,
+       "y": 0,
+       "width": 340,
+       "height": 74,
+       "fontSize": 34,
+       "fill": [
+        1,
+        1,
+        1,
+        1
+       ]
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{texte}}",
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 800,
+      "overflow": "fit"
+     }
+    ],
+    "zone": "sponsor",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "artist",
+    "name": "Artiste et titre",
+    "duration": 110.0,
+    "markers": [
+     {
+      "id": "artist-air",
+      "frame": 60.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "artist",
+      "label": "Artiste",
+      "kind": "text",
+      "default": "IBEYI"
+     },
+     {
+      "key": "song",
+      "label": "Titre",
+      "kind": "text",
+      "default": "River · extrait de « Ash »"
+     },
+     {
+      "key": "stage",
+      "label": "Scène",
+      "kind": "text",
+      "default": "SCÈNE ÉCLIPSE"
+     }
+    ],
+    "layers": [
+     {
+      "id": "artist-1",
+      "name": "Artiste",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 80.0,
+       "y": 700.0,
+       "width": 1250.0,
+       "height": 300.0,
+       "anchorX": 0.0,
+       "anchorY": 0.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "clip": false,
+      "overrides": {
+       "vertical": {
+        "props": {
+         "x": 40.0,
+         "y": 1130.0,
+         "scaleX": 0.8,
+         "scaleY": 0.8,
+         "width": 1000.0,
+         "height": 240.0
+        }
+       }
+      }
+     },
+     {
+      "id": "artist-2",
+      "name": "Étiquette",
+      "parent": "artist-1",
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 900.0,
+       "height": 46.0
+      },
+      "tracks": {
+       "cropRight": [
+        {
+         "frame": 0.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 10.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 66.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 78.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": true
+     },
+     {
+      "id": "artist-3",
+      "name": "Étiquette · Live",
+      "parent": "artist-2",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 104.0,
+       "height": 46.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {},
+      "shape": "parallelogram",
+      "skewPx": -12.0
+     },
+     {
+      "id": "artist-4",
+      "name": "Étiquette · Live",
+      "parent": "artist-2",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 104.0,
+       "height": 46.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        1.0
+       ],
+       "fontSize": 26.0,
+       "letterSpacing": 2.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "LIVE",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 800,
+      "align": "center",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "artist-5",
+      "name": "Scène",
+      "parent": "artist-2",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 122.0,
+       "y": 0.0,
+       "width": 700.0,
+       "height": 46.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 26.0,
+       "letterSpacing": 4.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{stage}}",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": true,
+      "shadow": true,
+      "shadowColor": "#00000099",
+      "shadowBlur": 10.0,
+      "shadowY": 2.0,
+      "lang": "fr"
+     },
+     {
+      "id": "artist-6",
+      "name": "Artiste",
+      "parent": "artist-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 56.0,
+       "width": 1250.0,
+       "height": 156.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        1.0
+       ],
+       "fontSize": 150.0,
+       "letterSpacing": 2.0
+      },
+      "tracks": {
+       "cropRight": [
+        {
+         "frame": 0.0,
+         "value": 1.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 4.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 16.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 63.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 75.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "x": [
+        {
+         "frame": 0.0,
+         "value": -60.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 4.0,
+         "value": -60.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 20.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 63.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 75.0,
+         "value": -60.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{artist}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": true,
+      "lineHeight": 1.0,
+      "band": true,
+      "bandColor": "#d4ff3a",
+      "bandPadX": 34.0,
+      "bandRadius": 0.0,
+      "bandGap": 0.0,
+      "bandAccent": false,
+      "lang": "fr"
+     },
+     {
+      "id": "artist-7",
+      "name": "Titre",
+      "parent": "artist-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 216.0,
+       "width": 1250.0,
+       "height": 70.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 40.0
+      },
+      "tracks": {
+       "cropRight": [
+        {
+         "frame": 0.0,
+         "value": 1.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 26.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 60.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 72.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "y": [
+        {
+         "frame": 0.0,
+         "value": 236.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 236.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 26.0,
+         "value": 216.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 60.0,
+         "value": 216.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 72.0,
+         "value": 236.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{song}}",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 600,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lineHeight": 1.6,
+      "band": true,
+      "bandColor": "#0a0a0aeb",
+      "bandPadX": 34.0,
+      "bandRadius": 0.0,
+      "bandGap": 0.0,
+      "bandAccent": false,
+      "lang": "fr"
+     }
+    ],
+    "zone": "lower",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "intro",
+    "name": "Artiste plein écran",
+    "duration": 150.0,
+    "markers": [
+     {
+      "id": "intro-air",
+      "frame": 100.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "artist",
+      "label": "Artiste",
+      "kind": "text",
+      "default": "IBEYI"
+     },
+     {
+      "key": "time",
+      "label": "Horaire",
+      "kind": "text",
+      "default": "22:15 – 23:30"
+     },
+     {
+      "key": "stage",
+      "label": "Scène",
+      "kind": "text",
+      "default": "SCÈNE ÉCLIPSE"
+     },
+     {
+      "key": "line",
+      "label": "Ligne",
+      "kind": "text",
+      "default": "Nouvel album « Ash » · Première date de la tournée"
+     }
+    ],
+    "layers": [
+     {
+      "id": "intro-1",
+      "name": "Intro",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 1920.0,
+       "height": 1080.0,
+       "anchorX": 0.0,
+       "anchorY": 0.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "clip": false,
+      "overrides": {
+       "vertical": {
+        "props": {
+         "x": 0.0,
+         "y": 656.25,
+         "scaleX": 0.5625,
+         "scaleY": 0.5625,
+         "width": 1080.0,
+         "height": 607.5
+        }
+       }
+      }
+     },
+     {
+      "id": "intro-2",
+      "name": "Voile",
+      "parent": "intro-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 1920.0,
+       "height": 1080.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        0.92
+       ]
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 114.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "fillStyle": {
+       "kind": "linear",
+       "color2": "#0a0a0a26",
+       "angle": 0.0
+      },
+      "overrides": {
+       "vertical": {
+        "props": {
+         "x": 0.0,
+         "y": -1166.6666666666667,
+         "width": 1920.0,
+         "height": 3413.3333333333335
+        }
+       }
+      }
+     },
+     {
+      "id": "intro-3",
+      "name": "Trait 1",
+      "parent": "intro-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": -200.0,
+       "y": 330.0,
+       "width": 2400.0,
+       "height": 14.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ]
+      },
+      "tracks": {
+       "x": [
+        {
+         "frame": 0.0,
+         "value": -2600.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 22.0,
+         "value": -200.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": -200.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 112.0,
+         "value": -2600.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 4.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "shape": "parallelogram",
+      "skewPx": -30.0
+     },
+     {
+      "id": "intro-4",
+      "name": "Trait 2",
+      "parent": "intro-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": -200.0,
+       "y": 362.0,
+       "width": 2400.0,
+       "height": 6.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ]
+      },
+      "tracks": {
+       "x": [
+        {
+         "frame": 0.0,
+         "value": -2600.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 4.0,
+         "value": -2600.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 26.0,
+         "value": -200.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": -200.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 112.0,
+         "value": -2600.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 4.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "shape": "parallelogram",
+      "skewPx": -30.0
+     },
+     {
+      "id": "intro-5",
+      "name": "Trait 3",
+      "parent": "intro-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": -200.0,
+       "y": 980.0,
+       "width": 2400.0,
+       "height": 10.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ]
+      },
+      "tracks": {
+       "x": [
+        {
+         "frame": 0.0,
+         "value": -2600.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": -2600.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 30.0,
+         "value": -200.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": -200.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 112.0,
+         "value": -2600.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "shape": "parallelogram",
+      "skewPx": -30.0
+     },
+     {
+      "id": "intro-6",
+      "name": "Surtitre",
+      "parent": "intro-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 120.0,
+       "y": 420.0,
+       "width": 1700.0,
+       "height": 56.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ],
+       "fontSize": 38.0,
+       "letterSpacing": 8.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 22.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "x": [
+        {
+         "frame": 0.0,
+         "value": 60.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 60.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 32.0,
+         "value": 120.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 120.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 112.0,
+         "value": 60.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{stage}}   ·   {{time}}",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": true,
+      "lang": "fr"
+     },
+     {
+      "id": "intro-7",
+      "name": "Nom",
+      "parent": "intro-1",
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 100.0,
+       "y": 470.0,
+       "width": 1720.0,
+       "height": 300.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "clip": true
+     },
+     {
+      "id": "intro-8",
+      "name": "Artiste",
+      "parent": "intro-7",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 1720.0,
+       "height": 300.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 300.0,
+       "letterSpacing": 6.0
+      },
+      "tracks": {
+       "y": [
+        {
+         "frame": 0.0,
+         "value": 310.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": 310.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 30.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 112.0,
+         "value": 310.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{artist}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": true,
+      "lineHeight": 1.0,
+      "lang": "fr"
+     },
+     {
+      "id": "intro-9",
+      "name": "Soulignement",
+      "parent": "intro-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 124.0,
+       "y": 790.0,
+       "width": 260.0,
+       "height": 12.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ]
+      },
+      "tracks": {
+       "width": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 20.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 40.0,
+         "value": 260.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 260.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 112.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {}
+     },
+     {
+      "id": "intro-10",
+      "name": "Ligne",
+      "parent": "intro-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 120.0,
+       "y": 820.0,
+       "width": 1600.0,
+       "height": 60.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.85
+       ],
+       "fontSize": 36.0,
+       "letterSpacing": 1.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 24.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 36.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "y": [
+        {
+         "frame": 0.0,
+         "value": 850.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 24.0,
+         "value": 850.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 42.0,
+         "value": 820.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 820.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 112.0,
+         "value": 850.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{line}}",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 500,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     }
+    ],
+    "zone": "full",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "lineup",
+    "name": "Programme",
+    "duration": 170.0,
+    "markers": [
+     {
+      "id": "lineup-air",
+      "frame": 110.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "day",
+      "label": "Jour",
+      "kind": "text",
+      "default": "SAMEDI 12 JUILLET"
+     },
+     {
+      "key": "title",
+      "label": "Titre",
+      "kind": "text",
+      "default": "CE SOIR"
+     },
+     {
+      "key": "sets",
+      "label": "Programme",
+      "kind": "table",
+      "default": "[[\"Heure\", \"Artiste\", \"Scène\"], [\"19:00\", \"Lou Doillon\", \"Rivage\"], [\"20:10\", \"Bon Entendeur\", \"Éclipse\"], [\"21:00\", \"Yseult\", \"Rivage\"], [\"22:15\", \"Ibeyi\", \"Éclipse\"], [\"23:40\", \"Justice (DJ set)\", \"Éclipse\"], [\"01:00\", \"Kiddy Smile\", \"La Serre\"], [\"02:15\", \"Jennifer Cardini\", \"La Serre\"]]"
+     }
+    ],
+    "layers": [
+     {
+      "id": "lineup-1",
+      "name": "Programme",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 1920.0,
+       "height": 1080.0,
+       "anchorX": 0.0,
+       "anchorY": 0.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "clip": false,
+      "overrides": {
+       "vertical": {
+        "props": {
+         "x": 0.0,
+         "y": 656.25,
+         "scaleX": 0.5625,
+         "scaleY": 0.5625,
+         "width": 1080.0,
+         "height": 607.5
+        }
+       }
+      }
+     },
+     {
+      "id": "lineup-2",
+      "name": "Voile",
+      "parent": "lineup-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 1920.0,
+       "height": 1080.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        0.94
+       ]
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 120.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 134.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "overrides": {
+       "vertical": {
+        "props": {
+         "x": 0.0,
+         "y": -1166.6666666666667,
+         "width": 1920.0,
+         "height": 3413.3333333333335
+        }
+       }
+      }
+     },
+     {
+      "id": "lineup-3",
+      "name": "Bande",
+      "parent": "lineup-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 120.0,
+       "y": 120.0,
+       "width": 14.0,
+       "height": 170.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ]
+      },
+      "tracks": {
+       "height": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 4.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 20.0,
+         "value": 170.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 170.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 122.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {}
+     },
+     {
+      "id": "lineup-4",
+      "name": "Titre",
+      "parent": "lineup-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 160.0,
+       "y": 104.0,
+       "width": 900.0,
+       "height": 160.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ],
+       "fontSize": 170.0,
+       "letterSpacing": 3.0
+      },
+      "tracks": {
+       "cropRight": [
+        {
+         "frame": 0.0,
+         "value": 1.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 6.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 22.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 122.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{title}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lineHeight": 1.0,
+      "lang": "fr"
+     },
+     {
+      "id": "lineup-5",
+      "name": "Jour",
+      "parent": "lineup-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 164.0,
+       "y": 252.0,
+       "width": 900.0,
+       "height": 50.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 34.0,
+       "letterSpacing": 8.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 14.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 26.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 120.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{day}}",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "lineup-6",
+      "name": "Lieu",
+      "parent": "lineup-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1000.0,
+       "y": 252.0,
+       "width": 800.0,
+       "height": 50.0,
+       "fill": [
+        0.6039,
+        0.6039,
+        0.6039,
+        1.0
+       ],
+       "fontSize": 26.0,
+       "letterSpacing": 6.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 14.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 26.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 120.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "NANTES · ÎLE DE VERSAILLES",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 600,
+      "align": "right",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "lineup-7",
+      "name": "Horaires",
+      "parent": "lineup-1",
+      "type": "table",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 120.0,
+       "y": 330.0,
+       "width": 1680.0,
+       "height": 660.0,
+       "fontSize": 40.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 10.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 16.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 114.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 124.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "link": "{{sets}}",
+      "headerRow": true,
+      "rowH": 80.0,
+      "pad": 28.0,
+      "gap": 6.0,
+      "headSize": 24.0,
+      "perPage": 7,
+      "indicator": false,
+      "widthMode": "percent",
+      "radius": 0.0,
+      "cols": [
+       {
+        "src": "Heure",
+        "label": "HEURE",
+        "pct": 16.0,
+        "align": "left"
+       },
+       {
+        "src": "Artiste",
+        "label": "ARTISTE",
+        "pct": 56.0,
+        "align": "left"
+       },
+       {
+        "src": "Scène",
+        "label": "SCÈNE",
+        "pct": 28.0,
+        "align": "right"
+       }
+      ],
+      "st": {
+       "header": {
+        "bg": "#00000000",
+        "color": "#d4ff3a"
+       },
+       "hcol": {
+        "bg": "#1a1a1a",
+        "color": "#ffffff"
+       },
+       "odd": {
+        "bg": "#161616",
+        "color": "#ffffff"
+       },
+       "even": {
+        "bg": "#1f1f1f",
+        "color": "#ffffff"
+       },
+       "hl": {
+        "bg": "#d4ff3a",
+        "color": "#0a0a0a"
+       },
+       "top3": {
+        "bg": "#161616",
+        "color": "#ffffff"
+       },
+       "tableBg": "#00000000"
+      },
+      "borders": {
+       "outer": {
+        "on": false,
+        "width": 0.0,
+        "color": "#00000000"
+       },
+       "innerH": {
+        "on": false,
+        "width": 1.0,
+        "color": "#ffffff14"
+       },
+       "innerV": {
+        "on": false,
+        "width": 1.0,
+        "color": "#00000000"
+       }
+      },
+      "cf": {
+       "neg": false,
+       "top3": false,
+       "topBar": false,
+       "hlBar": false
+      },
+      "txt": {
+       "title": {},
+       "header": {
+        "family": "Barlow Condensed",
+        "weight": 700,
+        "spacing": 4.0,
+        "case": "upper"
+       },
+       "rows": {
+        "family": "Barlow Condensed",
+        "weight": 700,
+        "case": "upper",
+        "spacing": 1.0,
+        "size": 40.0
+       }
+      },
+      "hlKey": "22:15",
+      "cascade": {
+       "on": true,
+       "style": "slide",
+       "offset": 70.0,
+       "dur": 450.0
+      }
+     }
+    ],
+    "zone": "full",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "next",
+    "name": "Prochain concert",
+    "duration": 110.0,
+    "markers": [
+     {
+      "id": "next-air",
+      "frame": 60.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "prog_artist",
+      "label": "Artiste",
+      "kind": "text",
+      "default": "JUSTICE (DJ SET)"
+     },
+     {
+      "key": "prog_stage",
+      "label": "Scène",
+      "kind": "text",
+      "default": "SCÈNE ÉCLIPSE"
+     },
+     {
+      "key": "prog_time",
+      "label": "Heure de début",
+      "kind": "text",
+      "default": "23:40:00"
+     }
+    ],
+    "layers": [
+     {
+      "id": "next-1",
+      "name": "Prochain",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1270.0,
+       "y": 740.0,
+       "width": 580.0,
+       "height": 260.0,
+       "anchorX": 0.0,
+       "anchorY": 0.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "clip": false,
+      "overrides": {
+       "vertical": {
+        "props": {
+         "x": 110.0,
+         "y": 760.0,
+         "scaleX": 1.48,
+         "scaleY": 1.48,
+         "width": 858.4,
+         "height": 384.8
+        }
+       }
+      }
+     },
+     {
+      "id": "next-2",
+      "name": "Carte",
+      "parent": "next-1",
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 580.0,
+       "height": 260.0
+      },
+      "tracks": {
+       "cropTop": [
+        {
+         "frame": 0.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 16.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 60.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 72.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": true
+     },
+     {
+      "id": "next-3",
+      "name": "Fond",
+      "parent": "next-2",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 580.0,
+       "height": 260.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "next-4",
+      "name": "Surtitre",
+      "parent": "next-2",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 34.0,
+       "y": 22.0,
+       "width": 520.0,
+       "height": 34.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        1.0
+       ],
+       "fontSize": 24.0,
+       "letterSpacing": 5.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "PROCHAIN CONCERT",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 800,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "next-5",
+      "name": "Artiste",
+      "parent": "next-2",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 32.0,
+       "y": 56.0,
+       "width": 520.0,
+       "height": 104.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        1.0
+       ],
+       "fontSize": 92.0,
+       "letterSpacing": 1.0
+      },
+      "tracks": {
+       "y": [
+        {
+         "frame": 0.0,
+         "value": 120.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": 120.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 26.0,
+         "value": 56.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 60.0,
+         "value": 56.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 72.0,
+         "value": 120.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 16.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 60.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 70.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{prog_artist}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": true,
+      "lang": "fr"
+     },
+     {
+      "id": "next-6",
+      "name": "Bas",
+      "parent": "next-2",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 176.0,
+       "width": 580.0,
+       "height": 84.0,
+       "fill": [
+        0.0392,
+        0.0392,
+        0.0392,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "next-7",
+      "name": "Scène",
+      "parent": "next-2",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 34.0,
+       "y": 176.0,
+       "width": 300.0,
+       "height": 84.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 26.0,
+       "letterSpacing": 3.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{prog_stage}}",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": true,
+      "lang": "fr"
+     },
+     {
+      "id": "next-8",
+      "name": "Dans",
+      "parent": "next-2",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 230.0,
+       "y": 176.0,
+       "width": 136.0,
+       "height": 84.0,
+       "fill": [
+        0.6039,
+        0.6039,
+        0.6039,
+        1.0
+       ],
+       "fontSize": 22.0,
+       "letterSpacing": 3.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "DANS",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 700,
+      "align": "right",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "next-9",
+      "name": "Décompte",
+      "parent": "next-2",
+      "type": "clock",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 376.0,
+       "y": 176.0,
+       "width": 180.0,
+       "height": 84.0,
+       "fill": [
+        0.8314,
+        1.0,
+        0.2275,
+        1.0
+       ],
+       "fontSize": 46.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "mode": "timer",
+      "format": "H:mm:ss",
+      "timezone": "Europe/Paris",
+      "target": "",
+      "timerMode": "countdown",
+      "lang": "fr-FR",
+      "fontFamily": "Barlow Condensed",
+      "fontWeight": 800,
+      "align": "right",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "cdTarget": "time",
+      "tTime": "23:40:00",
+      "hoursAuto": true,
+      "startMode": "auto",
+      "settingBindings": {
+       "tTime": "prog_time"
+      }
+     }
+    ],
+    "zone": "next",
+    "revision": 1,
+    "markerModel": 2,
+    "datasets": [
+     {
+      "key": "prog",
+      "name": "Programme du festival",
+      "source": "festival-programme",
+      "list": "sets",
+      "change": "outIn"
+     }
+    ]
+   }
+  ],
+  "rundown": [
+   {
+    "id": "night-00-bug-scène-éclipse",
+    "name": "Bug Scène Éclipse",
+    "templateId": "stage",
+    "zone": "stage",
+    "playlist": "night",
+    "layer": 30,
+    "data": {}
+   },
+   {
+    "id": "night-01-partenaires",
+    "name": "Partenaires",
+    "templateId": "sponsor",
+    "zone": "sponsor",
+    "playlist": "night",
+    "layer": 31,
+    "data": {}
+   },
+   {
+    "id": "night-02-programme-de-la-nuit",
+    "name": "Programme de la nuit",
+    "templateId": "lineup",
+    "zone": "full",
+    "playlist": "night",
+    "layer": 50,
+    "data": {}
+   },
+   {
+    "id": "night-03-ibeyi---plein-écran",
+    "name": "Ibeyi · plein écran",
+    "templateId": "intro",
+    "zone": "full",
+    "playlist": "night",
+    "layer": 50,
+    "data": {}
+   },
+   {
+    "id": "night-04-ibeyi---river",
+    "name": "Ibeyi · River",
+    "templateId": "artist",
+    "zone": "lower",
+    "playlist": "night",
+    "layer": 10,
+    "data": {}
+   },
+   {
+    "id": "night-05-ibeyi---deathless",
+    "name": "Ibeyi · Deathless",
+    "templateId": "artist",
+    "zone": "lower",
+    "playlist": "night",
+    "layer": 10,
+    "data": {
+     "song": "Deathless · avec Kamasi Washington"
+    }
+   },
+   {
+    "id": "night-06-prochain---justice",
+    "name": "Prochain : Justice",
+    "templateId": "next",
+    "zone": "next",
+    "playlist": "night",
+    "layer": 20,
+    "data": {}
+   },
+   {
+    "id": "night-07-justice---genesis",
+    "name": "Justice · Genesis",
+    "templateId": "artist",
+    "zone": "lower",
+    "playlist": "night",
+    "layer": 10,
+    "data": {
+     "artist": "JUSTICE",
+     "song": "Genesis (DJ set)"
+    }
+   }
+  ],
+  "zones": [
+   {
+    "id": "stage",
+    "name": "Scène",
+    "layer": 30,
+    "color": "#d4ff3a",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.025,
+      "y": 0.035,
+      "width": 0.42,
+      "height": 0.09
+     },
+     "vertical": {
+      "x": 0.04,
+      "y": 0.05,
+      "width": 0.92,
+      "height": 0.06
+     }
+    }
+   },
+   {
+    "id": "sponsor",
+    "name": "Partenaire",
+    "layer": 31,
+    "color": "#f5a524",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.68,
+      "y": 0.035,
+      "width": 0.3,
+      "height": 0.09
+     },
+     "vertical": {
+      "x": 0.04,
+      "y": 0.12,
+      "width": 0.92,
+      "height": 0.066
+     }
+    }
+   },
+   {
+    "id": "lower",
+    "name": "Synthé",
+    "layer": 10,
+    "color": "#7c5cff",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.03,
+      "y": 0.6,
+      "width": 0.7,
+      "height": 0.37
+     },
+     "vertical": {
+      "x": 0.03,
+      "y": 0.58,
+      "width": 0.94,
+      "height": 0.2
+     }
+    }
+   },
+   {
+    "id": "next",
+    "name": "Prochain concert",
+    "layer": 20,
+    "color": "#22c55e",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.65,
+      "y": 0.66,
+      "width": 0.33,
+      "height": 0.31
+     },
+     "vertical": {
+      "x": 0.06,
+      "y": 0.36,
+      "width": 0.88,
+      "height": 0.24
+     }
+    }
+   },
+   {
+    "id": "full",
+    "name": "Plein écran",
+    "layer": 50,
+    "color": "#38bdf8",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0
+     }
+    }
+   }
+  ],
+  "playlists": [
+   {
+    "id": "night",
+    "name": "Samedi · Scène Éclipse"
+   }
+  ],
+  "formats": [
+   {
+    "id": "vertical",
+    "name": "9:16",
+    "width": 1080,
+    "height": 1920
+   }
+  ],
+  "language": "fr",
+  "guides": {
+   "vertical": [],
+   "horizontal": [],
+   "actionSafe": 0.035,
+   "titleSafe": 0.05,
+   "exclusions": []
+  }
+ },
+ "sources": [
+  {
+   "id": "festival-programme",
+   "name": "Rives Électriques · programme",
+   "type": "push",
+   "format": "json",
+   "value": {
+    "sets": [
+     {
+      "artist": "JUSTICE (DJ SET)",
+      "stage": "SCÈNE ÉCLIPSE",
+      "time": "23:40:00"
+     },
+     {
+      "artist": "KIDDY SMILE",
+      "stage": "LA SERRE",
+      "time": "01:00:00"
+     },
+     {
+      "artist": "JENNIFER CARDINI",
+      "stage": "LA SERRE",
+      "time": "02:15:00"
+     }
+    ]
+   }
+  }
+ ]
+}

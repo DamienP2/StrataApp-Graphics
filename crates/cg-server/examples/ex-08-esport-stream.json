@@ -1,0 +1,4771 @@
+{
+ "meta": {
+  "id": "ex-08-esport-stream",
+  "name": "Esport et stream",
+  "category": "Gaming",
+  "tags": [
+   "Scoreboard",
+   "Caméras joueurs",
+   "Partenaires",
+   "Écran d’attente",
+   "Pause",
+   "Alertes"
+  ],
+  "description": "Un tournoi diffusé sur YouTube ou Twitch : bandeau de match (équipes, cartes gagnées, carte en cours), cadres des caméras joueurs, barre des partenaires en rotation, écrans « Le stream commence » et « On revient vite » avec compte à rebours, alertes d’abonnement et de don. Noir profond, violet et cyan électriques, Bebas Neue et Space Grotesk.", "summary": "Bandeau de match, caméras joueurs et partenaires en rotation.",
+  "en": {
+   "name": "Esports & streaming",
+   "description": "A tournament streamed on YouTube or Twitch: match header (teams, maps won, current map), player camera frames, rotating sponsor bar, \"Starting soon\" and \"Be right back\" screens with countdown, follow and donation alerts.", "summary": "Match bar, player cams and rotating sponsors."
+  },
+  "cover": "soon"
+ },
+ "project": {
+  "id": "ex-08-esport-stream",
+  "name": "Esport et stream",
+  "description": "Un tournoi diffusé sur YouTube ou Twitch : bandeau de match (équipes, cartes gagnées, carte en cours), cadres des caméras joueurs, barre des partenaires en rotation, écrans « Le stream commence » et « On revient vite » avec compte à rebours, alertes d’abonnement et de don. Noir profond, violet et cyan électriques, Bebas Neue et Space Grotesk.",
+  "width": 1920,
+  "height": 1080,
+  "frameRate": {
+   "num": 50,
+   "den": 1
+  },
+  "templates": [
+   {
+    "id": "match",
+    "name": "Bandeau de match",
+    "duration": 70.0,
+    "markers": [
+     {
+      "id": "match-air",
+      "frame": 40.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "ta",
+      "label": "Équipe A",
+      "kind": "text",
+      "default": "NEXUS"
+     },
+     {
+      "key": "tb",
+      "label": "Équipe B",
+      "kind": "text",
+      "default": "VOLTA"
+     },
+     {
+      "key": "ia",
+      "label": "Sigle A",
+      "kind": "text",
+      "default": "NX"
+     },
+     {
+      "key": "ib",
+      "label": "Sigle B",
+      "kind": "text",
+      "default": "VT"
+     },
+     {
+      "key": "ma",
+      "label": "Cartes A",
+      "kind": "number",
+      "default": "1",
+      "min": 0,
+      "max": 5
+     },
+     {
+      "key": "mb",
+      "label": "Cartes B",
+      "kind": "number",
+      "default": "1",
+      "min": 0,
+      "max": 5
+     },
+     {
+      "key": "map",
+      "label": "Carte en cours",
+      "kind": "text",
+      "default": "CARTE 3 · ASCENT"
+     },
+     {
+      "key": "bo",
+      "label": "Format",
+      "kind": "text",
+      "default": "BO3"
+     },
+     {
+      "key": "ca",
+      "label": "Couleur A",
+      "kind": "color",
+      "default": "#7b5cff"
+     },
+     {
+      "key": "cb",
+      "label": "Couleur B",
+      "kind": "color",
+      "default": "#22e4ff"
+     }
+    ],
+    "layers": [
+     {
+      "id": "match-1",
+      "name": "Bandeau",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 500.0,
+       "y": 30.0,
+       "width": 920.0,
+       "height": 116.0
+      },
+      "tracks": {
+       "y": [
+        {
+         "frame": 0.0,
+         "value": -130.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 20.0,
+         "value": 30.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 40.0,
+         "value": 30.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 52.0,
+         "value": -130.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 10.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 40.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 50.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": false
+     },
+     {
+      "id": "match-2",
+      "name": "Fond",
+      "parent": "match-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 920.0,
+       "height": 80.0,
+       "fill": [
+        0.0706,
+        0.0588,
+        0.1216,
+        0.95
+       ],
+       "cornerRadius": 10.0,
+       "stroke": [
+        1.0,
+        1.0,
+        1.0,
+        0.1
+       ],
+       "strokeWidth": 1.5
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "match-3",
+      "name": "A",
+      "parent": "match-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 360.0,
+       "height": 80.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "ca"
+      },
+      "fillStyle": {
+       "kind": "linear",
+       "color2": "#120f1f",
+       "angle": 90.0,
+       "stops": [
+        {
+         "at": 70.0,
+         "color": "#7b5cff"
+        }
+       ]
+      },
+      "shape": "parallelogram",
+      "skewPx": -30.0
+     },
+     {
+      "id": "match-4",
+      "name": "B",
+      "parent": "match-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 560.0,
+       "y": 0.0,
+       "width": 360.0,
+       "height": 80.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "cb"
+      },
+      "fillStyle": {
+       "kind": "linear",
+       "color2": "#120f1f",
+       "angle": 270.0,
+       "stops": [
+        {
+         "at": 70.0,
+         "color": "#22e4ff"
+        }
+       ]
+      },
+      "shape": "parallelogram",
+      "skewPx": 30.0
+     },
+     {
+      "id": "match-5",
+      "name": "Sigle A fond",
+      "parent": "match-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 14.0,
+       "y": 14.0,
+       "width": 52.0,
+       "height": 52.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.15
+       ],
+       "cornerRadius": 8.0
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "match-6",
+      "name": "Sigle A",
+      "parent": "match-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 14.0,
+       "y": 14.0,
+       "width": 52.0,
+       "height": 52.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 26.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{ia}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "center",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "match-7",
+      "name": "Équipe A",
+      "parent": "match-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 80.0,
+       "y": 4.0,
+       "width": 260.0,
+       "height": 80.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 52.0,
+       "letterSpacing": 2.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{ta}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "match-8",
+      "name": "Sigle B fond",
+      "parent": "match-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 854.0,
+       "y": 14.0,
+       "width": 52.0,
+       "height": 52.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.15
+       ],
+       "cornerRadius": 8.0
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "match-9",
+      "name": "Sigle B",
+      "parent": "match-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 854.0,
+       "y": 14.0,
+       "width": 52.0,
+       "height": 52.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 26.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{ib}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "center",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "match-10",
+      "name": "Équipe B",
+      "parent": "match-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 580.0,
+       "y": 4.0,
+       "width": 260.0,
+       "height": 80.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 52.0,
+       "letterSpacing": 2.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{tb}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "right",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "match-11",
+      "name": "Score",
+      "parent": "match-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 360.0,
+       "y": 2.0,
+       "width": 200.0,
+       "height": 80.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 64.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{ma}}  {{mb}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "center",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "match-12",
+      "name": "Séparateur",
+      "parent": "match-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 456.0,
+       "y": 30.0,
+       "width": 8.0,
+       "height": 8.0,
+       "fill": [
+        0.6039,
+        0.5843,
+        0.7412,
+        1.0
+       ],
+       "cornerRadius": 4.0
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "match-13",
+      "name": "Séparateur 2",
+      "parent": "match-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 456.0,
+       "y": 44.0,
+       "width": 8.0,
+       "height": 8.0,
+       "fill": [
+        0.6039,
+        0.5843,
+        0.7412,
+        1.0
+       ],
+       "cornerRadius": 4.0
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "match-14",
+      "name": "Carte fond",
+      "parent": "match-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 260.0,
+       "y": 80.0,
+       "width": 400.0,
+       "height": 36.0,
+       "fill": [
+        0.0275,
+        0.0235,
+        0.0471,
+        0.95
+       ]
+      },
+      "tracks": {},
+      "bindings": {},
+      "perCorner": true,
+      "corners": [
+       0.0,
+       0.0,
+       10.0,
+       10.0
+      ]
+     },
+     {
+      "id": "match-15",
+      "name": "Carte",
+      "parent": "match-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 260.0,
+       "y": 80.0,
+       "width": 400.0,
+       "height": 36.0,
+       "fill": [
+        0.6039,
+        0.5843,
+        0.7412,
+        1.0
+       ],
+       "fontSize": 19.0,
+       "letterSpacing": 2.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{map}}  ·  {{bo}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "center",
+      "verticalAlign": "middle",
+      "uppercase": true,
+      "lang": "fr"
+     }
+    ],
+    "zone": "top",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "cam",
+    "name": "Caméra joueur",
+    "duration": 70.0,
+    "markers": [
+     {
+      "id": "cam-air",
+      "frame": 40.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "player",
+      "label": "Joueur",
+      "kind": "text",
+      "default": "Kairo"
+     },
+     {
+      "key": "real",
+      "label": "Nom",
+      "kind": "text",
+      "default": "Lucas Martin"
+     },
+     {
+      "key": "team",
+      "label": "Sigle équipe",
+      "kind": "text",
+      "default": "NX"
+     },
+     {
+      "key": "role",
+      "label": "Rôle",
+      "kind": "text",
+      "default": "DUELLISTE"
+     },
+     {
+      "key": "color",
+      "label": "Couleur",
+      "kind": "color",
+      "default": "#7b5cff"
+     }
+    ],
+    "layers": [
+     {
+      "id": "cam-1",
+      "name": "Caméra",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 60.0,
+       "y": 664.0,
+       "width": 560.0,
+       "height": 380.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 40.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 48.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "scaleX": [
+        {
+         "frame": 0.0,
+         "value": 0.94,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 18.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 40.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 48.0,
+         "value": 0.94,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "scaleY": [
+        {
+         "frame": 0.0,
+         "value": 0.94,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 18.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 40.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 48.0,
+         "value": 0.94,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": false
+     },
+     {
+      "id": "cam-2",
+      "name": "Cadre",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 560.0,
+       "height": 315.0,
+       "fill": [
+        0.0,
+        0.0,
+        0.0,
+        0
+       ],
+       "cornerRadius": 12.0,
+       "stroke": [
+        1.0,
+        1.0,
+        1.0,
+        0.25
+       ],
+       "strokeWidth": 2.0
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "cam-3",
+      "name": "Coin 1",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 46.0,
+       "height": 6.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "color"
+      }
+     },
+     {
+      "id": "cam-4",
+      "name": "Coin 2",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 6.0,
+       "height": 46.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "color"
+      }
+     },
+     {
+      "id": "cam-5",
+      "name": "Coin 3",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 514.0,
+       "y": 0.0,
+       "width": 46.0,
+       "height": 6.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "color"
+      }
+     },
+     {
+      "id": "cam-6",
+      "name": "Coin 4",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 554.0,
+       "y": 0.0,
+       "width": 6.0,
+       "height": 46.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "color"
+      }
+     },
+     {
+      "id": "cam-7",
+      "name": "Coin 5",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 309.0,
+       "width": 46.0,
+       "height": 6.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "color"
+      }
+     },
+     {
+      "id": "cam-8",
+      "name": "Coin 6",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 269.0,
+       "width": 6.0,
+       "height": 46.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "color"
+      }
+     },
+     {
+      "id": "cam-9",
+      "name": "Coin 7",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 514.0,
+       "y": 309.0,
+       "width": 46.0,
+       "height": 6.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "color"
+      }
+     },
+     {
+      "id": "cam-10",
+      "name": "Coin 8",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 554.0,
+       "y": 269.0,
+       "width": 6.0,
+       "height": 46.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "color"
+      }
+     },
+     {
+      "id": "cam-11",
+      "name": "Plaque",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 24.0,
+       "y": 290.0,
+       "width": 512.0,
+       "height": 76.0,
+       "fill": [
+        0.0706,
+        0.0588,
+        0.1216,
+        0.96
+       ],
+       "cornerRadius": 10.0,
+       "stroke": [
+        1.0,
+        1.0,
+        1.0,
+        0.1
+       ],
+       "strokeWidth": 1.5
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "cam-12",
+      "name": "Sigle fond",
+      "parent": "cam-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 36.0,
+       "y": 302.0,
+       "width": 52.0,
+       "height": 52.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ],
+       "cornerRadius": 8.0
+      },
+      "tracks": {},
+      "bindings": {
+       "fill": "color"
+      }
+     },
+     {
+      "id": "cam-13",
+      "name": "Sigle",
+      "parent": "cam-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 36.0,
+       "y": 302.0,
+       "width": 52.0,
+       "height": 52.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 24.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{team}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "center",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "cam-14",
+      "name": "Joueur",
+      "parent": "cam-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 104.0,
+       "y": 296.0,
+       "width": 300.0,
+       "height": 44.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 40.0,
+       "letterSpacing": 1.5
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{player}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "cam-15",
+      "name": "Nom",
+      "parent": "cam-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 104.0,
+       "y": 334.0,
+       "width": 300.0,
+       "height": 26.0,
+       "fill": [
+        0.6039,
+        0.5843,
+        0.7412,
+        1.0
+       ],
+       "fontSize": 18.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{real}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 500,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "cam-16",
+      "name": "Rôle",
+      "parent": "cam-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 360.0,
+       "y": 302.0,
+       "width": 160.0,
+       "height": 52.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        1.0
+       ],
+       "fontSize": 18.0,
+       "letterSpacing": 2.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{role}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "right",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     }
+    ],
+    "zone": "cam",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "sponsors",
+    "name": "Partenaires",
+    "duration": 60.0,
+    "markers": [
+     {
+      "id": "sponsors-air",
+      "frame": 30.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "list",
+      "label": "Partenaires",
+      "kind": "multiline",
+      "default": "HYPERION GEAR\nVOLT ENERGY\nPIXELHOST\nNOVA CHAIRS"
+     }
+    ],
+    "layers": [
+     {
+      "id": "sponsors-1",
+      "name": "Partenaires",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1360,
+       "y": 960,
+       "width": 470,
+       "height": 72
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0,
+         "value": 0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1,
+          "x2": 0.3,
+          "y2": 1
+         }
+        },
+        {
+         "frame": 10,
+         "value": 1,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 30,
+         "value": 1,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0,
+          "x2": 0.84,
+          "y2": 0
+         }
+        },
+        {
+         "frame": 38,
+         "value": 0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "y": [
+        {
+         "frame": 0,
+         "value": 1000,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1,
+          "x2": 0.3,
+          "y2": 1
+         }
+        },
+        {
+         "frame": 20,
+         "value": 960,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 30,
+         "value": 960,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0,
+          "x2": 0.84,
+          "y2": 0
+         }
+        },
+        {
+         "frame": 38,
+         "value": 1000,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": false
+     },
+     {
+      "id": "sponsors-2",
+      "name": "Fond",
+      "parent": "sponsors-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0,
+       "y": 0,
+       "width": 470,
+       "height": 72,
+       "fill": [
+        0.0706,
+        0.0588,
+        0.1216,
+        0.92
+       ],
+       "cornerRadius": 36,
+       "stroke": [
+        1,
+        1,
+        1,
+        0.12
+       ],
+       "strokeWidth": 1.5
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "sponsors-3",
+      "name": "Avec",
+      "parent": "sponsors-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 28,
+       "y": 0,
+       "width": 90,
+       "height": 72,
+       "fill": [
+        0.6039,
+        0.5843,
+        0.7412,
+        1
+       ],
+       "fontSize": 16,
+       "letterSpacing": 3
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "AVEC",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "sponsors-4",
+      "name": "Trait",
+      "parent": "sponsors-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 104,
+       "y": 22,
+       "width": 2,
+       "height": 28,
+       "fill": [
+        0.4824,
+        0.3608,
+        1,
+        1
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "sponsors-5",
+      "name": "Noms",
+      "type": "group",
+      "parent": "sponsors-1",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 124,
+       "y": 0,
+       "width": 320,
+       "height": 72
+      },
+      "tracks": {},
+      "bindings": {},
+      "clip": true,
+      "list": {
+       "key": "list",
+       "layout": "column",
+       "gap": 0
+      },
+      "roll": {
+       "mode": "one",
+       "dir": "up",
+       "by": "speed",
+       "speed": 120,
+       "duration": 30,
+       "pause": 4,
+       "fade": 0
+      }
+     },
+     {
+      "id": "sponsors-5-txt",
+      "name": "Texte",
+      "type": "text",
+      "parent": "sponsors-5",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0,
+       "y": 0,
+       "width": 320,
+       "height": 72,
+       "fontSize": 34,
+       "fill": [
+        0.9569,
+        0.949,
+        1,
+        1
+       ]
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{texte}}",
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "overflow": "fit"
+     }
+    ],
+    "zone": "sponsor",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "soon",
+    "name": "Le stream commence",
+    "duration": 150.0,
+    "markers": [
+     {
+      "id": "soon-air",
+      "frame": 110.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "title",
+      "label": "Titre",
+      "kind": "text",
+      "default": "LE STREAM COMMENCE"
+     },
+     {
+      "key": "event",
+      "label": "Événement",
+      "kind": "text",
+      "default": "NEXUS ARENA · SAISON 4 · DEMI-FINALES"
+     },
+     {
+      "key": "h1",
+      "label": "Heure 1",
+      "kind": "text",
+      "default": "18:00"
+     },
+     {
+      "key": "m1",
+      "label": "Match 1",
+      "kind": "text",
+      "default": "NEXUS vs VOLTA"
+     },
+     {
+      "key": "h2",
+      "label": "Heure 2",
+      "kind": "text",
+      "default": "19:30"
+     },
+     {
+      "key": "m2",
+      "label": "Match 2",
+      "kind": "text",
+      "default": "ORBIT vs KITSUNE"
+     },
+     {
+      "key": "h3",
+      "label": "Heure 3",
+      "kind": "text",
+      "default": "21:00"
+     },
+     {
+      "key": "m3",
+      "label": "Match 3",
+      "kind": "text",
+      "default": "GRANDE FINALE"
+     }
+    ],
+    "layers": [
+     {
+      "id": "soon-1",
+      "name": "Fond",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 1920.0,
+       "height": 1080.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 14.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 120.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 134.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": false
+     },
+     {
+      "id": "soon-2",
+      "name": "Noir",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 1920.0,
+       "height": 1080.0,
+       "fill": [
+        0.0275,
+        0.0235,
+        0.0471,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-3",
+      "name": "Halo violet",
+      "parent": "soon-1",
+      "type": "ellipse",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": -300.0,
+       "y": -400.0,
+       "width": 1300.0,
+       "height": 1300.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        0.6
+       ]
+      },
+      "tracks": {
+       "x": [
+        {
+         "frame": 0.0,
+         "value": -300.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 300.0,
+         "value": -150.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 600.0,
+         "value": -300.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "fillStyle": {
+       "kind": "radial",
+       "color2": "#7b5cff00",
+       "stops": [
+        {
+         "at": 20.0,
+         "color": "#7b5cff7a"
+        },
+        {
+         "at": 45.0,
+         "color": "#7b5cff40"
+        },
+        {
+         "at": 70.0,
+         "color": "#7b5cff15"
+        }
+       ]
+      }
+     },
+     {
+      "id": "soon-4",
+      "name": "Halo cyan",
+      "parent": "soon-1",
+      "type": "ellipse",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1100.0,
+       "y": 300.0,
+       "width": 1200.0,
+       "height": 1200.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        0.4
+       ]
+      },
+      "tracks": {
+       "y": [
+        {
+         "frame": 0.0,
+         "value": 300.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 300.0,
+         "value": 180.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 600.0,
+         "value": 300.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "fillStyle": {
+       "kind": "radial",
+       "color2": "#22e4ff00",
+       "stops": [
+        {
+         "at": 20.0,
+         "color": "#22e4ff52"
+        },
+        {
+         "at": 45.0,
+         "color": "#22e4ff2b"
+        },
+        {
+         "at": 70.0,
+         "color": "#22e4ff0e"
+        }
+       ]
+      }
+     },
+     {
+      "id": "soon-5",
+      "name": "Grille v0",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 80.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-6",
+      "name": "Grille v1",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 230.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-7",
+      "name": "Grille v2",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 380.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-8",
+      "name": "Grille v3",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 530.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-9",
+      "name": "Grille v4",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 680.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-10",
+      "name": "Grille v5",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 830.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-11",
+      "name": "Grille v6",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 980.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-12",
+      "name": "Grille v7",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1130.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-13",
+      "name": "Grille v8",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1280.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-14",
+      "name": "Grille v9",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1430.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-15",
+      "name": "Grille v10",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1580.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-16",
+      "name": "Grille v11",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1730.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-17",
+      "name": "Grille v12",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1880.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-18",
+      "name": "Grille h0",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 60.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-19",
+      "name": "Grille h1",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 200.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-20",
+      "name": "Grille h2",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 340.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-21",
+      "name": "Grille h3",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 480.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-22",
+      "name": "Grille h4",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 620.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-23",
+      "name": "Grille h5",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 760.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-24",
+      "name": "Grille h6",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 900.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-25",
+      "name": "Grille h7",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 1040.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-26",
+      "name": "Cadre",
+      "parent": "soon-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 40.0,
+       "y": 40.0,
+       "width": 1840.0,
+       "height": 1000.0,
+       "fill": [
+        0.0,
+        0.0,
+        0.0,
+        0
+       ],
+       "cornerRadius": 18.0,
+       "stroke": [
+        1.0,
+        1.0,
+        1.0,
+        0.12
+       ],
+       "strokeWidth": 2.0
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-27",
+      "name": "Événement",
+      "parent": null,
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 160.0,
+       "y": 220.0,
+       "width": 1100.0,
+       "height": 40.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        1.0
+       ],
+       "fontSize": 26.0,
+       "letterSpacing": 4.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 10.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 24.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 118.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{event}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "soon-28",
+      "name": "Titre",
+      "parent": null,
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 150.0,
+       "y": 260.0,
+       "width": 1200.0,
+       "height": 330.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 170.0,
+       "letterSpacing": 2.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 14.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 30.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 118.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "x": [
+        {
+         "frame": 0.0,
+         "value": 110.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 14.0,
+         "value": 110.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 40.0,
+         "value": 150.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 150.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 118.0,
+         "value": 110.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{title}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "top",
+      "uppercase": false,
+      "wrap": true,
+      "lineHeight": 0.9,
+      "lang": "fr"
+     },
+     {
+      "id": "soon-29",
+      "name": "Compte à rebours",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 160.0,
+       "y": 640.0,
+       "width": 520.0,
+       "height": 150.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 24.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 38.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 118.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": false
+     },
+     {
+      "id": "soon-30",
+      "name": "Compte à rebours · Fond",
+      "parent": "soon-29",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 520.0,
+       "height": 150.0,
+       "fill": [
+        0.0706,
+        0.0588,
+        0.1216,
+        0.85
+       ],
+       "cornerRadius": 16.0,
+       "stroke": [
+        0.4824,
+        0.3608,
+        1.0,
+        0.6
+       ],
+       "strokeWidth": 2.0
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-31",
+      "name": "Dans",
+      "parent": "soon-29",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 30.0,
+       "y": 18.0,
+       "width": 300.0,
+       "height": 30.0,
+       "fill": [
+        0.6039,
+        0.5843,
+        0.7412,
+        1.0
+       ],
+       "fontSize": 20.0,
+       "letterSpacing": 3.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "DÉBUT DANS",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "soon-32",
+      "name": "Minuteur",
+      "parent": "soon-29",
+      "type": "clock",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 30.0,
+       "y": 46.0,
+       "width": 460.0,
+       "height": 96.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 96.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "mode": "timer",
+      "format": "mm:ss",
+      "timezone": "Europe/Paris",
+      "target": "",
+      "timerMode": "countdown",
+      "lang": "fr-FR",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "cdDuration": 300000,
+      "startMode": "auto",
+      "atZero": "freeze"
+     },
+     {
+      "id": "soon-33",
+      "name": "Programme",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1300.0,
+       "y": 300.0,
+       "width": 480.0,
+       "height": 460.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 30.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 44.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 118.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "x": [
+        {
+         "frame": 0.0,
+         "value": 1360.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 30.0,
+         "value": 1360.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 54.0,
+         "value": 1300.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 110.0,
+         "value": 1300.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 118.0,
+         "value": 1360.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": false
+     },
+     {
+      "id": "soon-34",
+      "name": "AU PROGRAMME",
+      "parent": "soon-33",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 480.0,
+       "height": 40.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ],
+       "fontSize": 22.0,
+       "letterSpacing": 4.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "AU PROGRAMME",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "soon-35",
+      "name": "Programme · Ligne",
+      "parent": "soon-33",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 60.0,
+       "width": 480.0,
+       "height": 110.0,
+       "fill": [
+        0.0706,
+        0.0588,
+        0.1216,
+        0.8
+       ],
+       "cornerRadius": 12.0,
+       "stroke": [
+        1.0,
+        1.0,
+        1.0,
+        0.08
+       ],
+       "strokeWidth": 1.5
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-36",
+      "name": "Programme · Heure",
+      "parent": "soon-33",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 24.0,
+       "y": 60.0,
+       "width": 140.0,
+       "height": 110.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        1.0
+       ],
+       "fontSize": 44.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{h1}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "soon-37",
+      "name": "Programme · Match",
+      "parent": "soon-33",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 160.0,
+       "y": 60.0,
+       "width": 300.0,
+       "height": 110.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 30.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{m1}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "soon-38",
+      "name": "Programme · Ligne",
+      "parent": "soon-33",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 190.0,
+       "width": 480.0,
+       "height": 110.0,
+       "fill": [
+        0.0706,
+        0.0588,
+        0.1216,
+        0.8
+       ],
+       "cornerRadius": 12.0,
+       "stroke": [
+        1.0,
+        1.0,
+        1.0,
+        0.08
+       ],
+       "strokeWidth": 1.5
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-39",
+      "name": "Programme · Heure",
+      "parent": "soon-33",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 24.0,
+       "y": 190.0,
+       "width": 140.0,
+       "height": 110.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        1.0
+       ],
+       "fontSize": 44.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{h2}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "soon-40",
+      "name": "Programme · Match",
+      "parent": "soon-33",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 160.0,
+       "y": 190.0,
+       "width": 300.0,
+       "height": 110.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 30.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{m2}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "soon-41",
+      "name": "Programme · Ligne",
+      "parent": "soon-33",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 320.0,
+       "width": 480.0,
+       "height": 110.0,
+       "fill": [
+        0.0706,
+        0.0588,
+        0.1216,
+        0.8
+       ],
+       "cornerRadius": 12.0,
+       "stroke": [
+        1.0,
+        1.0,
+        1.0,
+        0.08
+       ],
+       "strokeWidth": 1.5
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "soon-42",
+      "name": "Programme · Heure",
+      "parent": "soon-33",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 24.0,
+       "y": 320.0,
+       "width": 140.0,
+       "height": 110.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        1.0
+       ],
+       "fontSize": 44.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{h3}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "soon-43",
+      "name": "Programme · Match",
+      "parent": "soon-33",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 160.0,
+       "y": 320.0,
+       "width": 300.0,
+       "height": 110.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 30.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{m3}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     }
+    ],
+    "zone": "full",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "brb",
+    "name": "On revient vite",
+    "duration": 130.0,
+    "markers": [
+     {
+      "id": "brb-air",
+      "frame": 90.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "title",
+      "label": "Titre",
+      "kind": "text",
+      "default": "ON REVIENT VITE"
+     },
+     {
+      "key": "sub",
+      "label": "Message",
+      "kind": "text",
+      "default": "Pause technique · suivez-nous sur @nexusarena"
+     }
+    ],
+    "layers": [
+     {
+      "id": "brb-1",
+      "name": "Fond",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 1920.0,
+       "height": 1080.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 14.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 114.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": false
+     },
+     {
+      "id": "brb-2",
+      "name": "Noir",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 1920.0,
+       "height": 1080.0,
+       "fill": [
+        0.0275,
+        0.0235,
+        0.0471,
+        1.0
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-3",
+      "name": "Halo violet",
+      "parent": "brb-1",
+      "type": "ellipse",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": -300.0,
+       "y": -400.0,
+       "width": 1300.0,
+       "height": 1300.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        0.6
+       ]
+      },
+      "tracks": {
+       "x": [
+        {
+         "frame": 0.0,
+         "value": -300.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 300.0,
+         "value": -150.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 600.0,
+         "value": -300.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "fillStyle": {
+       "kind": "radial",
+       "color2": "#7b5cff00",
+       "stops": [
+        {
+         "at": 20.0,
+         "color": "#7b5cff7a"
+        },
+        {
+         "at": 45.0,
+         "color": "#7b5cff40"
+        },
+        {
+         "at": 70.0,
+         "color": "#7b5cff15"
+        }
+       ]
+      }
+     },
+     {
+      "id": "brb-4",
+      "name": "Halo cyan",
+      "parent": "brb-1",
+      "type": "ellipse",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1100.0,
+       "y": 300.0,
+       "width": 1200.0,
+       "height": 1200.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        0.4
+       ]
+      },
+      "tracks": {
+       "y": [
+        {
+         "frame": 0.0,
+         "value": 300.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 300.0,
+         "value": 180.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 600.0,
+         "value": 300.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.65,
+          "y1": 0.0,
+          "x2": 0.35,
+          "y2": 1.0
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "fillStyle": {
+       "kind": "radial",
+       "color2": "#22e4ff00",
+       "stops": [
+        {
+         "at": 20.0,
+         "color": "#22e4ff52"
+        },
+        {
+         "at": 45.0,
+         "color": "#22e4ff2b"
+        },
+        {
+         "at": 70.0,
+         "color": "#22e4ff0e"
+        }
+       ]
+      }
+     },
+     {
+      "id": "brb-5",
+      "name": "Grille v0",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 80.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-6",
+      "name": "Grille v1",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 230.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-7",
+      "name": "Grille v2",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 380.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-8",
+      "name": "Grille v3",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 530.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-9",
+      "name": "Grille v4",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 680.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-10",
+      "name": "Grille v5",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 830.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-11",
+      "name": "Grille v6",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 980.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-12",
+      "name": "Grille v7",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1130.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-13",
+      "name": "Grille v8",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1280.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-14",
+      "name": "Grille v9",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1430.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-15",
+      "name": "Grille v10",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1580.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-16",
+      "name": "Grille v11",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1730.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-17",
+      "name": "Grille v12",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1880.0,
+       "y": 0.0,
+       "width": 1.0,
+       "height": 1080.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-18",
+      "name": "Grille h0",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 60.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-19",
+      "name": "Grille h1",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 200.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-20",
+      "name": "Grille h2",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 340.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-21",
+      "name": "Grille h3",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 480.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-22",
+      "name": "Grille h4",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 620.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-23",
+      "name": "Grille h5",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 760.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-24",
+      "name": "Grille h6",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 900.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-25",
+      "name": "Grille h7",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 1040.0,
+       "width": 1920.0,
+       "height": 1.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        0.04
+       ]
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-26",
+      "name": "Cadre",
+      "parent": "brb-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 40.0,
+       "y": 40.0,
+       "width": 1840.0,
+       "height": 1000.0,
+       "fill": [
+        0.0,
+        0.0,
+        0.0,
+        0
+       ],
+       "cornerRadius": 18.0,
+       "stroke": [
+        1.0,
+        1.0,
+        1.0,
+        0.12
+       ],
+       "strokeWidth": 2.0
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "brb-27",
+      "name": "Barre",
+      "parent": null,
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 760.0,
+       "y": 380.0,
+       "width": 400.0,
+       "height": 6.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ]
+      },
+      "tracks": {
+       "scaleX": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 32.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 90.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 100.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "fillStyle": {
+       "kind": "linear",
+       "color2": "#22e4ff",
+       "angle": 90.0
+      }
+     },
+     {
+      "id": "brb-28",
+      "name": "Titre",
+      "parent": null,
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 160.0,
+       "y": 400.0,
+       "width": 1600.0,
+       "height": 200.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 190.0,
+       "letterSpacing": 4.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 26.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 90.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 98.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "scaleX": [
+        {
+         "frame": 0.0,
+         "value": 0.9,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 0.9,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 38.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 90.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 98.0,
+         "value": 0.9,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "scaleY": [
+        {
+         "frame": 0.0,
+         "value": 0.9,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 12.0,
+         "value": 0.9,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 38.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 90.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 98.0,
+         "value": 0.9,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{title}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "center",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "brb-29",
+      "name": "Message",
+      "parent": null,
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 160.0,
+       "y": 610.0,
+       "width": 1600.0,
+       "height": 50.0,
+       "fill": [
+        0.6039,
+        0.5843,
+        0.7412,
+        1.0
+       ],
+       "fontSize": 32.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 20.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 34.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 90.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 98.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{sub}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 500,
+      "align": "center",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "brb-30",
+      "name": "Minuteur",
+      "parent": null,
+      "type": "clock",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 760.0,
+       "y": 700.0,
+       "width": 400.0,
+       "height": 90.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        1.0
+       ],
+       "fontSize": 72.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 26.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 40.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 90.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 98.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "mode": "timer",
+      "format": "mm:ss",
+      "timezone": "Europe/Paris",
+      "target": "",
+      "timerMode": "countdown",
+      "lang": "fr-FR",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "center",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "cdDuration": 180000,
+      "startMode": "auto"
+     }
+    ],
+    "zone": "full",
+    "revision": 1,
+    "markerModel": 2
+   },
+   {
+    "id": "alert",
+    "name": "Alerte abonné",
+    "duration": 150.0,
+    "markers": [
+     {
+      "id": "alert-air",
+      "frame": 120.0,
+      "name": "On air",
+      "kind": "out"
+     }
+    ],
+    "fields": [
+     {
+      "key": "kind",
+      "label": "Type",
+      "kind": "text",
+      "default": "NOUVEL ABONNÉ",
+      "options": [
+       [
+        "NOUVEL ABONNÉ",
+        "Abonné"
+       ],
+       [
+        "NOUVEAU MEMBRE",
+        "Membre"
+       ],
+       [
+        "MERCI POUR LE DON",
+        "Don"
+       ],
+       [
+        "RAID EN COURS",
+        "Raid"
+       ]
+      ]
+     },
+     {
+      "key": "name",
+      "label": "Pseudo",
+      "kind": "text",
+      "default": "PixelWarden"
+     },
+     {
+      "key": "msg",
+      "label": "Message",
+      "kind": "text",
+      "default": "Allez NEXUS, on y croit !"
+     }
+    ],
+    "layers": [
+     {
+      "id": "alert-1",
+      "name": "Alerte",
+      "parent": null,
+      "type": "group",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 1360.0,
+       "y": 60.0,
+       "width": 480.0,
+       "height": 180.0
+      },
+      "tracks": {
+       "x": [
+        {
+         "frame": 0.0,
+         "value": 1940.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 22.0,
+         "value": 1360.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 120.0,
+         "value": 1360.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 134.0,
+         "value": 1940.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 120.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 130.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "clip": false
+     },
+     {
+      "id": "alert-2",
+      "name": "Lueur",
+      "parent": "alert-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 0.0,
+       "y": 0.0,
+       "width": 480.0,
+       "height": 180.0,
+       "fill": [
+        0.4824,
+        0.3608,
+        1.0,
+        1.0
+       ],
+       "cornerRadius": 18.0,
+       "shadowColor": [
+        0.4824,
+        0.3608,
+        1.0,
+        0.6
+       ],
+       "shadowX": 0.0,
+       "shadowY": 0.0,
+       "shadowBlur": 40.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "fillStyle": {
+       "kind": "linear",
+       "color2": "#22e4ff",
+       "angle": 120.0
+      },
+      "dropShadow": true
+     },
+     {
+      "id": "alert-3",
+      "name": "Fond",
+      "parent": "alert-1",
+      "type": "rect",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 4.0,
+       "y": 4.0,
+       "width": 472.0,
+       "height": 172.0,
+       "fill": [
+        0.0706,
+        0.0588,
+        0.1216,
+        0.97
+       ],
+       "cornerRadius": 15.0
+      },
+      "tracks": {},
+      "bindings": {}
+     },
+     {
+      "id": "alert-4",
+      "name": "Type",
+      "parent": "alert-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 30.0,
+       "y": 22.0,
+       "width": 420.0,
+       "height": 30.0,
+       "fill": [
+        0.1333,
+        0.8941,
+        1.0,
+        1.0
+       ],
+       "fontSize": 20.0,
+       "letterSpacing": 3.0
+      },
+      "tracks": {},
+      "bindings": {},
+      "text": "{{kind}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 700,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "alert-5",
+      "name": "Pseudo",
+      "parent": "alert-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 30.0,
+       "y": 52.0,
+       "width": 420.0,
+       "height": 76.0,
+       "fill": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "fontSize": 66.0,
+       "letterSpacing": 1.5
+      },
+      "tracks": {
+       "scaleX": [
+        {
+         "frame": 0.0,
+         "value": 0.7,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": 0.7,
+         "easing": {
+          "type": "back"
+         }
+        },
+        {
+         "frame": 24.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 120.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 128.0,
+         "value": 0.7,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ],
+       "scaleY": [
+        {
+         "frame": 0.0,
+         "value": 0.7,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 8.0,
+         "value": 0.7,
+         "easing": {
+          "type": "back"
+         }
+        },
+        {
+         "frame": 24.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 120.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 128.0,
+         "value": 0.7,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{name}}",
+      "fontFamily": "Bebas Neue",
+      "fontWeight": 400,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     },
+     {
+      "id": "alert-6",
+      "name": "Message",
+      "parent": "alert-1",
+      "type": "text",
+      "visible": true,
+      "locked": false,
+      "props": {
+       "x": 30.0,
+       "y": 126.0,
+       "width": 420.0,
+       "height": 36.0,
+       "fill": [
+        0.6039,
+        0.5843,
+        0.7412,
+        1.0
+       ],
+       "fontSize": 22.0
+      },
+      "tracks": {
+       "opacity": [
+        {
+         "frame": 0.0,
+         "value": 0.0,
+         "easing": {
+          "type": "hold"
+         }
+        },
+        {
+         "frame": 16.0,
+         "value": 0.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.16,
+          "y1": 1.0,
+          "x2": 0.3,
+          "y2": 1.0
+         }
+        },
+        {
+         "frame": 28.0,
+         "value": 1.0,
+         "easing": {
+          "type": "linear"
+         }
+        },
+        {
+         "frame": 120.0,
+         "value": 1.0,
+         "easing": {
+          "type": "bezier",
+          "x1": 0.7,
+          "y1": 0.0,
+          "x2": 0.84,
+          "y2": 0.0
+         }
+        },
+        {
+         "frame": 128.0,
+         "value": 0.0,
+         "easing": {
+          "type": "linear"
+         }
+        }
+       ]
+      },
+      "bindings": {},
+      "text": "{{msg}}",
+      "fontFamily": "Space Grotesk",
+      "fontWeight": 500,
+      "align": "left",
+      "verticalAlign": "middle",
+      "uppercase": false,
+      "lang": "fr"
+     }
+    ],
+    "zone": "alert",
+    "revision": 1,
+    "markerModel": 2
+   }
+  ],
+  "rundown": [
+   {
+    "id": "match-00-nexus-vs-volta",
+    "name": "NEXUS vs VOLTA",
+    "templateId": "match",
+    "zone": "top",
+    "playlist": "match",
+    "layer": 30,
+    "data": {}
+   },
+   {
+    "id": "match-01-cam-kairo",
+    "name": "Cam Kairo",
+    "templateId": "cam",
+    "zone": "cam",
+    "playlist": "match",
+    "layer": 20,
+    "data": {}
+   },
+   {
+    "id": "match-02-cam-vexa",
+    "name": "Cam Vexa",
+    "templateId": "cam",
+    "zone": "cam",
+    "playlist": "match",
+    "layer": 20,
+    "data": {
+     "player": "Vexa",
+     "real": "Inès Morel",
+     "team": "VT",
+     "role": "CONTRÔLEUR",
+     "color": "#22e4ff"
+    }
+   },
+   {
+    "id": "match-03-partenaires",
+    "name": "Partenaires",
+    "templateId": "sponsors",
+    "zone": "sponsor",
+    "playlist": "match",
+    "layer": 25,
+    "data": {}
+   },
+   {
+    "id": "avant-04-le-stream-commence",
+    "name": "Le stream commence",
+    "templateId": "soon",
+    "zone": "full",
+    "playlist": "avant",
+    "layer": 50,
+    "data": {}
+   },
+   {
+    "id": "match-05-pause",
+    "name": "Pause",
+    "templateId": "brb",
+    "zone": "full",
+    "playlist": "match",
+    "layer": 50,
+    "data": {}
+   },
+   {
+    "id": "alertes-06-nouvel-abonné",
+    "name": "Nouvel abonné",
+    "templateId": "alert",
+    "zone": "alert",
+    "playlist": "alertes",
+    "layer": 40,
+    "data": {}
+   },
+   {
+    "id": "alertes-07-don",
+    "name": "Don",
+    "templateId": "alert",
+    "zone": "alert",
+    "playlist": "alertes",
+    "layer": 40,
+    "data": {
+     "kind": "MERCI POUR LE DON",
+     "name": "Moka_42",
+     "msg": "20 € · GG les gars !"
+    }
+   }
+  ],
+  "zones": [
+   {
+    "id": "top",
+    "name": "Bandeau de match",
+    "layer": 30,
+    "color": "#22e4ff",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.25,
+      "y": 0.02,
+      "width": 0.5,
+      "height": 0.12
+     }
+    }
+   },
+   {
+    "id": "cam",
+    "name": "Caméra",
+    "layer": 20,
+    "color": "#7c5cff",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.02,
+      "y": 0.6,
+      "width": 0.32,
+      "height": 0.38
+     }
+    }
+   },
+   {
+    "id": "sponsor",
+    "name": "Partenaires",
+    "layer": 25,
+    "color": "#f5a524",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.7,
+      "y": 0.88,
+      "width": 0.28,
+      "height": 0.1
+     }
+    }
+   },
+   {
+    "id": "alert",
+    "name": "Alertes",
+    "layer": 40,
+    "color": "#ff3b5c",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.7,
+      "y": 0.04,
+      "width": 0.28,
+      "height": 0.2
+     }
+    }
+   },
+   {
+    "id": "full",
+    "name": "Plein écran",
+    "layer": 50,
+    "color": "#94a3b8",
+    "transition": "sequential",
+    "areas": {
+     "main": {
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0
+     }
+    }
+   }
+  ],
+  "playlists": [
+   {
+    "id": "avant",
+    "name": "Avant le match"
+   },
+   {
+    "id": "match",
+    "name": "Match"
+   },
+   {
+    "id": "alertes",
+    "name": "Alertes"
+   }
+  ],
+  "formats": [],
+  "language": "fr"
+ }
+}

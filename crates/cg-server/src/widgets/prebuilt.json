@@ -1,0 +1,2408 @@
+[
+ {
+  "id": "scoreboard",
+  "name": "Tableau des scores",
+  "description": "Deux équipes, scores, fautes, période, chrono de jeu et chrono des tirs.",
+  "category": "sport",
+  "vars": [
+   {
+    "name": "score_1",
+    "initial": "0",
+    "keep": true,
+    "kind": "number"
+   },
+   {
+    "name": "score_2",
+    "initial": "0",
+    "keep": true,
+    "kind": "number"
+   },
+   {
+    "name": "fautes_1",
+    "initial": "0",
+    "keep": true,
+    "kind": "number"
+   },
+   {
+    "name": "fautes_2",
+    "initial": "0",
+    "keep": true,
+    "kind": "number"
+   },
+   {
+    "name": "periode",
+    "initial": "Q1",
+    "list": [
+     "Q1",
+     "Q2",
+     "Q3",
+     "Q4",
+     "Prol."
+    ],
+    "keep": true,
+    "kind": "list"
+   }
+  ],
+  "controls": [
+   {
+    "id": "lire",
+    "actions": [
+     {
+      "op": "timer",
+      "var": "",
+      "value": "toggle",
+      "layer": "chrono"
+     }
+    ],
+    "icon": "play",
+    "key": "P",
+    "label": "Lire / Pause",
+    "main": true
+   },
+   {
+    "id": "annuler",
+    "actions": [
+     {
+      "op": "undo",
+      "var": "",
+      "value": ""
+     }
+    ],
+    "icon": "undo",
+    "key": "Z",
+    "label": "Annuler"
+   },
+   {
+    "id": "precedente",
+    "actions": [
+     {
+      "op": "prev",
+      "var": "periode",
+      "value": ""
+     }
+    ],
+    "icon": "prev",
+    "label": "Période précédente"
+   },
+   {
+    "id": "suivante",
+    "actions": [
+     {
+      "op": "next",
+      "var": "periode",
+      "value": ""
+     },
+     {
+      "op": "reset",
+      "var": "fautes_1",
+      "value": ""
+     },
+     {
+      "op": "reset",
+      "var": "fautes_2",
+      "value": ""
+     },
+     {
+      "op": "timer",
+      "var": "",
+      "value": "reset",
+      "layer": "chrono"
+     }
+    ],
+    "icon": "next",
+    "label": "Période suivante"
+   },
+   {
+    "id": "zero",
+    "actions": [
+     {
+      "op": "reset",
+      "var": "",
+      "value": ""
+     },
+     {
+      "op": "timer",
+      "var": "",
+      "value": "reset",
+      "layer": "chrono"
+     },
+     {
+      "op": "timer",
+      "var": "",
+      "value": "reset",
+      "layer": "tirs"
+     }
+    ],
+    "confirm": true,
+    "icon": "reset",
+    "label": "Réinitialiser le match",
+    "tone": "red"
+   },
+   {
+    "id": "moins1",
+    "actions": [
+     {
+      "op": "add",
+      "var": "score_1",
+      "value": "-1"
+     }
+    ],
+    "label": "−1",
+    "place": "row",
+    "row": "PAR"
+   },
+   {
+    "id": "p3_1",
+    "actions": [
+     {
+      "op": "add",
+      "var": "score_1",
+      "value": "3"
+     }
+    ],
+    "key": "Q",
+    "label": "+3",
+    "place": "row",
+    "row": "PAR"
+   },
+   {
+    "id": "p2_1",
+    "actions": [
+     {
+      "op": "add",
+      "var": "score_1",
+      "value": "2"
+     }
+    ],
+    "label": "+2",
+    "place": "row",
+    "row": "PAR"
+   },
+   {
+    "id": "p1_1",
+    "actions": [
+     {
+      "op": "add",
+      "var": "score_1",
+      "value": "1"
+     }
+    ],
+    "label": "+1",
+    "place": "row",
+    "row": "PAR"
+   },
+   {
+    "id": "moins2",
+    "actions": [
+     {
+      "op": "add",
+      "var": "score_2",
+      "value": "-1"
+     }
+    ],
+    "label": "−1",
+    "place": "row",
+    "row": "MON"
+   },
+   {
+    "id": "p3_2",
+    "actions": [
+     {
+      "op": "add",
+      "var": "score_2",
+      "value": "3"
+     }
+    ],
+    "key": "M",
+    "label": "+3",
+    "place": "row",
+    "row": "MON"
+   },
+   {
+    "id": "p2_2",
+    "actions": [
+     {
+      "op": "add",
+      "var": "score_2",
+      "value": "2"
+     }
+    ],
+    "label": "+2",
+    "place": "row",
+    "row": "MON"
+   },
+   {
+    "id": "p1_2",
+    "actions": [
+     {
+      "op": "add",
+      "var": "score_2",
+      "value": "1"
+     }
+    ],
+    "label": "+1",
+    "place": "row",
+    "row": "MON"
+   },
+   {
+    "id": "chrono",
+    "actions": [
+     {
+      "op": "timer",
+      "var": "",
+      "value": "set",
+      "layer": "chrono",
+      "arg": "$value"
+     }
+    ],
+    "choose": true,
+    "kind": "field",
+    "label": "Chrono",
+    "place": "settings",
+    "row": "Chrono"
+   },
+   {
+    "id": "faute1",
+    "actions": [
+     {
+      "op": "add",
+      "var": "fautes_1",
+      "value": "1"
+     }
+    ],
+    "choose": true,
+    "label": "PAR",
+    "place": "settings",
+    "row": "Fautes"
+   },
+   {
+    "id": "faute2",
+    "actions": [
+     {
+      "op": "add",
+      "var": "fautes_2",
+      "value": "1"
+     }
+    ],
+    "choose": true,
+    "label": "MON",
+    "place": "settings",
+    "row": "Fautes"
+   },
+   {
+    "id": "tirs24",
+    "actions": [
+     {
+      "op": "timer",
+      "var": "",
+      "value": "restart",
+      "layer": "tirs"
+     }
+    ],
+    "choose": true,
+    "label": "24",
+    "place": "settings",
+    "row": "Chrono des tirs"
+   },
+   {
+    "id": "tirs14",
+    "actions": [
+     {
+      "op": "timer",
+      "var": "",
+      "value": "set",
+      "layer": "tirs",
+      "arg": "0:14"
+     },
+     {
+      "op": "timer",
+      "var": "",
+      "value": "start",
+      "layer": "tirs"
+     }
+    ],
+    "choose": true,
+    "label": "14",
+    "place": "settings",
+    "row": "Chrono des tirs"
+   }
+  ],
+  "anims": [
+   {
+    "id": "arrivee",
+    "name": "Arrivée",
+    "trigger": {
+     "on": "arrival"
+    },
+    "fps": 50,
+    "duration": 40,
+    "tracks": {
+     "eq1": {
+      "opacity": [
+       {
+        "frame": 0,
+        "value": 0,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 12,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ],
+      "x": [
+       {
+        "frame": 0,
+        "value": -30,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 15,
+        "value": 0,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ]
+     },
+     "eq2": {
+      "opacity": [
+       {
+        "frame": 6,
+        "value": 0,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 18,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ],
+      "x": [
+       {
+        "frame": 6,
+        "value": 420,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 21,
+        "value": 450,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ]
+     },
+     "periode": {
+      "opacity": [
+       {
+        "frame": 15,
+        "value": 0,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 30,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ]
+     },
+     "chrono": {
+      "opacity": [
+       {
+        "frame": 18,
+        "value": 0,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 32,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ]
+     },
+     "tirs": {
+      "opacity": [
+       {
+        "frame": 22,
+        "value": 0,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 36,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "panier1",
+    "name": "Panier · équipe 1",
+    "trigger": {
+     "on": "increase",
+     "var": "score_1"
+    },
+    "fps": 50,
+    "duration": 30,
+    "tracks": {
+     "score1": {
+      "scaleX": [
+       {
+        "frame": 0,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 6,
+        "value": 1.35,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 24,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ],
+      "scaleY": [
+       {
+        "frame": 0,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 6,
+        "value": 1.35,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 24,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "panier2",
+    "name": "Panier · équipe 2",
+    "trigger": {
+     "on": "increase",
+     "var": "score_2"
+    },
+    "fps": 50,
+    "duration": 30,
+    "tracks": {
+     "score2": {
+      "scaleX": [
+       {
+        "frame": 0,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 6,
+        "value": 1.35,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 24,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ],
+      "scaleY": [
+       {
+        "frame": 0,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 6,
+        "value": 1.35,
+        "easing": {
+         "type": "easeOut"
+        }
+       },
+       {
+        "frame": 24,
+        "value": 1,
+        "easing": {
+         "type": "easeOut"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "periode",
+    "name": "Nouvelle période",
+    "trigger": {
+     "on": "change",
+     "var": "periode"
+    },
+    "fps": 50,
+    "duration": 30,
+    "tracks": {
+     "periode": {
+      "opacity": [
+       {
+        "frame": 0,
+        "value": 1,
+        "easing": {
+         "type": "linear"
+        }
+       },
+       {
+        "frame": 5,
+        "value": 0.2,
+        "easing": {
+         "type": "linear"
+        }
+       },
+       {
+        "frame": 12,
+        "value": 1,
+        "easing": {
+         "type": "linear"
+        }
+       },
+       {
+        "frame": 18,
+        "value": 0.2,
+        "easing": {
+         "type": "linear"
+        }
+       },
+       {
+        "frame": 30,
+        "value": 1,
+        "easing": {
+         "type": "linear"
+        }
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "height": 100,
+  "icon": "trophy",
+  "layers": [
+   {
+    "id": "fond",
+    "name": "Fond",
+    "type": "rect",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "width": 1240,
+     "height": 100,
+     "x": 0,
+     "y": 0,
+     "fill": [
+      0.0392156862745098,
+      0.0392156862745098,
+      0.054901960784313725,
+      0.96
+     ]
+    }
+   },
+   {
+    "id": "eq1",
+    "name": "Équipe 1",
+    "type": "group",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "clip": false,
+    "props": {
+     "x": 0,
+     "y": 0,
+     "width": 450,
+     "height": 100
+    }
+   },
+   {
+    "id": "couleur1",
+    "name": "Couleur 1",
+    "type": "rect",
+    "parent": "eq1",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "width": 450,
+     "height": 100,
+     "x": 0,
+     "y": 0,
+     "fill": [
+      0.10588235294117648,
+      0.1843137254901961,
+      0.4509803921568627,
+      1
+     ]
+    }
+   },
+   {
+    "id": "liseré1",
+    "name": "Liseré 1",
+    "type": "rect",
+    "parent": "eq1",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "width": 450,
+     "height": 6,
+     "x": 0,
+     "y": 94,
+     "fill": [
+      1,
+      0.41568627450980394,
+      0.07450980392156863,
+      1
+     ]
+    }
+   },
+   {
+    "id": "nom1",
+    "name": "Nom 1",
+    "type": "text",
+    "parent": "eq1",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "PARIS",
+    "fontFamily": "Barlow Condensed",
+    "fontWeight": 800,
+    "align": "left",
+    "verticalAlign": "middle",
+    "props": {
+     "x": 28,
+     "y": 6,
+     "width": 280,
+     "height": 76,
+     "fontSize": 56,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ]
+    }
+   },
+   {
+    "id": "score1",
+    "name": "Score 1",
+    "type": "counter",
+    "parent": "eq1",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "from": "0",
+    "to": "{{score_1}}",
+    "duration": 2,
+    "decimals": 0,
+    "prefix": "",
+    "suffix": "",
+    "grouping": false,
+    "fontFamily": "Barlow Condensed",
+    "fontWeight": 800,
+    "align": "right",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "tabular": true,
+    "transition": "roll",
+    "props": {
+     "width": 124,
+     "height": 80,
+     "fontSize": 70,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ],
+     "x": 300,
+     "y": 4
+    }
+   },
+   {
+    "id": "fautes1",
+    "name": "Fautes 1",
+    "type": "group",
+    "parent": "eq1",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "clip": false,
+    "repeat": {
+     "count": 5,
+     "lit": "fautes_1",
+     "layout": "row",
+     "gap": 7,
+     "off": 0.22
+    },
+    "props": {
+     "x": 30,
+     "y": 80,
+     "width": 90,
+     "height": 10
+    }
+   },
+   {
+    "id": "pastille1",
+    "name": "Pastille",
+    "type": "ellipse",
+    "parent": "fautes1",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "lockRatio": true,
+    "strokeStyle": {
+     "position": "inside"
+    },
+    "props": {
+     "width": 10,
+     "height": 10,
+     "x": 0,
+     "y": 0,
+     "fill": [
+      1,
+      0.41568627450980394,
+      0.07450980392156863,
+      1
+     ],
+     "strokeWidth": 0
+    }
+   },
+   {
+    "id": "eq2",
+    "name": "Équipe 2",
+    "type": "group",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "clip": false,
+    "props": {
+     "x": 450,
+     "y": 0,
+     "width": 450,
+     "height": 100
+    }
+   },
+   {
+    "id": "couleur2",
+    "name": "Couleur 2",
+    "type": "rect",
+    "parent": "eq2",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "width": 450,
+     "height": 100,
+     "x": 0,
+     "y": 0,
+     "fill": [
+      0.7843137254901961,
+      0.06274509803921569,
+      0.1803921568627451,
+      1
+     ]
+    }
+   },
+   {
+    "id": "liseré2",
+    "name": "Liseré 2",
+    "type": "rect",
+    "parent": "eq2",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "width": 450,
+     "height": 6,
+     "x": 0,
+     "y": 94,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ]
+    }
+   },
+   {
+    "id": "nom2",
+    "name": "Nom 2",
+    "type": "text",
+    "parent": "eq2",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "MONACO",
+    "fontFamily": "Barlow Condensed",
+    "fontWeight": 800,
+    "align": "left",
+    "verticalAlign": "middle",
+    "props": {
+     "x": 28,
+     "y": 6,
+     "width": 280,
+     "height": 76,
+     "fontSize": 56,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ]
+    }
+   },
+   {
+    "id": "score2",
+    "name": "Score 2",
+    "type": "counter",
+    "parent": "eq2",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "from": "0",
+    "to": "{{score_2}}",
+    "duration": 2,
+    "decimals": 0,
+    "prefix": "",
+    "suffix": "",
+    "grouping": false,
+    "fontFamily": "Barlow Condensed",
+    "fontWeight": 800,
+    "align": "right",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "tabular": true,
+    "transition": "roll",
+    "props": {
+     "width": 124,
+     "height": 80,
+     "fontSize": 70,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ],
+     "x": 300,
+     "y": 4
+    }
+   },
+   {
+    "id": "fautes2",
+    "name": "Fautes 2",
+    "type": "group",
+    "parent": "eq2",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "clip": false,
+    "repeat": {
+     "count": 5,
+     "lit": "fautes_2",
+     "layout": "row",
+     "gap": 7,
+     "off": 0.22
+    },
+    "props": {
+     "x": 30,
+     "y": 80,
+     "width": 90,
+     "height": 10
+    }
+   },
+   {
+    "id": "pastille2",
+    "name": "Pastille",
+    "type": "ellipse",
+    "parent": "fautes2",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "lockRatio": true,
+    "strokeStyle": {
+     "position": "inside"
+    },
+    "props": {
+     "width": 10,
+     "height": 10,
+     "x": 0,
+     "y": 0,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ],
+     "strokeWidth": 0
+    }
+   },
+   {
+    "id": "periode",
+    "name": "Période",
+    "type": "text",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{periode}}",
+    "fontFamily": "Barlow Condensed",
+    "fontWeight": 700,
+    "align": "center",
+    "verticalAlign": "middle",
+    "props": {
+     "x": 905,
+     "y": 10,
+     "width": 80,
+     "height": 80,
+     "fontSize": 46,
+     "fill": [
+      1,
+      0.41568627450980394,
+      0.07450980392156863,
+      1
+     ]
+    }
+   },
+   {
+    "id": "chrono",
+    "name": "Chrono",
+    "type": "clock",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "mode": "timer",
+    "format": "mm:ss",
+    "timezone": "",
+    "target": "",
+    "fontFamily": "Barlow Condensed",
+    "fontWeight": 700,
+    "align": "center",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "timerMode": "countdown",
+    "cdDuration": 600000,
+    "manualStart": true,
+    "startMode": "auto",
+    "steps": [
+     {
+      "on": true,
+      "at": 60,
+      "color": "#f59e0b",
+      "bg": "",
+      "blink": false
+     },
+     {
+      "on": true,
+      "at": 10,
+      "color": "#ff3b5c",
+      "bg": "",
+      "blink": true
+     }
+    ],
+    "props": {
+     "width": 160,
+     "height": 100,
+     "fontSize": 64,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ],
+     "x": 985,
+     "y": 0
+    }
+   },
+   {
+    "id": "tirs",
+    "name": "Chrono des tirs",
+    "type": "clock",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "mode": "timer",
+    "format": "ss",
+    "timezone": "",
+    "target": "",
+    "fontFamily": "Barlow Condensed",
+    "fontWeight": 700,
+    "align": "center",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "timerMode": "countdown",
+    "cdDuration": 24000,
+    "manualStart": true,
+    "startMode": "auto",
+    "steps": [
+     {
+      "on": true,
+      "at": 60,
+      "color": "#f59e0b",
+      "bg": "",
+      "blink": false
+     },
+     {
+      "on": true,
+      "at": 10,
+      "color": "#ff3b5c",
+      "bg": "",
+      "blink": true
+     }
+    ],
+    "props": {
+     "width": 80,
+     "height": 80,
+     "fontSize": 48,
+     "fill": [
+      1,
+      0.8235294117647058,
+      0,
+      1
+     ],
+     "x": 1150,
+     "y": 10
+    }
+   }
+  ],
+  "options": [
+   {
+    "id": "nom1",
+    "name": "Nom",
+    "group": "Équipe 1",
+    "kind": "text",
+    "default": "PARIS",
+    "targets": [
+     {
+      "layer": "nom1",
+      "path": "text"
+     }
+    ]
+   },
+   {
+    "id": "couleur1",
+    "name": "Couleur",
+    "group": "Équipe 1",
+    "kind": "color",
+    "default": "#1b2f73",
+    "targets": [
+     {
+      "layer": "couleur1",
+      "path": "props.fill"
+     }
+    ]
+   },
+   {
+    "id": "liseré1",
+    "name": "Accent",
+    "group": "Équipe 1",
+    "kind": "color",
+    "default": "#ff6a13",
+    "targets": [
+     {
+      "layer": "liseré1",
+      "path": "props.fill"
+     },
+     {
+      "layer": "pastille1",
+      "path": "props.fill"
+     }
+    ]
+   },
+   {
+    "id": "nom2",
+    "name": "Nom",
+    "group": "Équipe 2",
+    "kind": "text",
+    "default": "MONACO",
+    "targets": [
+     {
+      "layer": "nom2",
+      "path": "text"
+     }
+    ]
+   },
+   {
+    "id": "couleur2",
+    "name": "Couleur",
+    "group": "Équipe 2",
+    "kind": "color",
+    "default": "#c8102e",
+    "targets": [
+     {
+      "layer": "couleur2",
+      "path": "props.fill"
+     }
+    ]
+   },
+   {
+    "id": "liseré2",
+    "name": "Accent",
+    "group": "Équipe 2",
+    "kind": "color",
+    "default": "#ffffff",
+    "targets": [
+     {
+      "layer": "liseré2",
+      "path": "props.fill"
+     },
+     {
+      "layer": "pastille2",
+      "path": "props.fill"
+     }
+    ]
+   },
+   {
+    "id": "police",
+    "name": "Police",
+    "group": "Style",
+    "kind": "font",
+    "default": "Barlow Condensed",
+    "targets": [
+     {
+      "layer": "nom1",
+      "path": "fontFamily"
+     },
+     {
+      "layer": "nom2",
+      "path": "fontFamily"
+     },
+     {
+      "layer": "score1",
+      "path": "fontFamily"
+     },
+     {
+      "layer": "score2",
+      "path": "fontFamily"
+     },
+     {
+      "layer": "periode",
+      "path": "fontFamily"
+     },
+     {
+      "layer": "chrono",
+      "path": "fontFamily"
+     },
+     {
+      "layer": "tirs",
+      "path": "fontFamily"
+     }
+    ]
+   },
+   {
+    "id": "fond",
+    "name": "Fond",
+    "group": "Style",
+    "kind": "color",
+    "default": "#0a0a0e",
+    "targets": [
+     {
+      "layer": "fond",
+      "path": "props.fill"
+     }
+    ]
+   }
+  ],
+  "width": 1240,
+  "rev": 1
+ },
+ {
+  "id": "ticker",
+  "name": "Ticker",
+  "description": "Les titres d’une liste défilent dans un bandeau, une ligne par élément.",
+  "category": "info",
+  "icon": "zap",
+  "width": 1920,
+  "height": 64,
+  "rev": 1,
+  "vars": [
+   {
+    "name": "titre",
+    "kind": "text",
+    "initial": "INFO",
+    "keep": true
+   },
+   {
+    "name": "infos",
+    "kind": "rows",
+    "keep": true,
+    "columns": [
+     {
+      "name": "texte",
+      "kind": "text"
+     },
+     {
+      "name": "catégorie",
+      "kind": "choice",
+      "choices": [
+       "Politique",
+       "Sport",
+       "Économie",
+       "Société",
+       "Culture",
+       "Monde"
+      ]
+     }
+    ],
+    "initial": "[{\"texte\": \"Sommet européen à Bruxelles : accord trouvé sur le budget\", \"catégorie\": \"Politique\"}, {\"texte\": \"Ligue des champions : le PSG qualifié pour les quarts\", \"catégorie\": \"Sport\"}, {\"texte\": \"Bourse : le CAC 40 termine en hausse de 0,8 %\", \"catégorie\": \"Économie\"}, {\"texte\": \"Météo : vigilance orange aux orages sur 12 départements\", \"catégorie\": \"\"}]"
+   }
+  ],
+  "layers": [
+   {
+    "id": "fond",
+    "name": "Fond",
+    "type": "rect",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "x": 0,
+     "y": 0,
+     "width": 1920,
+     "height": 64,
+     "fill": [
+      0.043137254901960784,
+      0.06274509803921569,
+      0.12549019607843137,
+      0.94
+     ]
+    }
+   },
+   {
+    "id": "bloc",
+    "name": "Bloc du titre",
+    "type": "rect",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "x": 0,
+     "y": 0,
+     "width": 220,
+     "height": 64,
+     "fill": [
+      0.8823529411764706,
+      0.11372549019607843,
+      0.2823529411764706,
+      1.0
+     ]
+    }
+   },
+   {
+    "id": "titre",
+    "name": "Titre",
+    "type": "text",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{titre}}",
+    "fontFamily": "Barlow Condensed",
+    "fontWeight": 800,
+    "align": "center",
+    "verticalAlign": "middle",
+    "uppercase": true,
+    "props": {
+     "x": 0,
+     "y": 0,
+     "width": 220,
+     "height": 64,
+     "fontSize": 32,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ]
+    }
+   },
+   {
+    "id": "infos",
+    "name": "Infos",
+    "type": "group",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "clip": true,
+    "props": {
+     "x": 236,
+     "y": 0,
+     "width": 1684,
+     "height": 64
+    },
+    "list": {
+     "key": "infos",
+     "layout": "row",
+     "gap": 40
+    },
+    "roll": {
+     "mode": "continuous",
+     "dir": "left",
+     "by": "speed",
+     "speed": 140,
+     "duration": 30,
+     "pause": 4,
+     "fade": 60
+    }
+   },
+   {
+    "id": "sep",
+    "name": "Séparateur",
+    "type": "text",
+    "parent": "infos",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "■",
+    "fontFamily": "Inter",
+    "fontWeight": 600,
+    "align": "center",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "props": {
+     "x": 0,
+     "y": 0,
+     "width": 24,
+     "height": 64,
+     "fontSize": 14,
+     "fill": [
+      0.8823529411764706,
+      0.11372549019607843,
+      0.2823529411764706,
+      1.0
+     ]
+    },
+    "overflow": "visible"
+   },
+   {
+    "id": "cat",
+    "name": "Catégorie",
+    "type": "rect",
+    "parent": "infos",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "x": 36,
+     "y": 17,
+     "width": 128,
+     "height": 30,
+     "fill": [
+      0.1450980392156863,
+      0.38823529411764707,
+      0.9215686274509803,
+      1.0
+     ],
+     "cornerRadius": 4
+    },
+    "inList": {
+     "when": {
+      "col": "catégorie",
+      "test": "filled"
+     },
+     "colors": [
+      {
+       "prop": "fill",
+       "col": "catégorie",
+       "map": {
+        "Politique": "#2563eb",
+        "Sport": "#16a34a",
+        "Économie": "#d97706",
+        "Société": "#9333ea",
+        "Culture": "#db2777",
+        "Monde": "#0891b2"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "id": "cat_txt",
+    "name": "Texte de la catégorie",
+    "type": "text",
+    "parent": "infos",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{catégorie}}",
+    "fontFamily": "Inter",
+    "fontWeight": 700,
+    "align": "center",
+    "verticalAlign": "middle",
+    "uppercase": true,
+    "props": {
+     "x": 36,
+     "y": 17,
+     "width": 128,
+     "height": 30,
+     "fontSize": 15,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "inList": {
+     "when": {
+      "col": "catégorie",
+      "test": "filled"
+     }
+    }
+   },
+   {
+    "id": "texte",
+    "name": "Texte",
+    "type": "text",
+    "parent": "infos",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{texte}}",
+    "fontFamily": "Inter",
+    "fontWeight": 600,
+    "align": "left",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "props": {
+     "x": 180,
+     "y": 0,
+     "width": 900,
+     "height": 64,
+     "fontSize": 27,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "overflow": "visible"
+   }
+  ],
+  "options": [
+   {
+    "id": "accent",
+    "name": "Couleur du titre",
+    "group": "Style",
+    "kind": "color",
+    "default": "#e11d48",
+    "targets": [
+     {
+      "layer": "bloc",
+      "path": "props.fill"
+     },
+     {
+      "layer": "sep",
+      "path": "props.fill"
+     }
+    ]
+   },
+   {
+    "id": "fond",
+    "name": "Fond",
+    "group": "Style",
+    "kind": "color",
+    "default": "#0b1020f0",
+    "targets": [
+     {
+      "layer": "fond",
+      "path": "props.fill"
+     }
+    ]
+   },
+   {
+    "id": "vitesse",
+    "name": "Vitesse",
+    "group": "Défilement",
+    "kind": "number",
+    "default": 140,
+    "targets": [
+     {
+      "layer": "infos",
+      "path": "roll.speed"
+     }
+    ]
+   }
+  ],
+  "controls": [
+   {
+    "id": "lire",
+    "label": "Lire / Pause",
+    "icon": "play",
+    "key": "P",
+    "main": true,
+    "actions": [
+     {
+      "op": "timer",
+      "var": "",
+      "value": "toggle",
+      "layer": "infos"
+     }
+    ]
+   },
+   {
+    "id": "recommencer",
+    "label": "Recommencer",
+    "icon": "reset",
+    "actions": [
+     {
+      "op": "timer",
+      "var": "",
+      "value": "restart",
+      "layer": "infos"
+     }
+    ]
+   },
+   {
+    "id": "liste",
+    "label": "Infos",
+    "kind": "list",
+    "list": "infos",
+    "actions": []
+   }
+  ]
+ },
+ {
+  "id": "credits",
+  "name": "Générique",
+  "description": "Rôles et noms qui montent, une liste par section.",
+  "category": "info",
+  "icon": "continue",
+  "width": 1920,
+  "height": 1080,
+  "rev": 1,
+  "vars": [
+   {
+    "name": "lignes",
+    "kind": "rows",
+    "keep": true,
+    "columns": [
+     {
+      "name": "type",
+      "kind": "choice",
+      "choices": [
+       "Titre",
+       "Nom",
+       "Logo",
+       "Espace"
+      ]
+     },
+     {
+      "name": "texte",
+      "kind": "text"
+     },
+     {
+      "name": "rôle",
+      "kind": "text"
+     },
+     {
+      "name": "image",
+      "kind": "image"
+     }
+    ],
+    "initial": "[{\"type\": \"Titre\", \"texte\": \"Réalisation\", \"rôle\": \"\", \"image\": \"\"}, {\"type\": \"Nom\", \"texte\": \"Claire Martin\", \"rôle\": \"Réalisatrice\", \"image\": \"\"}, {\"type\": \"Nom\", \"texte\": \"Paul Diaz\", \"rôle\": \"Image\", \"image\": \"\"}, {\"type\": \"Espace\", \"texte\": \"\", \"rôle\": \"\", \"image\": \"\"}, {\"type\": \"Titre\", \"texte\": \"Musique originale\", \"rôle\": \"\", \"image\": \"\"}, {\"type\": \"Nom\", \"texte\": \"Nils Leclerc\", \"rôle\": \"Composée par\", \"image\": \"\"}]"
+   }
+  ],
+  "layers": [
+   {
+    "id": "lignes",
+    "name": "Lignes",
+    "type": "group",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "clip": true,
+    "props": {
+     "x": 0,
+     "y": 0,
+     "width": 1920,
+     "height": 1080
+    },
+    "list": {
+     "key": "lignes",
+     "layout": "column",
+     "gap": 14
+    },
+    "roll": {
+     "mode": "continuous",
+     "dir": "up",
+     "by": "duration",
+     "speed": 120,
+     "duration": 30,
+     "pause": 4,
+     "fade": 140
+    }
+   },
+   {
+    "id": "titre",
+    "name": "Titre",
+    "type": "text",
+    "parent": "lignes",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{texte}}",
+    "fontFamily": "Inter",
+    "fontWeight": 800,
+    "align": "center",
+    "verticalAlign": "bottom",
+    "uppercase": true,
+    "props": {
+     "x": 360,
+     "y": 0,
+     "width": 1200,
+     "height": 60,
+     "fontSize": 30,
+     "fill": [
+      0.5607843137254902,
+      0.6392156862745098,
+      1.0,
+      1.0
+     ]
+    },
+    "inList": {
+     "when": {
+      "col": "type",
+      "test": "is",
+      "value": "Titre"
+     }
+    }
+   },
+   {
+    "id": "role",
+    "name": "Rôle",
+    "type": "text",
+    "parent": "lignes",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{rôle}}",
+    "fontFamily": "Inter",
+    "fontWeight": 500,
+    "align": "right",
+    "verticalAlign": "middle",
+    "uppercase": true,
+    "props": {
+     "x": 360,
+     "y": 0,
+     "width": 580,
+     "height": 46,
+     "fontSize": 22,
+     "fill": [
+      0.7803921568627451,
+      0.796078431372549,
+      0.8784313725490196,
+      1.0
+     ]
+    },
+    "inList": {
+     "when": {
+      "col": "type",
+      "test": "is",
+      "value": "Nom"
+     }
+    }
+   },
+   {
+    "id": "nom",
+    "name": "Nom",
+    "type": "text",
+    "parent": "lignes",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{texte}}",
+    "fontFamily": "Inter",
+    "fontWeight": 700,
+    "align": "left",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "props": {
+     "x": 980,
+     "y": 0,
+     "width": 580,
+     "height": 46,
+     "fontSize": 30,
+     "fill": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "inList": {
+     "when": {
+      "col": "type",
+      "test": "is",
+      "value": "Nom"
+     }
+    }
+   },
+   {
+    "id": "logo",
+    "name": "Logo",
+    "type": "image",
+    "parent": "lignes",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "src": "{{image}}",
+    "fit": "contain",
+    "props": {
+     "x": 810,
+     "y": 0,
+     "width": 300,
+     "height": 120
+    },
+    "inList": {
+     "when": {
+      "col": "type",
+      "test": "is",
+      "value": "Logo"
+     }
+    }
+   },
+   {
+    "id": "espace",
+    "name": "Espace",
+    "type": "rect",
+    "parent": "lignes",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "x": 360,
+     "y": 0,
+     "width": 1200,
+     "height": 56,
+     "fill": [
+      0,
+      0,
+      0,
+      0
+     ]
+    },
+    "inList": {
+     "when": {
+      "col": "type",
+      "test": "is",
+      "value": "Espace"
+     }
+    }
+   }
+  ],
+  "options": [
+   {
+    "id": "accent",
+    "name": "Couleur des titres",
+    "group": "Style",
+    "kind": "color",
+    "default": "#8fa3ff",
+    "targets": [
+     {
+      "layer": "titre",
+      "path": "props.fill"
+     }
+    ]
+   },
+   {
+    "id": "duree",
+    "name": "Durée",
+    "group": "Défilement",
+    "kind": "number",
+    "default": 30,
+    "targets": [
+     {
+      "layer": "lignes",
+      "path": "roll.duration"
+     }
+    ]
+   }
+  ],
+  "controls": [
+   {
+    "id": "lire",
+    "label": "Lire / Pause",
+    "icon": "play",
+    "key": "P",
+    "main": true,
+    "actions": [
+     {
+      "op": "timer",
+      "var": "",
+      "value": "toggle",
+      "layer": "lignes"
+     }
+    ]
+   },
+   {
+    "id": "recommencer",
+    "label": "Recommencer",
+    "icon": "reset",
+    "actions": [
+     {
+      "op": "timer",
+      "var": "",
+      "value": "restart",
+      "layer": "lignes"
+     }
+    ]
+   },
+   {
+    "id": "liste",
+    "label": "Lignes",
+    "kind": "list",
+    "list": "lignes",
+    "actions": []
+   }
+  ]
+ },
+ {
+  "id": "socialbadge",
+  "name": "Badge social",
+  "description": "Un message validé en modération, avec son auteur et son réseau.",
+  "category": "social",
+  "icon": "flag",
+  "width": 760,
+  "height": 210,
+  "rev": 1,
+  "vars": [
+   {
+    "name": "auteur",
+    "kind": "text",
+    "initial": "Marie Dupont",
+    "keep": true
+   },
+   {
+    "name": "pseudo",
+    "kind": "text",
+    "initial": "@mariedupont",
+    "keep": true
+   },
+   {
+    "name": "message",
+    "kind": "text",
+    "initial": "Quelle soirée ! Merci à toute l’équipe 🎉",
+    "keep": true
+   },
+   {
+    "name": "avatar",
+    "kind": "text",
+    "initial": "",
+    "keep": true
+   },
+   {
+    "name": "reseau",
+    "kind": "text",
+    "initial": "Instagram",
+    "keep": true
+   }
+  ],
+  "layers": [
+   {
+    "id": "carte",
+    "name": "Carte",
+    "type": "rect",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "x": 0,
+     "y": 0,
+     "width": 760,
+     "height": 210,
+     "fill": [
+      1.0,
+      1.0,
+      1.0,
+      0.96
+     ],
+     "cornerRadius": 20
+    }
+   },
+   {
+    "id": "photo",
+    "name": "Avatar",
+    "type": "image",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "src": "{{avatar}}",
+    "fit": "cover",
+    "props": {
+     "x": 24,
+     "y": 24,
+     "width": 72,
+     "height": 72
+    }
+   },
+   {
+    "id": "auteur",
+    "name": "Auteur",
+    "type": "text",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{auteur}}",
+    "fontFamily": "Inter",
+    "fontWeight": 700,
+    "align": "left",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "props": {
+     "x": 112,
+     "y": 22,
+     "width": 480,
+     "height": 38,
+     "fontSize": 28,
+     "fill": [
+      0.08235294117647059,
+      0.10196078431372549,
+      0.1803921568627451,
+      1.0
+     ]
+    }
+   },
+   {
+    "id": "pseudo",
+    "name": "Pseudo",
+    "type": "text",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{pseudo}}",
+    "fontFamily": "Inter",
+    "fontWeight": 500,
+    "align": "left",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "props": {
+     "x": 112,
+     "y": 60,
+     "width": 480,
+     "height": 30,
+     "fontSize": 20,
+     "fill": [
+      0.4196078431372549,
+      0.4470588235294118,
+      0.5647058823529412,
+      1.0
+     ]
+    }
+   },
+   {
+    "id": "reseau",
+    "name": "Réseau",
+    "type": "text",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{reseau}}",
+    "fontFamily": "Inter",
+    "fontWeight": 700,
+    "align": "right",
+    "verticalAlign": "middle",
+    "uppercase": true,
+    "props": {
+     "x": 560,
+     "y": 24,
+     "width": 176,
+     "height": 30,
+     "fontSize": 18,
+     "fill": [
+      0.8823529411764706,
+      0.11372549019607843,
+      0.2823529411764706,
+      1.0
+     ]
+    }
+   },
+   {
+    "id": "message",
+    "name": "Message",
+    "type": "text",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{message}}",
+    "fontFamily": "Inter",
+    "fontWeight": 500,
+    "align": "left",
+    "verticalAlign": "top",
+    "uppercase": false,
+    "props": {
+     "x": 24,
+     "y": 112,
+     "width": 712,
+     "height": 80,
+     "fontSize": 26,
+     "fill": [
+      0.08235294117647059,
+      0.10196078431372549,
+      0.1803921568627451,
+      1.0
+     ]
+    },
+    "wrap": true
+   }
+  ],
+  "options": [
+   {
+    "id": "carte",
+    "name": "Couleur de la carte",
+    "group": "Style",
+    "kind": "color",
+    "default": "#fffffff5",
+    "targets": [
+     {
+      "layer": "carte",
+      "path": "props.fill"
+     }
+    ]
+   },
+   {
+    "id": "accent",
+    "name": "Couleur du réseau",
+    "group": "Style",
+    "kind": "color",
+    "default": "#e11d48",
+    "targets": [
+     {
+      "layer": "reseau",
+      "path": "props.fill"
+     }
+    ]
+   }
+  ],
+  "controls": []
+ },
+ {
+  "id": "socialwall",
+  "name": "Mur social",
+  "description": "Une grille de messages validés qui se renouvellent.",
+  "category": "social",
+  "icon": "puzzle",
+  "width": 1600,
+  "height": 800,
+  "rev": 1,
+  "vars": [
+   {
+    "name": "posts",
+    "kind": "rows",
+    "keep": true,
+    "columns": [
+     {
+      "name": "auteur",
+      "kind": "text"
+     },
+     {
+      "name": "message",
+      "kind": "text"
+     },
+     {
+      "name": "avatar",
+      "kind": "image"
+     }
+    ],
+    "initial": "[{\"auteur\": \"Marie Dupont\", \"message\": \"Quelle soirée ! Merci à toute l’équipe 🎉\", \"avatar\": \"\"}, {\"auteur\": \"Karim B.\", \"message\": \"Le direct le plus suivi de l’année, bravo.\", \"avatar\": \"\"}, {\"auteur\": \"Léa M.\", \"message\": \"On en veut encore ! Vivement la semaine prochaine.\", \"avatar\": \"\"}, {\"auteur\": \"Tom R.\", \"message\": \"Superbe plateau ce soir.\", \"avatar\": \"\"}, {\"auteur\": \"Sophie L.\", \"message\": \"Je regarde depuis Montréal 🇨🇦\", \"avatar\": \"\"}, {\"auteur\": \"Hugo P.\", \"message\": \"La séquence musicale était incroyable.\", \"avatar\": \"\"}]"
+   }
+  ],
+  "layers": [
+   {
+    "id": "mur",
+    "name": "Mur",
+    "type": "group",
+    "parent": null,
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "clip": true,
+    "props": {
+     "x": 0,
+     "y": 0,
+     "width": 1600,
+     "height": 800
+    },
+    "list": {
+     "key": "posts",
+     "layout": "grid",
+     "cols": 3,
+     "gap": 24
+    },
+    "roll": {
+     "mode": "one",
+     "dir": "up",
+     "by": "speed",
+     "speed": 120,
+     "duration": 30,
+     "pause": 6,
+     "fade": 0
+    }
+   },
+   {
+    "id": "carte",
+    "name": "Carte",
+    "type": "rect",
+    "parent": "mur",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "props": {
+     "x": 0,
+     "y": 0,
+     "width": 517,
+     "height": 244,
+     "fill": [
+      1.0,
+      1.0,
+      1.0,
+      0.95
+     ],
+     "cornerRadius": 16
+    }
+   },
+   {
+    "id": "photo",
+    "name": "Avatar",
+    "type": "image",
+    "parent": "mur",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "src": "{{avatar}}",
+    "fit": "cover",
+    "props": {
+     "x": 20,
+     "y": 20,
+     "width": 56,
+     "height": 56
+    }
+   },
+   {
+    "id": "auteur",
+    "name": "Auteur",
+    "type": "text",
+    "parent": "mur",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{auteur}}",
+    "fontFamily": "Inter",
+    "fontWeight": 700,
+    "align": "left",
+    "verticalAlign": "middle",
+    "uppercase": false,
+    "props": {
+     "x": 92,
+     "y": 20,
+     "width": 400,
+     "height": 56,
+     "fontSize": 24,
+     "fill": [
+      0.08235294117647059,
+      0.10196078431372549,
+      0.1803921568627451,
+      1.0
+     ]
+    }
+   },
+   {
+    "id": "message",
+    "name": "Message",
+    "type": "text",
+    "parent": "mur",
+    "visible": true,
+    "locked": false,
+    "tracks": {},
+    "bindings": {},
+    "text": "{{message}}",
+    "fontFamily": "Inter",
+    "fontWeight": 500,
+    "align": "left",
+    "verticalAlign": "top",
+    "uppercase": false,
+    "props": {
+     "x": 20,
+     "y": 92,
+     "width": 477,
+     "height": 132,
+     "fontSize": 24,
+     "fill": [
+      0.08235294117647059,
+      0.10196078431372549,
+      0.1803921568627451,
+      1.0
+     ]
+    },
+    "wrap": true
+   }
+  ],
+  "options": [
+   {
+    "id": "carte",
+    "name": "Couleur des cartes",
+    "group": "Style",
+    "kind": "color",
+    "default": "#fffffff2",
+    "targets": [
+     {
+      "layer": "carte",
+      "path": "props.fill"
+     }
+    ]
+   },
+   {
+    "id": "pause",
+    "name": "Pause",
+    "group": "Défilement",
+    "kind": "number",
+    "default": 6,
+    "targets": [
+     {
+      "layer": "mur",
+      "path": "roll.pause"
+     }
+    ]
+   }
+  ],
+  "controls": [
+   {
+    "id": "lire",
+    "label": "Lire / Pause",
+    "icon": "play",
+    "key": "P",
+    "main": true,
+    "actions": [
+     {
+      "op": "timer",
+      "var": "",
+      "value": "toggle",
+      "layer": "mur"
+     }
+    ]
+   },
+   {
+    "id": "liste",
+    "label": "Posts",
+    "kind": "list",
+    "list": "posts",
+    "actions": []
+   }
+  ]
+ }
+]

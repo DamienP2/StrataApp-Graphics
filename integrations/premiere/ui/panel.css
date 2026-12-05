@@ -1,0 +1,368 @@
+/* Strata panel for Premiere Pro.
+ *
+ * Every component is the web app's own: panel.js links the app's stylesheet
+ * (<server>/premiere/app.css) before this one. Here only what lays them in
+ * the panel's narrow column (the `pp-*` rules), and fallbacks for the older
+ * Chromium of CEP (no color-mix(), no `inset`).
+ */
+
+/* The loader's page sets its own font and colours: the app's again. */
+html,
+body {
+  background: var(--panel, #12141d);
+  color: var(--text, #e6e8f2);
+  font: 13px/1.4 Inter, system-ui, sans-serif;
+}
+body {
+  --op-1: #151722;
+  --op-2: #1c1f2c;
+  --op-3: #252938;
+  --op-4: #2f3446;
+}
+/* Until the app's stylesheet is there. */
+body.pp-wait #pp {
+  visibility: hidden;
+}
+
+.pp-root {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--panel);
+}
+.pp-off {
+  display: none !important;
+}
+.pp-scr {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pp-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pp-scroll {
+  overflow: auto;
+}
+/* A long column scrolls: its parts keep their height. */
+.pp-scroll > * {
+  flex-shrink: 0;
+}
+.pp-root .opx-pane {
+  border: 0;
+}
+.pp-ell {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Top bar */
+.pp-top {
+  gap: 10px;
+  padding: 0 10px;
+}
+.pp-top .brand-name,
+.pp-top .brand-module {
+  font-size: 15px;
+}
+.pp-brand {
+  cursor: pointer;
+}
+.pp-back {
+  margin-right: -4px;
+}
+
+/* Séquence */
+.pp-tc {
+  font: 600 11px var(--mono);
+  color: var(--text-2);
+}
+.pp-state {
+  width: 34px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.pp-state .tpl-draft {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent);
+}
+.pp-pct {
+  font: 600 10.5px var(--mono);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.pp-busy {
+  position: relative;
+}
+.pp-busy .opx-mtl::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--p, 0%);
+  background: var(--accent);
+  border-radius: inherit;
+  opacity: 0.9;
+  transition: width 0.3s;
+}
+.pp-pending .opx-gr-main strong {
+  color: var(--text-2);
+}
+.pp-pending {
+  cursor: default;
+}
+.opx-scroll.pp-v {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Footers */
+.pp-foot {
+  padding: 8px 10px;
+}
+.pp-foot .opx-upd {
+  flex: 1;
+}
+.pp-foot .opx-upd-go {
+  flex: 1;
+  justify-content: center;
+}
+.pp-grow {
+  flex: 1 1 auto !important;
+  justify-content: center;
+}
+.ux1-transport .opx-btn.big.red.pp-grow {
+  display: inline-flex;
+  max-width: none;
+}
+.ux1-transport .opx-btn.pp-all {
+  flex: none;
+  gap: 7px;
+  font-size: 12px;
+}
+.pp-prog {
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.2) var(--p, 0%), transparent var(--p, 0%));
+}
+
+/* Aperçu */
+.pp-mon {
+  height: 186px;
+  flex: none;
+  padding: 10px;
+  cursor: pointer;
+}
+.pp-mon iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: transparent;
+  pointer-events: none;
+}
+.opx-mon-name .opx-name[readonly] {
+  cursor: default;
+  text-overflow: ellipsis;
+}
+.opx-mon-name .opx-name[readonly]:hover {
+  background: transparent;
+}
+
+/* Durée, Déroulé, Valeurs */
+.pp-props {
+  padding: 12px 12px 4px;
+}
+.pp-range {
+  font-family: var(--mono);
+}
+.pp-ruler {
+  position: relative;
+  top: auto;
+  height: 46px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: default;
+}
+.pp-ruler .tl-time {
+  top: 0;
+  right: 0;
+  left: 0;
+}
+.pp-ruler .tl-marks {
+  top: 20px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+.pp-ruler .tl-zone {
+  font-size: 10px;
+}
+.pp-ruler .tl-zone.out {
+  padding-left: 6px;
+}
+.pp-ruler .playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--live);
+}
+.pp-ruler .tl-marker.onair {
+  cursor: default;
+  pointer-events: none;
+}
+.pp-ruler .tl-marker.pause,
+.pp-ruler .tl-marker.label {
+  cursor: ew-resize;
+}
+.pp-ruler .tl-marker.pp-flip {
+  transform: translateX(-100%);
+  border-radius: 4px 0 0 4px;
+  padding: 0 4px 0 6px;
+}
+.pp-ruler .tl-marker.pp-flip::before {
+  left: auto;
+  right: -2px;
+}
+.tpl-label .pp-addact {
+  width: auto;
+  height: 22px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.pp-acts {
+  margin-top: 2px;
+}
+.pp-acts .opx-var-dot {
+  background: var(--text-3);
+}
+.pp-acts .opx-var-val input,
+.pp-root input.pp-time {
+  font-family: var(--mono);
+  height: 28px;
+  box-sizing: border-box;
+}
+.pp-acts .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.pp-root .opx-sect {
+  padding: 4px 12px 14px;
+}
+.pp-root .opx-var-val > input {
+  height: 30px;
+  box-sizing: border-box;
+}
+.pp-root .opx-var-val > textarea {
+  box-sizing: border-box;
+}
+.pp-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pp-color input:not([type='color']) {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  box-sizing: border-box;
+  font-family: var(--mono);
+}
+.pp-root .opx-var-val > .segmented {
+  display: flex;
+}
+.pp-root .opx-var-val > .segmented button {
+  flex: 1;
+}
+
+/* Modèles */
+.template-list.pp-fill {
+  overflow: auto;
+}
+.pp-root .project-panel {
+  flex: none;
+}
+
+/* Réglages */
+.pp-props > .tpl-field > input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 30px;
+}
+.pp-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pp-line > .pp-grow-in {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  box-sizing: border-box;
+}
+.pp-ver {
+  font-family: var(--mono);
+  color: var(--text-2);
+}
+.pp-ok {
+  color: var(--pvw);
+}
+.pp-err {
+  color: var(--live);
+}
+
+/* Messages */
+.pp-root .toasts {
+  left: 10px;
+  right: 10px;
+  bottom: 74px;
+  pointer-events: none;
+}
+.pp-root .toast {
+  max-width: none;
+}
+
+/* CEP runs an older Chromium: no color-mix() (the zone colours come as rgba variables). */
+@supports not (color: color-mix(in srgb, red, red)) {
+  .opx-zpill {
+    color: var(--zc);
+    background: var(--zc-bg, transparent);
+    border-color: var(--zc-bd, var(--zc));
+  }
+  .opx-mtl .in {
+    background: rgba(143, 163, 255, 0.4);
+  }
+  .opx-mtl .out {
+    background: rgba(143, 163, 255, 0.18);
+  }
+  .pp-state .tpl-draft,
+  .template-item .tpl-draft {
+    box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.22);
+  }
+}
+@supports not (inset: 0) {
+  .opx-screen > * {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+}
