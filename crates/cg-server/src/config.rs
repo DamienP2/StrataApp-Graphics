@@ -151,6 +151,15 @@ pub fn ratio_slug(width: u32, height: u32) -> String {
     format!("{}-{}", width / g, height / g)
 }
 
+/// A control room and the channels (ids) it has.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomConfig {
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<String>,
+}
+
 /// A place the channels belong to (a studio, a gallery, a truck…).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -430,6 +439,10 @@ pub struct ServerConfig {
     /// Control surfaces without HTTP (Bitfocus Buttons over OSC or TCP).
     #[serde(default)]
     pub control: ControlConfig,
+    /// The control rooms (Strata Core › Control rooms) and the real channels each has: a
+    /// production station of one of them drives these (`crate::stations`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rooms: Vec<RoomConfig>,
     /// Pre-0.2 single-channel outputs, moved into the first channel on load.
     #[serde(default, skip_serializing)]
     outputs: Option<OutputsConfig>,
@@ -455,6 +468,7 @@ impl Default for ServerConfig {
             mos: MosConfig::default(),
             inputs: Vec::new(),
             control: ControlConfig::default(),
+            rooms: Vec::new(),
             outputs: None,
         }
     }
@@ -507,6 +521,14 @@ impl ServerConfig {
     /// Ids for every destination, and a location for the channels of a
     /// config made before locations existed.
     pub fn normalize(&mut self) {
+        // The control rooms: named once each, their channels once each.
+        let mut seen = std::collections::HashSet::new();
+        self.rooms.retain_mut(|r| {
+            r.name = r.name.trim().chars().take(60).collect();
+            let mut ids = std::collections::HashSet::new();
+            r.items.retain(|c| !c.is_empty() && ids.insert(c.clone()));
+            !r.name.is_empty() && seen.insert(r.name.clone())
+        });
         if self.locations.is_empty() {
             // A config from before the outputs canvas: its channels already
             // had their web page, which is now a destination like the others.

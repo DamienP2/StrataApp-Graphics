@@ -373,8 +373,6 @@ pub struct AppState {
     pub saving: tokio::sync::Mutex<()>,
     /// Users and sessions outlive engine restarts.
     pub auth: Arc<Auth>,
-    /// The computers that go on air (`crate::stations`).
-    pub stations: Arc<crate::stations::Stations>,
     /// What the Operator drives elsewhere (`crate::sim`).
     pub sims: crate::sim::Sims,
     /// Running orders received from the newsroom system (MOS).

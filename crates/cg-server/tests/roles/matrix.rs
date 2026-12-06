@@ -24,17 +24,6 @@ fn key_of(w: &World, owner: &str) -> String {
     r.json()["key"]["id"].as_str().unwrap().to_string()
 }
 
-/// A station declared by the admin (from a browser that then forgets it).
-fn station_id(w: &World) -> String {
-    off_station(&w.admin, || {
-        let r = w
-            .admin
-            .post("/api/stations", json!({ "name": w.unique("Desk ") }));
-        r.expect(200, "declare a station");
-        r.json()["id"].as_str().unwrap().to_string()
-    })
-}
-
 /// A shared push data source made by the admin: its id.
 fn push_source(w: &World) -> String {
     let r = w.admin.post(
@@ -91,20 +80,6 @@ fn matrix_admin_only_routes() {
                 c.delete(&format!("/api/keys/{id}"))
             },
         ),
-        row("GET /api/stations", ADMIN, |_, c, _| c.get("/api/stations")),
-        row("POST /api/stations", ADMIN, |w, c, _| {
-            off_station(c, || {
-                c.post("/api/stations", json!({ "name": w.unique("Gallery ") }))
-            })
-        }),
-        row("PUT /api/stations/{id}", ADMIN, |w, c, _| {
-            let id = station_id(w);
-            c.put(&format!("/api/stations/{id}"), json!({ "name": "Renamed" }))
-        }),
-        row("DELETE /api/stations/{id}", ADMIN, |w, c, _| {
-            let id = station_id(w);
-            c.delete(&format!("/api/stations/{id}"))
-        }),
         row("GET /strata/settings", ADMIN, |_, c, _| {
             c.get("/strata/settings")
         }),
@@ -500,7 +475,7 @@ fn matrix_channel_routes_on_a_production_station() {
         .expect(204, "load the show");
     // Every browser is on the station here.
     for role in ["designer", "operator", "viewer"] {
-        w.client(role).set_cookie("cg_station", &secret);
+        w.client(role).set_cookie(STATION, &secret);
     }
     let rows = vec![
         row("PUT /api/channels/{id}/project", OPERATE, |w, c, _| {

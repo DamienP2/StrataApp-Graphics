@@ -101,47 +101,40 @@ fn the_admin_creates_renames_and_deletes_channels() {
 }
 
 #[test]
-fn production_stations_are_declared_renamed_and_removed_by_an_admin() {
+fn production_stations_go_on_air_with_the_channels_of_their_rooms() {
     let w = World::new();
-    // The admin's browser in the gallery becomes a station.
+    // The Core says which station a browser is; Graphics keeps the channels of each room.
     assert!(w.admin.get_json("/api/station")["station"].is_null());
-    let (sid, secret) = declare_station(&w.admin, "Gallery 1");
+    let (_, gallery_st) = declare_station(&w.admin, "Gallery 1");
     assert_eq!(
         w.admin.get_json("/api/station")["station"]["name"],
         "Gallery 1"
     );
-    let list = w.admin.get_json("/api/stations");
-    assert_eq!(list.as_array().unwrap().len(), 1);
-    assert_eq!(list[0]["id"], sid.as_str());
-    assert!(list[0]["lastSeen"].is_number(), "seen: {list}");
-    // Never the secret in the list, nor on disk.
-    assert!(!list.to_string().contains(&secret));
-    let file = std::fs::read_to_string(w.server.data_dir().join("stations.json")).unwrap();
-    assert!(!file.contains(&secret));
-    w.admin
-        .post("/api/stations", json!({ "name": "Again" }))
-        .expect(400, "already a station");
-    w.admin
-        .post("/api/stations", json!({ "name": "   " }))
-        .expect(400, "a name is needed");
-    w.admin
-        .put(
-            &format!("/api/stations/{sid}"),
-            json!({ "name": "Gallery A" }),
-        )
-        .expect(204, "rename");
-    assert_eq!(w.admin.get_json("/api/stations")[0]["name"], "Gallery A");
-    w.admin
-        .put("/api/stations/nope", json!({ "name": "X" }))
-        .expect(404, "unknown station");
+    assert_eq!(
+        w.admin.get_json("/api/station")["station"]["rooms"],
+        json!(["Gallery 1"])
+    );
+    // The rooms are in the settings the Core shows (Control rooms), with the channels to pick.
+    let doc = w.admin.get_json("/strata/settings");
+    let rooms = doc["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "rooms")
+        .expect("a rooms section");
+    assert_eq!(rooms["place"], "newsroom/rooms");
+    let field = &rooms["cards"][0]["fields"][0];
+    assert_eq!(field["type"], "sets");
+    assert!(field["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|o| o["value"] == "main" && o["kind"] == "graphics"));
+    assert_eq!(field["value"][0]["name"], "Gallery 1");
 
     // The operator works on that computer: on air from there only.
     let gallery = w.operator.new_tab();
-    gallery.set_cookie("cg_station", &secret);
-    assert_eq!(
-        gallery.get_json("/api/station")["station"]["name"],
-        "Gallery A"
-    );
+    gallery.set_cookie(STATION, &gallery_st);
     gallery
         .put(
             "/api/channels/main/project",
@@ -152,16 +145,11 @@ fn production_stations_are_declared_renamed_and_removed_by_an_admin() {
     w.operator
         .put("/api/channels/main/project", json!({ "projectId": null }))
         .expect(403, "the operator at their desk");
-    // Elsewhere, no going on air (a designer at their desk).
-    assert!(w.designer.get_json("/api/station")["station"].is_null());
-    w.designer
-        .put("/api/channels/main/project", json!({ "projectId": null }))
-        .expect(403, "not from a desk");
-    // A secret guessed is nothing.
-    at_station(&w.designer, "0123456789abcdef", || {
-        w.designer
+    // A station of another room: not this channel.
+    at_station(&w.operator, "st-x|Truck|Truck", || {
+        w.operator
             .put("/api/channels/main/project", json!({ "projectId": null }))
-            .expect(403, "a wrong station secret");
+            .expect(403, "a station of another room");
     });
     assert_eq!(
         w.admin.get_json("/api/channels/main/state")["layers"],
@@ -169,31 +157,16 @@ fn production_stations_are_declared_renamed_and_removed_by_an_admin() {
         "nothing changed on air"
     );
 
-    // The admin removes it from another computer: the gallery is a station no more.
-    let office = w.server.relay(w.admin.person().unwrap());
-    office
-        .delete(&format!("/api/stations/{sid}"))
-        .expect(204, "remove");
-    assert!(office
-        .get_json("/api/stations")
-        .as_array()
-        .unwrap()
-        .is_empty());
-    assert!(gallery.get_json("/api/station")["station"].is_null());
+    // The room no longer has the channel: the gallery no longer drives it.
+    w.admin
+        .put(
+            "/strata/settings",
+            json!({ "values": { "rooms": [{ "name": "Gallery 1", "items": [] }] } }),
+        )
+        .expect(200, "the room without the channel");
     gallery
         .put("/api/channels/main/project", json!({ "projectId": null }))
-        .expect(403, "no longer a station");
-    office
-        .delete(&format!("/api/stations/{sid}"))
-        .expect(404, "already removed");
-
-    // Removed from the station itself: its browser forgets the secret too.
-    let (sid2, _) = declare_station(&office, "Truck");
-    assert!(office.cookie("cg_station").is_some());
-    office
-        .delete(&format!("/api/stations/{sid2}"))
-        .expect(204, "remove from the station itself");
-    assert!(office.cookie("cg_station").is_none(), "cookie cleared");
+        .expect(403, "no longer in a room of the station");
 }
 
 #[test]
@@ -254,7 +227,7 @@ fn api_keys_act_with_their_role() {
     .expect(204, "rundown with the key");
     deck.post("/api/projects", json!({ "name": "x" }))
         .expect(403, "the key creates no project");
-    deck.get("/api/stations").expect(403, "the key is no admin");
+    deck.get("/strata/settings").expect(403, "the key is no admin");
     assert_eq!(deck.get_json("/api/auth/state")["user"]["role"], "operator");
     // An automation is not a person at a computer: it goes on air without a
     // production station (and in another site's page, `?key=` works).
@@ -307,7 +280,7 @@ fn api_keys_act_with_their_role() {
     let (asecret, _) = w.key("Provisioning", "admin", "admin");
     w.admin
         .with_key(&asecret)
-        .get("/api/stations")
+        .get("/strata/settings")
         .expect(200, "an admin key");
 
     // Deleted: the key stops working.

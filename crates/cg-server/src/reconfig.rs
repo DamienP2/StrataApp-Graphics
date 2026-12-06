@@ -30,6 +30,8 @@ pub fn plan(before: &ServerConfig, after: &ServerConfig) -> Plan {
     same.inputs = after.inputs.clone();
     // The project of the running orders: the MOS task follows the settings.
     same.mos = after.mos.clone();
+    // The control rooms: read at each command.
+    same.rooms = after.rooms.clone();
     if same.channels.len() != after.channels.len() {
         return Plan::Restart;
     }

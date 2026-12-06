@@ -10,7 +10,7 @@ export type Route =
   | { page: 'inputs' }
   | { page: 'tracking' }
   | { page: 'data' }
-  /** Automation (as-run log, stations, API keys, API), one page: `section` (empty: the first one this user has). */
+  /** Automation (as-run log, API keys, API), one page: `section` (empty: the first one this user has). */
   | { page: 'system'; section: SystemSection | '' }
   /** Your keyboard shortcuts. */
   | { page: 'shortcuts' }
@@ -34,7 +34,7 @@ export type Route =
 const SUBS: ProjectPage[] = ['designer', 'operator', 'social', 'data', 'media', 'builder'];
 
 /** The sections of the System page. */
-export const SYSTEM_SECTIONS = ['asrun', 'stations', 'keys', 'api'] as const;
+export const SYSTEM_SECTIONS = ['asrun', 'keys', 'api'] as const;
 export type SystemSection = (typeof SYSTEM_SECTIONS)[number];
 
 const system = (section: string): Route => ({ page: 'system', section: (SYSTEM_SECTIONS as readonly string[]).includes(section) ? (section as SystemSection) : '' });

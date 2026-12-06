@@ -84,7 +84,7 @@ async fn mos_channels(State(s): State<Shared>) -> Json<Value> {
         .channel_infos()
         .await
         .into_iter()
-        .map(|c| serde_json::json!({ "id": c.id, "name": c.name }))
+        .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "kind": "graphics" }))
         .collect();
     list.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Json(serde_json::json!({ "channels": list }))
@@ -106,9 +106,19 @@ fn w(fr: bool, en: &'static str, fr_text: &'static str) -> &'static str {
     }
 }
 
-/// `projects`: (id, name) of each, for the project of the running orders.
-fn doc(cfg: &ServerConfig, projects: &[(String, String)], fr: bool) -> Value {
+/// `projects`: (id, name) of each, for the project of the running orders;
+/// `channels`: (id, name) of the real channels, for the control rooms.
+fn doc(
+    cfg: &ServerConfig,
+    projects: &[(String, String)],
+    channels: &[(String, String)],
+    fr: bool,
+) -> Value {
     let c = &cfg.control;
+    let room_options: Vec<Value> = channels
+        .iter()
+        .map(|(id, name)| json!({ "value": id, "label": name, "group": "Graphics", "kind": "graphics" }))
+        .collect();
     let mut targets = vec![json!({ "value": "", "label": w(fr, "Automatic", "Automatique") })];
     targets.extend(projects.iter().map(|(id, name)| json!({ "value": id, "label": name })));
     json!({ "sections": [
@@ -161,6 +171,23 @@ fn doc(cfg: &ServerConfig, projects: &[(String, String)], fr: bool) -> Value {
             }],
         },
         {
+            "id": "rooms",
+            // Shown by the Core in Settings › Production › Control rooms: the channels of
+            // each room, driven on air from the production stations of that room only.
+            "place": "newsroom/rooms",
+            "name": w(fr, "Control rooms", "Régies"),
+            "icon": "sliders-horizontal",
+            "cards": [{
+                "title": w(fr, "Graphics channels", "Canaux Graphics"),
+                "icon": "layers",
+                "fields": [
+                    { "key": "rooms", "type": "sets", "label": "", "value": cfg.rooms,
+                      "options": room_options,
+                      "placeholder": w(fr, "Control room A", "Régie A") },
+                ],
+            }],
+        },
+        {
             "id": "mos",
             // Shown by the Core in Settings › Graphics › MOS.
             "place": "app/mos",
@@ -178,6 +205,17 @@ fn doc(cfg: &ServerConfig, projects: &[(String, String)], fr: bool) -> Value {
             }],
         },
     ]})
+}
+
+async fn channels_of(s: &Shared) -> Vec<(String, String)> {
+    let mut l: Vec<(String, String)> = s
+        .channel_infos()
+        .await
+        .into_iter()
+        .map(|c| (c.id, c.name))
+        .collect();
+    l.sort_by(|a, b| a.1.cmp(&b.1));
+    l
 }
 
 async fn projects_of(s: &Shared) -> Vec<(String, String)> {
@@ -198,7 +236,12 @@ async fn get_settings(
     CurrentUser(me): CurrentUser,
 ) -> ApiResult<Json<Value>> {
     require(me.is_admin())?;
-    Ok(Json(doc(&s.config.load(), &projects_of(&s).await, speaks_french(&me))))
+    Ok(Json(doc(
+        &s.config.load(),
+        &projects_of(&s).await,
+        &channels_of(&s).await,
+        speaks_french(&me),
+    )))
 }
 
 #[derive(Deserialize)]
@@ -235,6 +278,10 @@ async fn put_settings(
             "publicOutputs" => cfg.public_outputs = v.as_bool().unwrap_or(cfg.public_outputs),
             "timezone" => cfg.timezone = text(),
             "mos.projectId" => cfg.mos.project_id = text(),
+            "rooms" => {
+                cfg.rooms = serde_json::from_value(v.clone())
+                    .map_err(|e| bad(json!({ "error": e.to_string() }).to_string()))?
+            }
             "control.oscEnabled" => {
                 cfg.control.osc_enabled = v.as_bool().unwrap_or(cfg.control.osc_enabled)
             }
@@ -271,5 +318,10 @@ async fn put_settings(
     }
     s.changed("config");
     tracing::info!("settings changed by {} (in the Core)", me.username);
-    Ok(Json(doc(&cfg, &projects_of(&s).await, speaks_french(&me))))
+    Ok(Json(doc(
+        &cfg,
+        &projects_of(&s).await,
+        &channels_of(&s).await,
+        speaks_french(&me),
+    )))
 }

@@ -23,7 +23,7 @@ pub const RIGHT_DESIGN: &str = "graphics.design";
 pub const RIGHT_ADMIN: &str = "graphics.admin";
 
 /// The cookie of the Core's own session, which the browser sends with every
-/// request and the Core passes on (as it passes `cg_station`).
+/// request and the Core passes on.
 pub const CORE_COOKIE: &str = "strata_session";
 /// The name a remote browser reaches the server by (another PC of the
 /// network): not the server's own machine, so nothing reserved to it.
@@ -489,8 +489,23 @@ impl Client {
             b = b.header("Origin", o);
         }
         let jar = self.cookies.borrow();
-        if !jar.is_empty() {
-            let c: Vec<String> = jar.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        // The production station of this browser: the Core says which (`x-strata-station…`).
+        if let Some((id, rest)) = jar.get(STATION).and_then(|v| v.split_once('|')) {
+            let (name, rooms) = rest.split_once('|').unwrap_or((rest, ""));
+            b = b
+                .header("X-Strata-Station", id)
+                .header("X-Strata-Station-Name", percent_encode(name))
+                .header(
+                    "X-Strata-Station-Rooms",
+                    rooms.split(',').map(percent_encode).collect::<Vec<_>>().join(","),
+                );
+        }
+        let c: Vec<String> = jar
+            .iter()
+            .filter(|(k, _)| k.as_str() != STATION)
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        if !c.is_empty() {
             b = b.header("Cookie", c.join("; "));
         }
         drop(jar);
@@ -692,14 +707,34 @@ pub fn make_show(c: &Client, name: &str) -> Show {
     }
 }
 
-/// Makes this browser a production station (as an admin): its id and secret.
+/// Where the tests keep which production station a browser is (the Core keeps it for real,
+/// and sends `x-strata-station…`): `id|name|room,room`.
+pub const STATION: &str = "test_station";
+
+/// Makes this browser a production station of the control room `name`, which has every
+/// channel (as the Core and its Control rooms page do): its id and what makes a browser it.
 #[track_caller]
 pub fn declare_station(admin: &Client, name: &str) -> (String, String) {
-    let r = admin.post("/api/stations", json!({ "name": name }));
-    r.expect(200, "declare station");
-    let id = r.json()["id"].as_str().unwrap().to_string();
-    let secret = admin.cookie("cg_station").expect("station cookie");
-    (id, secret)
+    let channels: Vec<String> = admin.get_json("/api/channels")
+        .as_array()
+        .expect("channels")
+        .iter()
+        .filter_map(|c| c["id"].as_str().map(str::to_string))
+        .collect();
+    let mut rooms: Vec<Value> = admin.get_json("/strata/settings")["sections"]
+        .as_array()
+        .and_then(|l| l.iter().find(|x| x["id"] == "rooms"))
+        .and_then(|x| x["cards"][0]["fields"][0]["value"].as_array().cloned())
+        .unwrap_or_default();
+    rooms.retain(|r| r["name"] != name);
+    rooms.push(json!({ "name": name, "items": channels }));
+    admin
+        .put("/strata/settings", json!({ "values": { "rooms": rooms } }))
+        .expect(200, "the control room");
+    let id = format!("st-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let station = format!("{id}|{name}|{name}");
+    admin.set_cookie(STATION, &station);
+    (id, station)
 }
 
 /// The graphics on air of a channel state (zone layer, item).
@@ -806,24 +841,24 @@ impl World {
 
 /// Runs `f` with this browser on the production station of `secret`.
 pub fn at_station<T>(c: &Client, secret: &str, f: impl FnOnce() -> T) -> T {
-    let before = c.cookie("cg_station");
-    c.set_cookie("cg_station", secret);
+    let before = c.cookie(STATION);
+    c.set_cookie(STATION, secret);
     let out = f();
     match before {
-        Some(b) => c.set_cookie("cg_station", &b),
-        None => c.forget_cookie("cg_station"),
+        Some(b) => c.set_cookie(STATION, &b),
+        None => c.forget_cookie(STATION),
     }
     out
 }
 
 /// Runs `f` with this browser off any production station.
 pub fn off_station<T>(c: &Client, f: impl FnOnce() -> T) -> T {
-    let before = c.cookie("cg_station");
-    c.forget_cookie("cg_station");
+    let before = c.cookie(STATION);
+    c.forget_cookie(STATION);
     let out = f();
     match before {
-        Some(b) => c.set_cookie("cg_station", &b),
-        None => c.forget_cookie("cg_station"),
+        Some(b) => c.set_cookie(STATION, &b),
+        None => c.forget_cookie(STATION),
     }
     out
 }

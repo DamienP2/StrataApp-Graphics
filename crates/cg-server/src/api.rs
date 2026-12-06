@@ -141,11 +141,6 @@ pub fn router() -> Router<Shared> {
         .route("/api/render/jobs/{id}", get(render_job))
         .route("/api/render/jobs/{id}/file", get(render_job_file))
         .route("/api/station", get(this_station))
-        .route("/api/stations", get(list_stations).post(declare_station))
-        .route(
-            "/api/stations/{id}",
-            put(rename_station).delete(remove_station),
-        )
         .route("/api/simulate", post(simulate))
         .route("/api/channels", get(list_channels))
         .route("/api/channels/{id}/state", get(channel_state))
@@ -2328,96 +2323,31 @@ fn on_air_from(actor: &crate::antenna::Actor, on_station: bool, channel: &str) -
 #[derive(Serialize)]
 struct ThisStation {
     station: Option<crate::stations::View>,
+    /// The real channels it drives (those of its rooms).
+    channels: Vec<String>,
 }
 
-/// The production station this computer is, if it is one.
+/// The production station this computer is, if it is one, and the channels it drives.
 async fn this_station(
+    State(s): State<Shared>,
     CurrentUser(_me): CurrentUser,
     OnStation(st): OnStation,
 ) -> Json<ThisStation> {
-    Json(ThisStation { station: st })
-}
-
-async fn list_stations(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-) -> ApiResult<Json<Vec<crate::stations::View>>> {
-    require(me.is_admin())?;
-    Ok(Json(s.stations.list()))
-}
-
-#[derive(Deserialize)]
-struct StationName {
-    name: String,
-}
-
-fn station_name(n: &StationName) -> ApiResult<&str> {
-    let name = n.name.trim();
-    if name.is_empty() || name.chars().count() > 60 {
-        return Err(bad("a name of 1 to 60 characters"));
-    }
-    Ok(name)
-}
-
-/// The page came over HTTPS (to the Core, which relays it).
-fn https_request(headers: &HeaderMap) -> bool {
-    headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|p| p.eq_ignore_ascii_case("https"))
-}
-
-/// Makes this computer a production station (its browser keeps the secret).
-async fn declare_station(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    OnStation(st): OnStation,
-    headers: HeaderMap,
-    Json(n): Json<StationName>,
-) -> ApiResult<Response> {
-    require(me.is_admin())?;
-    if st.is_some() {
-        return Err(bad("this computer is already a production station"));
-    }
-    let (view, secret) = s.stations.create(station_name(&n)?).map_err(bad)?;
-    let cookie = crate::stations::cookie(
-        &secret,
-        10 * 365 * 24 * 3600,
-        https_request(&headers),
-    );
-    Ok(([(header::SET_COOKIE, cookie)], Json(view)).into_response())
-}
-
-async fn rename_station(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    Path(id): Path<String>,
-    Json(n): Json<StationName>,
-) -> ApiResult<StatusCode> {
-    require(me.is_admin())?;
-    if !s.stations.rename(&id, station_name(&n)?).map_err(bad)? {
-        return Err(not_found("station"));
-    }
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn remove_station(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    OnStation(st): OnStation,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> ApiResult<Response> {
-    require(me.is_admin())?;
-    if !s.stations.remove(&id).map_err(bad)? {
-        return Err(not_found("station"));
-    }
-    // This computer: its browser forgets the secret too.
-    if st.is_some_and(|v| v.id == id) {
-        let cookie = crate::stations::cookie("", 0, https_request(&headers));
-        return Ok(([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response());
-    }
-    Ok(StatusCode::NO_CONTENT.into_response())
+    let cfg = s.config.load();
+    let channels = st
+        .as_ref()
+        .map(|v| {
+            cfg.channels
+                .iter()
+                .filter(|c| v.covers(&cfg, &c.id))
+                .map(|c| c.id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    Json(ThisStation {
+        station: st,
+        channels,
+    })
 }
 
 #[derive(Deserialize)]
@@ -2449,7 +2379,12 @@ async fn simulate(
         require(me.can_operate(c))?;
     }
     require(me.can_edit_rundown(&r.project_id))?;
-    if st.is_some() {
+    // On a station of a room that has this channel (a project without output: any station).
+    let real = match &r.channel_id {
+        Some(c) => st.as_ref().is_some_and(|v| v.covers(&s.config.load(), c)),
+        None => st.is_some(),
+    };
+    if real {
         return Ok(Json(SimulateReply {
             channel_id: r.channel_id,
             simulation: false,
@@ -2478,7 +2413,7 @@ async fn load_project(
     Path(id): Path<String>,
     Json(l): Json<LoadProject>,
 ) -> ApiResult<StatusCode> {
-    authorize_drive(&s, &me, &actor, station.0.is_some(), &id).await?;
+    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
     if let Some(pid) = &l.project_id {
         require(me.sees_project(pid))?;
         crate::learn::check_channel(&s, &id, pid)?;
@@ -2494,7 +2429,7 @@ async fn channel_command(
     Path(id): Path<String>,
     Json(cmd): Json<cg_core::playout::Routed>,
 ) -> ApiResult<impl IntoResponse> {
-    authorize_drive(&s, &me, &actor, station.0.is_some(), &id).await?;
+    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
     s.command_on(&id, cmd.command, cmd.buses, &actor)
         .await
         .map(Json)
@@ -2528,7 +2463,7 @@ async fn channel_undo(
     station: OnStation,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    authorize_drive(&s, &me, &actor, station.0.is_some(), &id).await?;
+    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
     s.undo(&id, &actor).await.map(Json).map_err(bad)
 }
 
@@ -2550,7 +2485,7 @@ async fn take_zone(
     station: OnStation,
     Path((id, zone)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    authorize_drive(&s, &me, &actor, station.0.is_some(), &id).await?;
+    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
     s.set_zone_lock(&id, &zone, Some(&me)).map_err(bad)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2562,7 +2497,7 @@ async fn free_zone(
     station: OnStation,
     Path((id, zone)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    let ch = authorize_drive(&s, &me, &actor, station.0.is_some(), &id).await?;
+    let ch = authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
     let holder = ch.ops.locks().into_iter().find(|l| l.zone == zone);
     require(holder.is_none_or(|l| l.user_id == me.id || me.role == Role::Admin))?;
     s.set_zone_lock(&id, &zone, None).map_err(bad)?;
@@ -2588,7 +2523,7 @@ async fn item_command(
     Path((id, item, action)): Path<(String, String, String)>,
     body: Option<Json<ItemBody>>,
 ) -> ApiResult<impl IntoResponse> {
-    let ch = authorize_drive(&s, &me, &actor, station.0.is_some(), &id).await?;
+    let ch = authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
     let pid = ch
         .project_id
         .read()
@@ -3419,8 +3354,9 @@ struct Viewer {
     token: Option<String>,
     /// Output pages follow one channel.
     channel: Option<String>,
-    /// The production station secret of its computer, looked at again before each command.
-    station: Option<String>,
+    /// The production station of its computer (the Core says); its rooms are looked at again
+    /// before each command.
+    station: Option<crate::stations::View>,
 }
 
 impl Viewer {
@@ -3468,7 +3404,7 @@ async fn ws_upgrade(
         parts.headers = headers;
         (
             auth::token_from(&parts).filter(|_| !by_core),
-            crate::stations::secret_from(&parts),
+            crate::stations::View::from_headers(&parts.headers),
         )
     };
     if user.is_none() && !(s.config.load().public_outputs && q.channel.is_some()) {
@@ -3605,15 +3541,8 @@ async fn ws_session_on(s: &Shared, socket: WebSocket, viewer: &Viewer, socket_id
     let mut cameras = s.tracking.watch();
     cameras.mark_changed();
     let mut users_changed = s.auth.users_changed();
-    let mut stations_removed = s.stations.removals();
     loop {
         tokio::select! {
-            // Its computer is no longer a production station: the page reconnects (and simulates).
-            r = stations_removed.recv() => {
-                if r.is_ok() && viewer.station.as_deref().is_some_and(|k| s.stations.of_secret(k).is_none()) {
-                    break;
-                }
-            },
             // Engine restart / shutdown: close so the client reconnects.
             _ = &mut closing => break,
             r = cameras.changed() => {
@@ -3747,7 +3676,7 @@ async fn ws_session_on(s: &Shared, socket: WebSocket, viewer: &Viewer, socket_id
                                 let _ = send(&mut tx, &Event::Error { message: "login required".into() }).await;
                                 break;
                             }
-                            let here = viewer.station.as_deref().is_some_and(|k| s.stations.of_secret(k).is_some());
+                            let here = viewer.station.as_ref().is_some_and(|v| v.covers(&s.config.load(), &channel_id));
                             match &now {
                                 Some(u) => {
                                     let actor = crate::antenna::Actor::user(u);

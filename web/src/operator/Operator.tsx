@@ -4,7 +4,7 @@ import { RichInput } from '../ui/RichText';
 import { paragraphField, plain, richField } from '../engine/rich';
 import { useLearn } from '../learn/store';
 import { AssetPicker } from '../designer/AssetPicker';
-import { ChevronsRight, CircleStop, Eraser, Share2, UserRound, Clock, Copy, CopyPlus, Eye, EyeOff, Radio, Database, Layers, MoreHorizontal, Pause, PenLine, Pencil, Play, Plus, RefreshCw, Repeat, RotateCcw, Rows3, SkipForward, Square, Timer, Trash2, Type, Undo2, X, Zap, GripVertical, ChevronDown, ChevronLeft, ChevronRight, ListPlus, MousePointerClick, Unplug, SlidersHorizontal } from 'lucide-react';
+import { ChevronsRight, CircleStop, Eraser, Share2, UserRound, Clock, Copy, CopyPlus, Eye, EyeOff, Radio, Database, Layers, MoreHorizontal, Pause, PenLine, Pencil, Play, Plus, RefreshCw, Repeat, RotateCcw, Rows3, SkipForward, Square, Timer, Trash2, Type, Undo2, X, Zap, GripVertical, ChevronDown, ChevronLeft, ChevronRight, ListPlus, MousePointerClick, Unplug, SlidersHorizontal, Monitor } from 'lucide-react';
 import { busItems, busOf } from '../engine/buses';
 import { useShallow } from 'zustand/react/shallow';
 import { createPortal } from 'react-dom';
@@ -300,7 +300,9 @@ export function Operator({ channelId }: { channelId: string | null }) {
   // A training project (Apprendre): always its simulation.
   const learning = useLearn((s) => s.project);
   const training = useApp((s) => !!learning && s.projectId === learning);
-  const simulation = useApp((s) => s.station === null) || training;
+  // On a station, a channel of one of its control rooms only (any other: a simulation of it).
+  const simulation = useApp((s) => s.station === null || (!!s.station && !!channelId && !s.stationChannels.includes(channelId))) || training;
+  const onStation = useApp((s) => !!s.station) && !training;
   // Made again after a reconnection (the engine restarted: simulations are gone).
   const connections = useApp((s) => s.connections);
   const mayOperate = can.operate(auth?.user);
@@ -644,7 +646,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
     <div className="opl-page">
     {channelId && !simulation && <ZonesButton project={project} channelId={channelId} locks={zoneLocks.locks} operate={operate} />}
     <OperatorTop channelId={driven} operate={operate} />
-    <TopControls channelId={channelId} simulation={simulation} />
+    <TopControls channelId={channelId} onStation={onStation} />
     {!simulation && <ScheduleTop channelId={channelId} project={project} />}
     <TakenNotice />
     <div className="opx" style={{ gridTemplateColumns: `${layout.left}px 1px minmax(0, 1fr) 1px ${layout.right}px` }}>
@@ -2404,15 +2406,21 @@ function MonitorToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) 
 }
 
 /** In the project's top bar: the output and its web page. */
-function TopControls({ channelId, simulation }: { channelId: string | null; simulation: boolean }) {
+function TopControls({ channelId, onStation }: { channelId: string | null; onStation: boolean }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const mayOperate = useApp((s) => can.operate(s.auth?.user));
+  const station = useApp((s) => s.station?.name);
   useEffect(() => setSlot(document.getElementById('topbar-slot')), []);
   if (!slot) return null;
   return createPortal(
     <div className="opx-top">
-      {/* Only a production station chooses the project's output. */}
-      {!simulation && mayOperate && <OutputSelect channelId={channelId} />}
+      {onStation && station && (
+        <span className="opx-station" title={t('Production station')}>
+          <Monitor size={13} /> {station}
+        </span>
+      )}
+      {/* Only a production station chooses the project's output (among the channels of its rooms). */}
+      {onStation && mayOperate && <OutputSelect channelId={channelId} />}
     </div>,
     slot,
   );
@@ -2420,7 +2428,9 @@ function TopControls({ channelId, simulation }: { channelId: string | null; simu
 
 /** The output the operator takes to; another project's output is taken over after a confirmation. */
 const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: string | null }) {
-  const { channels, projects, project, loadOnChannel } = useApp(useShallow((s) => ({ channels: s.channels, projects: s.projects, project: s.project, loadOnChannel: s.loadOnChannel })));
+  const { all, mine, projects, project, loadOnChannel } = useApp(useShallow((s) => ({ all: s.channels, mine: s.stationChannels, projects: s.projects, project: s.project, loadOnChannel: s.loadOnChannel })));
+  // The channels of this station's control rooms.
+  const channels = useMemo(() => all.filter((c) => mine.includes(c.id)), [all, mine]);
   // Read when asked, not followed: this list is not drawn again on each frame.
   const live = () => useApp.getState().live;
   const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name ?? t('another project');

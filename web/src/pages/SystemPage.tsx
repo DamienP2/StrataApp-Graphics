@@ -1,12 +1,11 @@
-import { Braces, ClipboardList, KeyRound, Monitor } from 'lucide-react';
+import { Braces, ClipboardList, KeyRound } from 'lucide-react';
 import { lazy, Suspense } from 'react';
 import { t } from '../i18n';
 import { navigate, systemPath, type SystemSection } from '../router';
 import { can, useApp } from '../store';
-import { EmbeddedNav, NavItem, NavSection, PageHead } from './SidePage';
+import { EmbeddedNav, NavItem, NavSection } from './SidePage';
 
 const AsRun = lazy(() => import('./AsRun').then((m) => ({ default: m.AsRun })));
-const StationsPage = lazy(() => import('../settings/Stations').then((m) => ({ default: m.StationsPage })));
 const ApiPage = lazy(() => import('./ApiPage').then((m) => ({ default: m.ApiPage })));
 
 type Item = { id: SystemSection; icon: React.ReactNode; label: string; admin: boolean };
@@ -21,7 +20,6 @@ function groups(): { title: string; items: Item[] }[] {
     {
       title: t('Access'),
       items: [
-        { id: 'stations', icon: <Monitor size={15} />, label: t('Production stations'), admin: true },
         { id: 'keys', icon: <KeyRound size={15} />, label: t('API keys'), admin: true },
       ],
     },
@@ -38,13 +36,6 @@ function Section({ id }: { id: SystemSection }) {
   switch (id) {
     case 'asrun':
       return <AsRun />;
-    case 'stations':
-      return (
-        <div className="library-inner wide">
-          <PageHead title={t('Production stations')} />
-          <StationsPage />
-        </div>
-      );
     case 'keys':
       return <ApiPage part="keys" />;
     default:

@@ -511,4 +511,5 @@ export const operator: Record<string, string> = {
   'another user': 'un autre utilisateur',
   'Shared playlist': 'Playlist partagée',
   'Personal playlist': 'Playlist personnelle',
+  'Production station': 'Poste de production',
 };

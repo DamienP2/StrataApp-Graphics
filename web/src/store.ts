@@ -98,8 +98,10 @@ interface AppStore {
   auth: AuthState | null;
   /** Signed out by a sign-in of the same user on another computer. */
   elsewhere: boolean;
-  /** The production station this computer is: none, the Operator drives a simulation (unknown: undefined). */
-  station?: { id: string; name: string } | null;
+  /** The production station this computer is (declared in Strata Core › Control rooms): none, the Operator drives a simulation (unknown: undefined). */
+  station?: { id: string; name: string; rooms: string[] } | null;
+  /** The real channels this station drives (those of its control rooms). */
+  stationChannels: string[];
   /** Connections to the server so far (a new one: the engine may have restarted). */
   connections?: number;
   /** The Designer is open: `project` is as it designs it (settings waiting for Publish). */
@@ -266,6 +268,12 @@ export const useApp = create<AppStore>((set, get) => {
     const p = (projectId && full[projectId]) || null;
     return { projectId, project: p && get().designing ? designView(p) : p };
   };
+  /** The production station of this computer (the Core says) and the channels it drives. */
+  const loadStation = () =>
+    api<{ station: AppStore['station']; channels: string[] }>('GET', '/api/station').then(
+      (r) => set({ station: r.station, stationChannels: r.channels ?? [] }),
+      () => {},
+    );
 
   return {
     auth: null,
@@ -279,6 +287,7 @@ export const useApp = create<AppStore>((set, get) => {
     serverOffset: 0,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     channels: [],
+    stationChannels: [],
     projects: [],
     folders: { folders: [], assign: {} },
     full: {},
@@ -334,7 +343,7 @@ export const useApp = create<AppStore>((set, get) => {
               if (!outputChannel) {
                 set({ projects: msg.projects });
                 api<Folders>('GET', '/api/folders').then((folders) => set({ folders }), () => {});
-                api<{ station: { id: string; name: string } | null }>('GET', '/api/station').then((r) => set({ station: r.station }), () => {});
+                loadStation();
               }
               // Refresh projects edited while we were away (not on the first
               // connection: the page has just opened the project itself).
@@ -367,6 +376,8 @@ export const useApp = create<AppStore>((set, get) => {
               break;
             case 'changed':
               changeEvents.dispatchEvent(new CustomEvent(msg.what));
+              // The control rooms may have changed: what this station drives.
+              if (msg.what === 'config' && !outputChannel) loadStation();
               if (msg.what === 'sources') void useData.getState().load();
               break;
             case 'channels':

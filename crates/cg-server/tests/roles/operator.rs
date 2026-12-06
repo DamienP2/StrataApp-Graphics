@@ -143,7 +143,7 @@ fn an_operator_at_a_production_station_runs_the_show() {
     // The admin declares the gallery's computer, then the operator works there.
     let (_, secret) = declare_station(&w.admin, "Gallery 1");
     let gallery = &w.operator.new_tab();
-    gallery.set_cookie("cg_station", &secret);
+    gallery.set_cookie(STATION, &secret);
     let (pid, item, zone) = (&w.show.project, &w.show.item, &w.show.zone);
 
     gallery
@@ -224,7 +224,7 @@ fn an_operator_at_a_production_station_runs_the_show() {
     // Another operator at the same station: the zone is held (409) until
     // they take it over; then the first is the one held back.
     w.designer
-        .set_cookie("cg_station", &gallery.cookie("cg_station").unwrap());
+        .set_cookie(STATION, &gallery.cookie(STATION).unwrap());
     gallery
         .post_empty(&format!("/api/channels/main/items/{item}/take"))
         .expect(200, "take again");
@@ -395,7 +395,7 @@ fn off_a_production_station_an_operator_drives_their_own_simulation() {
             json!({ "channelId": "main", "projectId": pid }),
         )
         .expect(403, "viewer");
-    let station = w.admin.cookie("cg_station").unwrap();
+    let station = w.admin.cookie(STATION).unwrap();
     at_station(op, &station, || {
         let r = op.post(
             "/api/simulate",

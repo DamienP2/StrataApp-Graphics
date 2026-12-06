@@ -47,7 +47,7 @@ fn the_core_says_who_comes_in() {
     boss.core_admin = true;
     let boss = w.server.relay(boss);
     assert_eq!(boss.get_json("/api/auth/state")["user"]["role"], "admin");
-    boss.get("/api/stations").expect(200, "a Core admin");
+    boss.get("/strata/settings").expect(200, "a Core admin");
     assert!(boss.get_json("/api/system")["config"].is_object());
 
     // The Core gives its address.
@@ -147,9 +147,9 @@ fn rights_changed_in_the_core_apply_at_once() {
     )
     .expect(403, "a viewer now");
     // An admin of Graphics.
-    op.get("/api/stations").expect(403, "not an admin yet");
+    op.get("/strata/settings").expect(403, "not an admin yet");
     op.set_rights(Some(Person::rights_of("admin")));
-    op.get("/api/stations").expect(200, "graphics.admin");
+    op.get("/strata/settings").expect(200, "graphics.admin");
     // No access any more.
     op.set_rights(Some(&[][..]));
     op.get("/api/projects").expect(401, "no right left");

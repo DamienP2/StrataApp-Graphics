@@ -112,7 +112,7 @@ fn in_scope(scope: &Option<Vec<String>>, id: &str) -> bool {
 }
 
 /// A header the Core percent-encodes (names with accents).
-fn decode(s: &str) -> String {
+pub(crate) fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

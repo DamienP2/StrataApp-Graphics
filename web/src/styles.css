@@ -16817,6 +16817,15 @@ button.ux1-pill.lost:hover {
   align-items: center;
   gap: 8px;
 }
+/* The production station of this computer (Strata Core › Control rooms). */
+.opx-station {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
 /* The bottom bar: Fade / Cut and Update, after Out. */
 .opx-tsep {
   width: 1px;

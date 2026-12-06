@@ -132,12 +132,6 @@ fn a_viewer_watches_everything_and_changes_nothing() {
             Some(json!({ "folders": ["Mine"], "assign": {} })),
         ),
         ("PUT", "/api/colors".into(), Some(json!([]))),
-        (
-            "POST",
-            "/api/stations".into(),
-            Some(json!({ "name": "Mine" })),
-        ),
-        ("GET", "/api/stations".into(), None),
         ("GET", "/strata/settings".into(), None),
     ];
     at_station(v, &station, || {
