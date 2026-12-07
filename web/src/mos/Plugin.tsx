@@ -18,11 +18,14 @@ import { t } from '../i18n';
  * by dragging it into the script. Opening an existing item fills the form
  * back from its payload.
  *
- * URL: <Graphics' address in Strata Core>/mos/plugin?key=pcg_… (API key of
- * an operator account: the plugin cannot use a session inside another
- * application). Inside Strata Newsroom (same Core), no key: the session. It reads the API by `/mos/_/…` (publicPage.ts). The MOS
- * device is Strata Core: `mosId` is its MOS ID, or `?mosID=` (the own device
- * of Graphics, for another newsroom system).
+ * URL: <Graphics' address in Strata Core>/mos/plugin?key=pcg_… (API key:
+ * the plugin cannot use a session inside another application). The Core
+ * adds the key itself (`[mos] key`, GET /strata/mos/key) to the address it
+ * gives Strata Newsroom on another server it is linked to, and to the one
+ * copied in its MOS settings. Inside Strata Newsroom of the same Core, no
+ * key: the session. It reads the API by `/mos/_/…` (publicPage.ts). The MOS
+ * device is Strata Core: `mosId` is its MOS ID, or `?mosID=` (the dedicated
+ * device of Graphics).
  */
 
 const SCHEMA = 'https://stratagraphics.io/mos/v1';

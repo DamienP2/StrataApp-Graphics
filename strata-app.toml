@@ -20,6 +20,7 @@ objects = "/strata/mos/objects"
 plugin = "/mos/plugin"
 kind = "cg"
 channels = "/strata/mos/channels"
+key = "/strata/mos/key"
 
 [outputs]
 name = "Sorties"

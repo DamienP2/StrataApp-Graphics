@@ -284,6 +284,8 @@ pub struct Auth {
     /// What people may do changed (the Core said so): live pages reconnect
     /// and see what they are now allowed.
     changed: tokio::sync::broadcast::Sender<String>,
+    /// One plugin key made at a time.
+    plugin_key: Mutex<()>,
 }
 
 impl Auth {
@@ -299,6 +301,7 @@ impl Auth {
             key_use: Mutex::new(HashMap::new()),
             ended: tokio::sync::broadcast::channel(16).0,
             changed: tokio::sync::broadcast::channel(64).0,
+            plugin_key: Mutex::new(()),
         }
     }
 
@@ -382,6 +385,38 @@ impl Auth {
         self.save_keys(&next)?;
         *list = next;
         Ok(gone)
+    }
+
+    /// The key of the HTML5 MOS plugin, for a newsroom system of another
+    /// server (no session of this one there): a Viewer key the Core adds to
+    /// the plugin's address (`GET /strata/mos/key`). Made once and kept, its
+    /// secret beside the keys (readable by the server only); deleted from
+    /// the API keys by an admin, a new one is made.
+    pub fn plugin_key(&self) -> Result<String, String> {
+        let _one = self.plugin_key.lock().unwrap_or_else(|e| e.into_inner());
+        let path = self.keys_path.with_file_name("mos-plugin.key");
+        if let Ok(k) = std::fs::read_to_string(&path) {
+            let k = k.trim().to_string();
+            let hash = sha256_hex(&k);
+            let known = self
+                .keys
+                .read()
+                .map(|l| l.iter().any(|x| x.hash == hash))
+                .unwrap_or(false);
+            if k.starts_with(API_KEY_PREFIX) && known {
+                return Ok(k);
+            }
+        }
+        let (secret, _) = self.create_api_key("", "MOS plugin (Strata Core)", Role::Viewer)?;
+        let tmp = path.with_extension("key.tmp");
+        std::fs::write(&tmp, &secret).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+        Ok(secret)
     }
 
     fn key_of(&self, secret: &str) -> Option<ApiKey> {
@@ -572,6 +607,24 @@ mod tests {
         assert_eq!(Auth::load(&dir).api_keys().len(), 1);
         auth.delete_api_key(&key.id).unwrap();
         assert!(auth.user_for_token(&secret).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_plugin_key_is_made_once() {
+        let dir = std::env::temp_dir().join(format!("cg-auth-plugin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let auth = Auth::load(&dir);
+        let k = auth.plugin_key().unwrap();
+        assert_eq!(auth.user_for_token(&k).unwrap().role, Role::Viewer);
+        assert_eq!(Auth::load(&dir).plugin_key().unwrap(), k, "kept");
+        assert_eq!(auth.api_keys().len(), 1);
+        // Deleted by an admin: another one.
+        let id = auth.api_keys()[0].id.clone();
+        auth.delete_api_key(&id).unwrap();
+        let again = auth.plugin_key().unwrap();
+        assert!(again != k && auth.user_for_token(&again).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

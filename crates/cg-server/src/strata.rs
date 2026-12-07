@@ -1,8 +1,10 @@
 //! What Graphics tells the Core (docs/APPLIS.md of the Core): whether
 //! someone may open it (`GET /strata/access`), its own settings shown in
 //! Strata Core › Graphics (`GET`/`PUT /strata/settings`), the Core saying
-//! that rights or groups changed (`POST /strata/changed`), and the templates
-//! as MOS objects for the Core's MOS device (`GET /strata/mos/objects`).
+//! that rights or groups changed (`POST /strata/changed`), the templates as
+//! MOS objects for the Core's MOS device (`GET /strata/mos/objects`), and the
+//! key of the HTML5 MOS plugin for a newsroom of another server
+//! (`GET /strata/mos/key`).
 //! The Core's relay never forwards `/strata/…` from a browser: only the
 //! Core, on this machine, reaches these.
 
@@ -29,6 +31,7 @@ pub fn routes() -> Router<Shared> {
         .route("/strata/changed", post(changed))
         .route("/strata/mos/objects", get(mos_objects))
         .route("/strata/mos/channels", get(mos_channels))
+        .route("/strata/mos/key", get(mos_key))
         .route("/api/core/sources", get(core_sources))
         .route("/api/core/destinations", get(core_destinations))
 }
@@ -88,6 +91,17 @@ async fn mos_channels(State(s): State<Shared>) -> Json<Value> {
         .collect();
     list.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Json(serde_json::json!({ "channels": list }))
+}
+
+/// The key the Core adds to the address of the HTML5 MOS plugin it gives a
+/// newsroom system of another server (`[mos] key`): read-only, kept.
+async fn mos_key(State(s): State<Shared>) -> ApiResult<Json<Value>> {
+    let auth = s.auth.clone();
+    let key = tokio::task::spawn_blocking(move || auth.plugin_key())
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
+    Ok(Json(json!({ "key": key })))
 }
 
 /// Rights or groups changed in the Core: open pages reconnect with what
@@ -189,7 +203,7 @@ fn doc(
         },
         {
             "id": "mos",
-            // Shown by the Core in Settings › Graphics › MOS.
+            // Shown by the Core in Settings › Production › MOS.
             "place": "app/mos",
             "name": "MOS",
             "icon": "newspaper",
