@@ -814,6 +814,7 @@ fn clock(
     let mut pace = Grid::new(rate, TAI_OFFSET);
     let mut n: u64 = 0;
     let mut saved_at = Instant::now();
+    let mut behind = Behind::default();
     let (opened_tx, opened_rx) = mpsc::channel::<Opening>();
     while !stop.load(Ordering::Relaxed) {
         n += 1;
@@ -832,7 +833,7 @@ fn clock(
         for p in &mut pictures {
             p.dispatch(n, at);
         }
-        let (project, snapshot) = rt.block_on(advance(state, ch, &mut saved_at));
+        let (project, snapshot) = rt.block_on(advance(state, ch, &mut saved_at, &mut behind));
         // The cameras whose people are found are delayed at the mixer: their tracking too.
         for (id, late) in state.people.delays() {
             state.tracking.set_extra(&id, late);
@@ -1013,11 +1014,22 @@ fn log_auto(
     );
 }
 
+/// What the clock moves on without the channel's state, while the API holds
+/// it (a command, a status read): the clock never waits for it.
+#[derive(Default)]
+pub(crate) struct Behind {
+    /// Frames the state is behind the clock.
+    frames: f64,
+    /// The state at its last tick.
+    last: Option<ChannelState>,
+}
+
 /// One tick of the channel: timelines, automatic steps, clients told.
 pub(crate) async fn advance(
     state: &Shared,
     ch: &ChannelRt,
     saved_at: &mut Instant,
+    behind: &mut Behind,
 ) -> (Option<Arc<Project>>, ChannelState) {
     let channel_fps = ch.config.load().frame_rate.as_f64().max(1.0);
     // Without waiting on the library (a project being saved).
@@ -1034,8 +1046,19 @@ pub(crate) async fn advance(
         crate::sound::loaded_on(state, &ch.config.load().id, project.as_ref());
     }
     let (changed, snapshot) = {
-        let mut st = ch.state.write().await;
-        let mut changed = st.tick(step);
+        let mut st = match (ch.state.try_write(), &behind.last) {
+            (Ok(st), _) => st,
+            // Held elsewhere: the picture is the last state moved on by the
+            // frames since; the state catches up at the next tick it is free.
+            (Err(_), Some(last)) => {
+                behind.frames += step;
+                let mut shown = last.clone();
+                shown.tick(behind.frames);
+                return (project, shown);
+            }
+            (Err(_), None) => ch.state.write().await,
+        };
+        let mut changed = st.tick(step + std::mem::take(&mut behind.frames));
         if let Some(p) = &project {
             let before: Vec<_> = st
                 .layers
@@ -1171,6 +1194,7 @@ pub(crate) async fn advance(
         }
         (changed, st.clone())
     };
+    behind.last = Some(snapshot.clone());
     if changed {
         // The state just made, without locking it again.
         state.publish_channel(ch, snapshot.clone());

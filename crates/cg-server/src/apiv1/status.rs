@@ -123,6 +123,13 @@ pub struct Health {
     pub outputs_ok: usize,
     /// "output: message" of those that fail.
     pub errors: Vec<String>,
+    /// Since the channel started: ticks that sent a frame again, frames
+    /// the outputs did not take, the latest tick of the clock (µs), ticks
+    /// it skipped.
+    pub repeated: u64,
+    pub dropped: u64,
+    pub late_max_us: u64,
+    pub skipped: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -315,12 +322,17 @@ fn health(s: &Shared, channel: &str) -> Health {
         .map(|(id, o)| format!("{id}: {}", o.message))
         .collect();
     let fps = s.perf.fps(channel, "main").map(|f| f.round());
+    let c = s.perf.counts(channel);
     Health {
         ok: errors.is_empty(),
         fps,
         outputs: outputs.len(),
         outputs_ok: outputs.len() - errors.len(),
         errors,
+        repeated: c.repeated,
+        dropped: c.dropped,
+        late_max_us: c.late_max_us,
+        skipped: c.skipped,
     }
 }
 

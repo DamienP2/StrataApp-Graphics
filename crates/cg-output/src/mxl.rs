@@ -4,7 +4,7 @@
 //! them on to its destinations (SDI, ST 2110, NDI, streams).
 
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use cg_render::Frame;
 
@@ -30,6 +30,31 @@ impl Flows {
     }
 }
 
+/// How far ahead of now a grain may be written (MXL keeps 200 ms: the Core
+/// reads some way behind now, a grain written further ahead would take the
+/// place of one not read yet).
+const AHEAD: u64 = 2;
+
+/// How far MXL's clock may move against the system's before the ticks are
+/// placed again (PTP or NTP steering them; a step of the system clock).
+const DRIFT_NS: i128 = 1_000_000;
+
+/// The grain of the instant `t` (ns on MXL's clock), rounded as MXL rounds
+/// its own (`now`: the grain of now; `last`: the last one written).
+fn grain_of(t: i128, (num, den): (u64, u64), now: u64, last: Option<u64>) -> Option<u64> {
+    const NS: i128 = 1_000_000_000;
+    let (num, den) = (num.max(1) as i128, den.max(1) as i128);
+    let index = ((t * num + den * NS / 2) / (den * NS)).max(0) as u64;
+    let index = if index > now + AHEAD { now } else { index };
+    match last {
+        // Never before the last one written (MXL refuses it); never far
+        // ahead of now either (the system clock went back): that tick is
+        // not written.
+        Some(l) if index <= l => (l < now + AHEAD).then_some(l + 1),
+        _ => Some(index),
+    }
+}
+
 pub struct MxlOutput {
     name: String,
     width: usize,
@@ -41,15 +66,17 @@ pub struct MxlOutput {
     key: strata_mxl::VideoWriter,
     audio: strata_mxl::AudioWriter,
     mixer: Option<Arc<Mixer>>,
-    /// The last frame converted (one per field in interlaced), and its v210:
-    /// only the rows that changed are converted again (graphics are mostly
-    /// still).
+    /// The last frame converted (one per field in interlaced), and its v210
+    /// (fill, key): only the rows that changed are converted again
+    /// (graphics are mostly still).
     last: [Option<Arc<Frame>>; 2],
-    /// Interlaced: the field the next picture gives (each rendered picture
-    /// is one field, the channel counting fields).
-    field: usize,
-    fill_v210: Vec<u8>,
-    key_v210: Vec<u8>,
+    v210: [(Vec<u8>, Vec<u8>); 2],
+    /// Threads converting a picture.
+    threads: usize,
+    /// MXL's clock (TAI) minus the system's (UTC), in ns: where a tick of
+    /// the channel falls on the grains. Kept unless it moves by more than
+    /// `DRIFT_NS` (a tick then always lands on the same grain).
+    drift: Option<i128>,
     /// Where the sound written so far ends (48 kHz samples).
     audio_end: Option<u64>,
     pcm: Vec<f32>,
@@ -95,6 +122,8 @@ impl MxlOutput {
             .map_err(m)?;
         let stride = strata_mxl::v210_stride(size.0);
         let lines = if interlaced { size.1 / 2 } else { size.1 } as usize;
+        let buffers = || (vec![0; stride * lines], vec![0; stride * lines]);
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4);
         Ok(MxlOutput {
             name: label.to_string(),
             width: size.0 as usize,
@@ -107,9 +136,9 @@ impl MxlOutput {
             audio,
             mixer,
             last: [None, None],
-            field: 0,
-            fill_v210: vec![0; stride * lines],
-            key_v210: vec![0; stride * lines],
+            v210: [buffers(), if interlaced { buffers() } else { Default::default() }],
+            threads,
+            drift: None,
             audio_end: None,
             pcm: Vec::new(),
         })
@@ -117,25 +146,47 @@ impl MxlOutput {
 
     /// The rows of `frame` this grain carries (all, or one field's) in v210.
     fn convert(&mut self, frame: &Arc<Frame>, field: usize) {
-        let row = self.width * 4;
         let slot = if self.interlaced { field } else { 0 };
-        let changed = crate::changed_rows(frame, self.last[slot].as_deref());
-        let (first, step) = if self.interlaced { (field, 2) } else { (0, 1) };
-        for (line, y) in (first..self.height).step_by(step).enumerate() {
-            if changed
-                .as_ref()
-                .is_some_and(|c| !c.get(y).copied().unwrap_or(true))
-            {
-                continue;
-            }
-            let Some(src) = frame.data.get(y * row..(y + 1) * row) else {
-                continue;
-            };
-            let at = line * self.stride..(line + 1) * self.stride;
-            crate::colorspace::pack_line_v210(src, &mut self.fill_v210[at.clone()], false);
-            crate::colorspace::pack_line_v210(src, &mut self.key_v210[at], true);
+        let old = self.last[slot].as_ref();
+        // The same picture again (nothing moved): its v210 is ready.
+        if old.is_some_and(|o| Arc::ptr_eq(o, frame)) {
+            return;
         }
+        let old = old
+            .filter(|o| (o.width, o.height) == (frame.width, frame.height))
+            .map(|o| o.data.as_slice());
+        let (fill, key) = &mut self.v210[slot];
+        let rows = if self.interlaced { (field, 2) } else { (0, 1) };
+        crate::colorspace::grain_v210_fill_key(
+            &frame.data,
+            old,
+            self.width * 4,
+            rows,
+            fill,
+            key,
+            self.stride,
+            self.threads,
+        );
         self.last[slot] = Some(frame.clone());
+    }
+
+    /// The grain of the tick `at`: the instant of that tick on MXL's clock,
+    /// counted as MXL counts its grains, wherever the write ends. A frame
+    /// written late keeps its own grain (the Core reads its sources some
+    /// way behind now); never one before the last written, nor ahead of now.
+    fn index_of(&mut self, at: SystemTime) -> Option<u64> {
+        const NS: i128 = 1_000_000_000;
+        let ns = |t: SystemTime| t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128);
+        let drift = self.fill.tai_ticks(NS as u32) as i128 - ns(SystemTime::now());
+        if self.drift.is_none_or(|d| (d - drift).abs() > DRIFT_NS) {
+            self.drift = Some(drift);
+        }
+        grain_of(
+            ns(at) + self.drift.unwrap_or(drift),
+            self.fill.grain_rate(),
+            self.fill.now_index(),
+            self.fill.last_index(),
+        )
     }
 
     /// The sound of the frame just written: from where the last ended (or
@@ -169,27 +220,28 @@ impl OutputSink for MxlOutput {
         &self.name
     }
 
-    fn push(&mut self, frame: &Arc<Frame>, _at: SystemTime) -> Result<(), OutputError> {
+    fn push(&mut self, frame: &Arc<Frame>, at: SystemTime) -> Result<(), OutputError> {
         if frame.width as usize != self.width || frame.height as usize != self.height {
             return Err(OutputError::Message(format!(
                 "picture {}x{} for a flow of {}x{}",
                 frame.width, frame.height, self.width, self.height
             )));
         }
-        let field = self.field;
+        let Some(index) = self.index_of(at) else {
+            return Err(OutputError::Dropped);
+        };
+        // Interlaced, the grains are the fields: even the top one, odd the bottom.
+        let field = if self.interlaced { (index % 2) as usize } else { 0 };
         self.convert(frame, field);
-        let second = self.interlaced && field == 1;
+        let second = field == 1;
+        let (fill, key) = &self.v210[field];
         self.fill
-            .write_grain_v210_at(&self.fill_v210, self.stride, second, None)
+            .write_grain_v210_index(fill, self.stride, index)
             .map_err(OutputError::Message)?;
         // The key on the same grain as its fill: a keyer takes them together.
-        let at = self.fill.last_index();
         self.key
-            .write_grain_v210_at(&self.key_v210, self.stride, second, at)
+            .write_grain_v210_index(key, self.stride, index)
             .map_err(OutputError::Message)?;
-        if self.interlaced {
-            self.field = 1 - field;
-        }
         // The sound once the frame is whole.
         if !self.interlaced || second {
             self.sound()?;
@@ -209,5 +261,34 @@ mod tests {
             (f.fill.as_str(), f.key.as_str(), f.audio.as_str()),
             ("graphics/main/main", "graphics/main/main/key", "graphics/main/main/audio")
         );
+    }
+
+    #[test]
+    fn each_tick_has_its_own_grain() {
+        let p = 20_000_000i128;
+        let at = |k: i128| k * p;
+        // On time, late (written two grains on), and just before its instant.
+        assert_eq!(grain_of(at(100), (50, 1), 100, Some(99)), Some(100));
+        assert_eq!(grain_of(at(101), (50, 1), 103, Some(100)), Some(101));
+        assert_eq!(grain_of(at(102) - 5_000, (50, 1), 103, Some(101)), Some(102));
+        // A tick skipped leaves its grain empty.
+        assert_eq!(grain_of(at(104), (50, 1), 104, Some(102)), Some(104));
+        // 59.94: the ticks of the grid fall on consecutive grains.
+        let q = |k: i128| k * 1_001_000_000_000 / 60_000;
+        let g: Vec<_> = (0..6)
+            .map(|k| grain_of(q(1_000_000 + k), (60_000, 1001), 1_000_010, None))
+            .collect();
+        assert!(g.windows(2).all(|w| w[1] == w[0].map(|i| i + 1)), "{g:?}");
+    }
+
+    #[test]
+    fn never_back_nor_far_ahead() {
+        let p = 20_000_000i128;
+        // Ahead of now (a clock that moved): now.
+        assert_eq!(grain_of(110 * p, (50, 1), 100, Some(90)), Some(100));
+        // Not after the last one written: the next one, while not too far ahead.
+        assert_eq!(grain_of(95 * p, (50, 1), 100, Some(100)), Some(101));
+        assert_eq!(grain_of(95 * p, (50, 1), 100, Some(101)), Some(102));
+        assert_eq!(grain_of(95 * p, (50, 1), 100, Some(102)), None);
     }
 }

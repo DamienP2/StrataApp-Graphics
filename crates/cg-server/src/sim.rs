@@ -147,6 +147,7 @@ async fn run(s: Shared, sid: String, sim: Arc<Sim>) {
     let closing = crate::state::until_true(s.closing.subscribe());
     tokio::pin!(closing);
     let mut saved_at = Instant::now();
+    let mut behind = crate::engine::Behind::default();
     loop {
         tokio::select! {
             _ = &mut closing => break,
@@ -163,7 +164,7 @@ async fn run(s: Shared, sid: String, sim: Arc<Sim>) {
             }
             break;
         }
-        crate::engine::advance(&s, &sim.ch, &mut saved_at).await;
+        crate::engine::advance(&s, &sim.ch, &mut saved_at, &mut behind).await;
     }
 }
 

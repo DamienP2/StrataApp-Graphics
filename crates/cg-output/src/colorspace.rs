@@ -130,6 +130,143 @@ pub fn pack_line_v210(rgba: &[u8], out: &mut [u8], key: bool) {
     });
 }
 
+/// Six pixels of premultiplied RGBA (24 bytes) into one v210 block (16
+/// bytes) of the shaped fill and one of its key. Plain integer math on
+/// fixed-size arrays: the compiler turns it into vector code.
+#[inline(always)]
+fn block_v210_fill_key(p: &[u8; 24], fill: &mut [u8; 16], key: &mut [u8; 16]) {
+    const HALF: i32 = 1 << 15;
+    const KA: i32 = q(YS);
+    let c = |i: usize| p[i] as i32;
+    let mut y = [0u32; 6];
+    let mut a = [0u32; 6];
+    for i in 0..6 {
+        let (r, g, b) = (c(i * 4), c(i * 4 + 1), c(i * 4 + 2));
+        y[i] = (64 + ((dot(KY, r, g, b) + HALF) >> 16)).clamp(64, 940) as u32;
+        a[i] = (64 + ((c(i * 4 + 3) * KA + HALF) >> 16)).clamp(64, 940) as u32;
+    }
+    let mut cb = [0u32; 3];
+    let mut cr = [0u32; 3];
+    for j in 0..3 {
+        let (i0, i1) = (j * 8, j * 8 + 4);
+        let (r, g, b) = (c(i0) + c(i1), c(i0 + 1) + c(i1 + 1), c(i0 + 2) + c(i1 + 2));
+        cb[j] = (512 + ((dot(KCB, r, g, b) + (1 << 16)) >> 17)).clamp(64, 960) as u32;
+        cr[j] = (512 + ((dot(KCR, r, g, b) + (1 << 16)) >> 17)).clamp(64, 960) as u32;
+    }
+    let words = [
+        cb[0] | y[0] << 10 | cr[0] << 20,
+        y[1] | cb[1] << 10 | y[2] << 20,
+        cr[1] | y[3] << 10 | cb[2] << 20,
+        y[4] | cr[2] << 10 | y[5] << 20,
+    ];
+    let keys = [
+        512 | a[0] << 10 | 512 << 20,
+        a[1] | 512 << 10 | a[2] << 20,
+        512 | a[3] << 10 | 512 << 20,
+        a[4] | 512 << 10 | a[5] << 20,
+    ];
+    for i in 0..4 {
+        fill[i * 4..i * 4 + 4].copy_from_slice(&words[i].to_le_bytes());
+        key[i * 4..i * 4 + 4].copy_from_slice(&keys[i].to_le_bytes());
+    }
+}
+
+#[inline(always)]
+fn line_v210_fill_key(rgba: &[u8], fill: &mut [u8], key: &mut [u8]) {
+    let blocks = (rgba.len() / 24).min(fill.len() / 16).min(key.len() / 16);
+    for ((p, f), k) in rgba
+        .as_chunks::<24>()
+        .0
+        .iter()
+        .zip(fill.as_chunks_mut::<16>().0)
+        .zip(key.as_chunks_mut::<16>().0)
+    {
+        block_v210_fill_key(p, f, k);
+    }
+    // The last pixels (a width that is not a multiple of 6), then the padding.
+    let done = blocks * 16;
+    let tail = &rgba[(blocks * 24).min(rgba.len())..];
+    pack_line_v210(tail, &mut fill[done..], false);
+    pack_line_v210(tail, &mut key[done..], true);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn line_v210_fill_key_avx2(rgba: &[u8], fill: &mut [u8], key: &mut [u8]) {
+    line_v210_fill_key(rgba, fill, key)
+}
+
+/// Packs one line of premultiplied RGBA into v210, its shaped fill and its
+/// key at once (`fill`, `key`: the whole line, its stride). The same as
+/// [`pack_line_v210`] twice, several times faster.
+pub fn pack_line_v210_fill_key(rgba: &[u8], fill: &mut [u8], key: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU has AVX2 (checked just above).
+        return unsafe { line_v210_fill_key_avx2(rgba, fill, key) };
+    }
+    line_v210_fill_key(rgba, fill, key)
+}
+
+/// The lines of one grain in v210, fill and key, split over `threads`
+/// threads (a 1080 picture in a couple of milliseconds). Line `i` of
+/// `fill`/`key` (`stride` bytes each) is row `first + i * step` of `rgba`
+/// (`row` bytes each); with `old`, the picture converted before into these
+/// same buffers, the rows that did not change are left as they are.
+#[allow(clippy::too_many_arguments)]
+pub fn grain_v210_fill_key(
+    rgba: &[u8],
+    old: Option<&[u8]>,
+    row: usize,
+    (first, step): (usize, usize),
+    fill: &mut [u8],
+    key: &mut [u8],
+    stride: usize,
+    threads: usize,
+) {
+    if row == 0 || stride == 0 {
+        return;
+    }
+    let old = old.filter(|o| o.len() == rgba.len());
+    let step = step.max(1);
+    let lines = (fill.len() / stride).min(key.len() / stride);
+    let part = |n: usize, fill: &mut [u8], key: &mut [u8]| {
+        for (i, (f, k)) in fill
+            .chunks_exact_mut(stride)
+            .zip(key.chunks_exact_mut(stride))
+            .enumerate()
+        {
+            let y = first + (n + i) * step;
+            let Some(src) = rgba.get(y * row..(y + 1) * row) else {
+                continue;
+            };
+            if old.is_some_and(|o| o[y * row..(y + 1) * row] == *src) {
+                continue;
+            }
+            pack_line_v210_fill_key(src, f, k);
+        }
+    };
+    let threads = threads.clamp(1, lines.max(1));
+    if threads == 1 {
+        return part(0, &mut fill[..lines * stride], &mut key[..lines * stride]);
+    }
+    let per = lines.div_ceil(threads);
+    std::thread::scope(|s| {
+        let mut parts = fill[..lines * stride]
+            .chunks_mut(per * stride)
+            .zip(key[..lines * stride].chunks_mut(per * stride))
+            .enumerate();
+        // The calling thread does the first part itself.
+        let mine = parts.next();
+        for (n, (f, k)) in parts {
+            s.spawn(move || part(n * per, f, k));
+        }
+        if let Some((_, (f, k))) = mine {
+            part(0, f, k);
+        }
+    });
+}
+
 /// Packs one line of premultiplied RGBA into 8-bit RGBA pgroups (4 bytes
 /// per pixel), for receivers that take the picture and its alpha in one
 /// stream.
@@ -348,6 +485,42 @@ mod tests {
         // Short input: opaque black of the right size, no panic.
         uyvy_to_rgba709(&[0; 3], 2, 2, &mut out);
         assert_eq!(out, [0, 0, 0, 255].repeat(4));
+    }
+
+    #[test]
+    fn fill_and_key_at_once_match_the_line_packer() {
+        for (w, h, rows) in [(1920usize, 9usize, (0usize, 1usize)), (722, 7, (1, 2)), (1280, 12, (0, 2))] {
+            let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * 37 % 253) as u8).collect();
+            let stride = w.div_ceil(48) * 128;
+            let lines = (h - rows.0).div_ceil(rows.1);
+            for threads in [1, 3] {
+                let (mut fill, mut key) = (vec![7; stride * lines], vec![7; stride * lines]);
+                grain_v210_fill_key(&rgba, None, w * 4, rows, &mut fill, &mut key, stride, threads);
+                let (mut f, mut k) = (vec![0; stride], vec![0; stride]);
+                for i in 0..lines {
+                    let y = rows.0 + i * rows.1;
+                    let src = &rgba[y * w * 4..(y + 1) * w * 4];
+                    pack_line_v210(src, &mut f, false);
+                    pack_line_v210(src, &mut k, true);
+                    assert_eq!(&fill[i * stride..(i + 1) * stride], &f[..], "{w} {i}");
+                    assert_eq!(&key[i * stride..(i + 1) * stride], &k[..], "{w} {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rows_that_did_not_change_are_kept() {
+        let (w, h) = (12, 4);
+        let stride = 128;
+        let old = vec![0u8; w * h * 4];
+        let mut new = old.clone();
+        new[w * 4 * 2] = 255;
+        let (mut fill, mut key) = (vec![9; stride * h], vec![9; stride * h]);
+        grain_v210_fill_key(&new, Some(&old), w * 4, (0, 1), &mut fill, &mut key, stride, 2);
+        assert!(fill[..stride * 2].iter().all(|&b| b == 9));
+        assert!(fill[stride * 2..stride * 3].iter().any(|&b| b != 9));
+        assert!(fill[stride * 3..].iter().all(|&b| b == 9));
     }
 
     #[test]

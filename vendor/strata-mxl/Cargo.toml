@@ -1,4 +1,5 @@
 # Copie de crates/strata-mxl du Core, au commit c8427f314cc905e484bb3ca550c35b6ccdac2e08.
+# Ajouté ici (à reporter dans le Core) : VideoWriter::now_index, VideoWriter::write_grain_v210_index.
 # Le dépôt du Core est privé : le build ne peut pas y prendre ce crate. Voir vendor/README.md.
 [package]
 name = "strata-mxl"

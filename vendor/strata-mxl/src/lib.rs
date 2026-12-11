@@ -391,6 +391,10 @@ impl VideoWriter {
 
     fn grain_fill_at(&mut self, first_field: bool, want: Option<u64>, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
         let index = self.next_index(first_field, want);
+        self.grain_fill_index(index, fill)
+    }
+
+    fn grain_fill_index(&mut self, index: u64, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
         let stride = v210_stride(self.video.width);
         let mut g = self.grains.open_grain(index).map_err(|e| format!("cannot open MXL grain {index}: {e}"))?;
         let slices = g.total_slices();
@@ -424,6 +428,29 @@ impl VideoWriter {
         let lines = self.video.grain_lines() as usize;
         let row = |y: usize| &grain[y * stride..(y * stride + stride).min(grain.len())];
         self.grain(!second, at, &mut (0..lines).map(row))
+    }
+
+    /// L'index MXL de maintenant, à la cadence des grains (des trames en entrelacé).
+    pub fn now_index(&self) -> u64 {
+        self.inst.get_current_index(&self.rate)
+    }
+
+    /// Un grain v210 posé exactement à l'index `index`, l'instant de l'image qu'il porte, même
+    /// écrite en retard (en entrelacé : un index pair pour la trame du haut, impair pour celle du
+    /// bas). Refusé s'il n'est pas après le dernier écrit : MXL n'écrit jamais en arrière.
+    pub fn write_grain_v210_index(&mut self, grain: &[u8], stride: usize, index: u64) -> Result<(), String> {
+        if self.last.is_some_and(|l| index <= l) {
+            return Err(format!("MXL grain {index} is not after the last one written"));
+        }
+        self.last = Some(index);
+        let lines = self.video.grain_lines() as usize;
+        let mut rows = (0..lines).map(|y| &grain[(y * stride).min(grain.len())..(y * stride + stride).min(grain.len())]);
+        self.grain_fill_index(index, &mut |_, dst| {
+            if let Some(src) = rows.next() {
+                let n = src.len().min(dst.len());
+                dst[..n].copy_from_slice(&src[..n]);
+            }
+        })
     }
 
     /// Une image UYVY 8 bits, passée en v210 directement dans le grain (sans image intermédiaire).

@@ -6670,6 +6670,22 @@
         "items": {
          "type": "string"
         }
+       },
+       "repeated": {
+        "type": "integer",
+        "description": "Ticks that sent a frame again (the next one was not ready), since the channel started"
+       },
+       "dropped": {
+        "type": "integer",
+        "description": "Frames the outputs did not take, since the channel started"
+       },
+       "lateMaxUs": {
+        "type": "integer",
+        "description": "The latest a tick of the channel clock came, in µs"
+       },
+       "skipped": {
+        "type": "integer",
+        "description": "Ticks the channel clock skipped to catch up"
        }
       }
      }

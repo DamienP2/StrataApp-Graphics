@@ -101,6 +101,19 @@ impl ClockStats {
     }
 }
 
+/// What a channel counted since it started.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    /// Ticks that sent a frame again (the next one was not ready), every picture.
+    pub repeated: u64,
+    /// Frames its outputs did not take (behind, or refused).
+    pub dropped: u64,
+    /// The latest a tick of its clock came, µs.
+    pub late_max_us: u64,
+    /// Ticks its clock skipped to catch up.
+    pub skipped: u64,
+}
+
 /// Pictures rendered at a look, when, and the rate measured then.
 type Looked = (u64, Instant, Option<f64>);
 
@@ -136,6 +149,24 @@ impl Perf {
         });
         lock(&self.pictures).insert((channel.into(), id.into()), s.clone());
         s
+    }
+
+    pub fn counts(&self, channel: &str) -> Counts {
+        let mut c = Counts::default();
+        for ((ch, _), p) in lock(&self.pictures).iter() {
+            if ch != channel {
+                continue;
+            }
+            c.repeated += p.repeated.load(Ordering::Relaxed);
+            for o in lock(&p.outputs).iter() {
+                c.dropped += o.dropped.load(Ordering::Relaxed);
+            }
+        }
+        if let Some(k) = lock(&self.clocks).get(channel) {
+            c.late_max_us = k.late_max_us.load(Ordering::Relaxed);
+            c.skipped = k.skipped.load(Ordering::Relaxed);
+        }
+        c
     }
 
     /// Pictures rendered a second by a channel's picture, measured over a
