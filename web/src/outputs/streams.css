@@ -887,3 +887,70 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ---- Output streams: a tab a channel under the canvas (as the Core's .core-bottom-tabs) ---- */
+.vs-page > .oc-main {
+  flex: 1;
+  min-height: 0;
+}
+.oc-tabs {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  overflow-x: auto;
+}
+.oc-tabs > button {
+  border: 0;
+  border-top: 2px solid transparent;
+  background: none;
+  color: var(--text-2);
+  padding: 0 16px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.oc-tabs > button:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.oc-tabs > button.on {
+  background: var(--panel-3);
+  color: var(--accent-2);
+  border-top-color: var(--accent);
+  font-weight: 600;
+}
+.oc-tabs > .oc-tab-add {
+  padding: 0 12px;
+  color: var(--text-3);
+}
+.oc-tab-name {
+  align-self: center;
+  width: 150px;
+  height: 28px;
+  margin: 0 6px;
+}
+.oc-tabs-info {
+  margin-left: auto;
+  align-self: center;
+  padding: 0 14px;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.oc-add-menu button.danger {
+  color: var(--live);
+}
+.oc-remove-ch {
+  align-self: flex-start;
+}
+/* The save bar above the tabs. */
+.vs-page:has(> .oc-main > .oc-tabs) .save-bar.show {
+  bottom: 52px;
+}

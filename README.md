@@ -298,7 +298,7 @@ Dans le Designer, la section **Source** du mur social, du bandeau, du badge soci
 
 ### 9.1 Sorties
 
-Une **chaîne** est un programme indépendant : son format vidéo, sa propre horloge de playout, ses graphiques à l'antenne. Les chaînes se rangent par **site**. Chaque chaîne se règle sur un canvas : *Programme* → *Formats* (l'image principale et d'autres proportions : 9:16, 1:1, 4:5…) → *Destinations*.
+Une **chaîne** est un programme indépendant : son format vidéo, sa propre horloge de playout, ses graphiques à l'antenne. Chaque chaîne a son onglet sous le canvas, où elle se règle : *Programme* → *Formats* (l'image principale et d'autres proportions : 9:16, 1:1, 4:5…) → *Destinations*.
 
 | Destination | Détail |
 | --- | --- |

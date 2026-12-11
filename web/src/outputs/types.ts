@@ -189,7 +189,6 @@ export interface ChannelConfig {
   projectId?: string | null;
   outputs: OutputsConfig;
   renditions?: Rendition[];
-  location?: string;
   /** Still picture (`/assets/…`) the main format shows while no project is loaded ("" = none). */
   slate?: string;
   slateStyle?: SlateStyle;
@@ -210,11 +209,6 @@ export interface AudioState {
   playing: string[];
 }
 
-export interface Location {
-  id: string;
-  name: string;
-}
-
 export interface ServerConfig {
   name: string;
   /** Older settings (no longer on the server). */
@@ -222,7 +216,6 @@ export interface ServerConfig {
   publicOutputs: boolean;
   trustedOrigins?: string[];
   timezone: string;
-  locations?: Location[];
   channels: ChannelConfig[];
   /** Project of the running orders ("": automatic), set in Strata Core › Graphics. */
   mos: { projectId: string };

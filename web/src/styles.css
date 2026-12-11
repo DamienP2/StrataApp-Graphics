@@ -4934,34 +4934,6 @@ a.btn {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
 }
-.oc-location {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-bottom: 10px;
-}
-.oc-loc-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  font-weight: 600;
-  color: var(--text);
-}
-.oc-loc-head svg {
-  color: var(--accent-2);
-  flex: none;
-}
-.oc-loc-head .grow {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.oc-loc-head:hover .lib-nav-actions {
-  display: flex;
-}
 .oc-channel {
   display: flex;
   align-items: center;

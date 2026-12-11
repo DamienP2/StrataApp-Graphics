@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ArrowRightToLine, Check, ChevronRight, Copy, ExternalLink, Frame, ImageOff, MapPin, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RadioTower, RefreshCw, Save, Trash2, Globe, MonitorPlay } from 'lucide-react';
+import { ArrowLeftRight, ArrowRightToLine, Check, ChevronRight, Copy, ExternalLink, Frame, ImageOff, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RadioTower, RefreshCw, Save, Trash2, Globe, MonitorPlay } from 'lucide-react';
 import { NumberField } from '../ui/fields';
 import { Dropdown } from '../ui/Dropdown';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +9,7 @@ import { coreKindLabel, useCoreDestinations, useCoreSources, type CoreList } fro
 import { AssetLibrary } from '../designer/AssetPicker';
 import { ResizeCorner, useCanvasView } from '../ui/canvasView';
 import { autoLayout, measureNodes } from '../ui/autoLayout';
-import { confirmDialog, promptDialog } from '../ui/dialogs';
+import { confirmDialog } from '../ui/dialogs';
 import { t, tc, tn } from '../i18n';
 import { friendlyError } from '../ui/serverError';
 import { InputsMode, SourceLogo } from './Inputs';
@@ -21,8 +21,8 @@ import './streams.css';
 /*
  * Video outputs as a node canvas: each channel (an independent playout) feeds
  * its pictures (the main format and extra renditions such as 9:16), which
- * feed the destinations: web pages and the destinations of Strata Core. Channels are sorted by location (a studio, a truck, the web
- * desk…). The INPUTS mode of the page lists the live video inputs (Inputs.tsx).
+ * feed the destinations: web pages and the destinations of Strata Core. One tab a
+ * channel under the canvas. The INPUTS mode of the page lists the live video inputs (Inputs.tsx).
  */
 
 type Kind = 'program' | 'picture' | 'source' | 'html5' | 'core';
@@ -258,7 +258,8 @@ export function Outputs({ mode }: { mode: Mode }) {
   // The modal choosing a new destination of the Core, for a format ("": none).
   const [coreModal, setCoreModal] = useState<{ picture: string; at?: { x: number; y: number } } | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
-  const [sel, setSel] = useState<string>('program');
+  // The selected node ("": none, the channel's own settings in the inspector).
+  const [sel, setSel] = useState<string>('');
   // Narrow screens: the inspector is a drawer over the graph.
   const [panel, setPanel] = useState(false);
   const [layout, setLayout] = useState<Layout>(readLayout);
@@ -269,6 +270,11 @@ export function Outputs({ mode }: { mode: Mode }) {
   const [addMenu, setAddMenu] = useState<{ x: number; y: number; fams: AddFamily[]; picture?: string; at?: { x: number; y: number } } | null>(null);
   const [addSub, setAddSub] = useState<AddFamily | null>(null);
   const [slatePick, setSlatePick] = useState<string | null>(null);
+  // The channel whose name is typed in its tab, and the menu of a tab.
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  // Where a press in the void of the canvas began: released there, it selects the channel.
+  const voidDown = useRef<{ x: number; y: number } | null>(null);
   const inputLive = useInputs();
   const planeRef = useRef<HTMLDivElement>(null);
   // The nodes' heights as drawn: the wires going back left pass between them.
@@ -285,11 +291,18 @@ export function Outputs({ mode }: { mode: Mode }) {
     window.addEventListener('pointerdown', close);
     return () => window.removeEventListener('pointerdown', close);
   }, [addMenu]);
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(null);
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [tabMenu]);
   // Esc: the add menu of the canvas, then the drawer of the inspector.
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.modal-back')) return;
       if (addMenu) (e.preventDefault(), setAddMenu(null));
+      else if (tabMenu) (e.preventDefault(), setTabMenu(null));
       else if (panel) (e.preventDefault(), setPanel(false));
     };
     window.addEventListener('keydown', esc);
@@ -364,7 +377,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   if (!can.admin(auth?.user)) return <div className="loading">{t('Only administrators set up the outputs.')}</div>;
   if (!info || !cfg) return <div className="loading">{t('Loading outputs…')}</div>;
 
-  const locations = cfg.locations?.length ? cfg.locations : [{ id: 'main', name: t('Main') }];
   const chIndex = Math.max(0, cfg.channels.findIndex((c) => c.id === current));
   const ch = cfg.channels[chIndex];
   const saved = info.config.channels.find((c) => c.id === ch?.id);
@@ -648,7 +660,7 @@ export function Outputs({ mode }: { mode: Mode }) {
         if (!c.sources.length) delete c.sources;
         if (c.background === selSrc.id) delete c.background;
       });
-      setSel('program');
+      setSel('');
       return;
     }
     if (selDest) {
@@ -664,7 +676,7 @@ export function Outputs({ mode }: { mode: Mode }) {
       if (dests(selPic).length && !(await confirmDialog({ title: t('Remove the format “{name}”?', { name: selPic.name }), message: tn(dests(selPic).length, 'Its {n} destination is removed too.', 'Its {n} destinations are removed too.'), confirm: t('Remove'), danger: true }))) return;
       editCh((c) => void (c.renditions = (c.renditions ?? []).filter((r) => r.id !== selPic.id)));
     }
-    setSel('program');
+    setSel('');
   };
 
   /** Feeds a destination from another format ("": unwires it). */
@@ -702,52 +714,57 @@ export function Outputs({ mode }: { mode: Mode }) {
       if (target) target.slateStyle = style;
     });
 
-  const addLocation = async () => {
-    const name = await promptDialog({ title: t('New location'), label: t('Name'), placeholder: t('A studio, a truck, the web desk…'), confirm: t('Add') });
-    if (!name) return;
-    edit((c) => {
-      c.locations = c.locations?.length ? c.locations : [...locations];
-      c.locations.push({ id: unique(slug(name), new Set(c.locations.map((l) => l.id))), name });
-    });
-  };
-  const renameLocation = async (id: string, old: string) => {
-    const name = await promptDialog({ title: t('Rename the location'), label: t('Name'), value: old, confirm: t('Rename') });
-    if (!name || name === old) return;
-    edit((c) => {
-      c.locations = c.locations?.length ? c.locations : [...locations];
-      c.locations.find((l) => l.id === id)!.name = name;
-    });
-  };
-  const removeLocation = async (id: string, name: string) => {
-    if (locations.length < 2) return toast(t('Keep at least one location'), 'error');
-    const n = cfg.channels.filter((c) => c.location === id).length;
-    if (!(await confirmDialog({ title: t('Remove the location “{name}”?', { name }), message: n ? tn(n, 'Its {n} channel moves to “{name}”.', 'Its {n} channels move to “{name}”.', { name: locations.find((l) => l.id !== id)!.name }) : undefined, confirm: t('Remove'), danger: true }))) return;
-    edit((c) => {
-      c.locations = (c.locations?.length ? c.locations : [...locations]).filter((l) => l.id !== id);
-      for (const x of c.channels) if (x.location === id) x.location = c.locations[0].id;
-    });
-  };
-  const addChannel = (loc: string) => {
+  const freeChannelId = () => {
     const ids = new Set(cfg.channels.map((c) => c.id));
     let n = cfg.channels.length + 1;
     while (ids.has(`channel-${n}`)) n++;
+    return { id: `channel-${n}`, n };
+  };
+  const openChannel = (id: string | null) => {
+    setCurrent(id);
+    setSel('');
+  };
+  /** A new channel in the first one's format, its name typed at once in its tab. */
+  const addChannel = () => {
     const first = cfg.channels[0];
-    const id = `channel-${n}`;
+    const { id, n } = freeChannelId();
     edit((c) => {
-      c.locations = c.locations?.length ? c.locations : [...locations];
-      const made: ChannelConfig = { id, name: t('Channel {n}', { n }), width: first?.width ?? 1920, height: first?.height ?? 1080, frameRate: first?.frameRate ?? { num: 50, den: 1 }, projectId: null, location: loc, outputs: emptyOutputs(), renditions: [] };
+      const made: ChannelConfig = { id, name: t('Channel {n}', { n }), width: first?.width ?? 1920, height: first?.height ?? 1080, frameRate: first?.frameRate ?? { num: 50, den: 1 }, projectId: null, outputs: emptyOutputs(), renditions: [] };
       made.outputs.html5!.push({ id: 'html5-1', name: t('Web page'), path: defaultPath(c, made), background: '' });
       c.channels.push(made);
     });
-    setCurrent(id);
-    setSel('program');
+    openChannel(id);
+    setRenaming(id);
   };
-  const removeChannel = async () => {
-    if (cfg.channels.length < 2) return;
-    if (!(await confirmDialog({ title: t('Remove the channel “{name}”?', { name: ch.name }), message: t('All its outputs and its scheduled takes are removed too.'), confirm: t('Remove'), danger: true }))) return;
-    edit((c) => void c.channels.splice(chIndex, 1));
-    setCurrent(null);
-    setSel('program');
+  /** A copy beside it: its formats, sources and web pages (their own addresses), not its destinations of the Core (one picture each). */
+  const duplicateChannel = (from: string) => {
+    const src = cfg.channels.find((c) => c.id === from);
+    if (!src) return;
+    const { id } = freeChannelId();
+    edit((c) => {
+      const made: ChannelConfig = { ...structuredClone(src), id, name: t('{name} (copy)', { name: src.name }) };
+      const all = [{ o: made.outputs, p: undefined as Picture | undefined }, ...(made.renditions ?? []).map((r) => ({ o: r.outputs, p: r as Picture })), ...(made.unwired ? [{ o: made.unwired, p: undefined }] : [])];
+      for (const { o } of all) {
+        o.core = [];
+        for (const h of o.html5 ?? []) h.path = '';
+      }
+      c.channels.splice(c.channels.findIndex((x) => x.id === from) + 1, 0, made);
+      for (const { o, p } of all) for (const h of o.html5 ?? []) h.path = defaultPath(c, made, p);
+    });
+    setLayout((l) => (l[from] ? { ...l, [id]: structuredClone(l[from]) } : l));
+    openChannel(id);
+  };
+  const renameChannel = (id: string, name: string) => {
+    setRenaming(null);
+    const v = name.trim();
+    if (v && v !== cfg.channels.find((c) => c.id === id)?.name) edit((c) => void (c.channels.find((x) => x.id === id)!.name = v));
+  };
+  const removeChannel = async (id: string) => {
+    const gone = cfg.channels.find((c) => c.id === id);
+    if (!gone || cfg.channels.length < 2) return;
+    if (!(await confirmDialog({ title: t('Remove the channel “{name}”?', { name: gone.name }), message: t('All its outputs and its scheduled takes are removed too.'), confirm: t('Remove'), danger: true }))) return;
+    edit((c) => void (c.channels = c.channels.filter((x) => x.id !== id)));
+    if (id === ch.id) openChannel(null);
   };
 
   const apply = async () => {
@@ -934,9 +951,33 @@ export function Outputs({ mode }: { mode: Mode }) {
     window.addEventListener('pointerup', up);
   };
 
-  const selNode = nodes.find((n) => n.id === sel) ?? nodes[0];
-  // Every destination of the channel, wired or not (as its graph and its header).
-  const destCount = (c: ChannelConfig) => [...pictures(c), unwiredOf(c)].reduce((n, p) => n + dests(p).length, 0);
+  const selNode = nodes.find((n) => n.id === sel);
+  /** The channel's name and format: its own settings (nothing selected) and the program's. */
+  const chFields = ch && (
+    <>
+      <Field label={t('Name')}>
+        <input value={ch.name} onChange={(e) => editCh((c) => void (c.name = e.target.value))} />
+      </Field>
+      <Field label={t('Video format')}>
+        <Dropdown
+          value={String(videoFormatIndex(ch))}
+          title={t('Video format')}
+          options={[...(videoFormatIndex(ch) < 0 ? [{ value: '-1', label: formatLabel(ch), disabled: true }] : []), ...VIDEO_FORMATS.map((f, i) => ({ value: String(i), label: f.label }))]}
+          onChange={(v) =>
+            editCh((c) => {
+              const f = VIDEO_FORMATS[Number(v)];
+              if (!f) return;
+              c.width = f.width;
+              c.height = f.height;
+              c.frameRate = f.rate;
+              if (f.interlaced) c.interlaced = true;
+              else delete c.interlaced;
+            })
+          }
+        />
+      </Field>
+    </>
+  );
   const warns = (c: ChannelConfig) => Object.values(status[c.id] ?? {}).some((s) => !s.ok);
 
   return (
@@ -946,75 +987,23 @@ export function Outputs({ mode }: { mode: Mode }) {
       ) : mode !== 'outputs' ? (
         <InputsMode cfg={cfg} saved={info.config} edit={edit} />
       ) : (
-        <div className="outputs-page">
-          <aside className="lib-nav">
-            <div className="lib-nav-section">
-              <span className="grow">{t('Locations')}</span>
-              <button className="icon-btn ghost" title={t('Add a location')} onClick={addLocation}>
-                <Plus size={14} />
-              </button>
-            </div>
-            {locations.map((l) => {
-              const list = cfg.channels.filter((c) => (c.location || locations[0].id) === l.id);
-              return (
-                <div key={l.id} className="oc-location">
-                  <div className="oc-loc-head">
-                    <MapPin size={14} />
-                    <span className="grow" onDoubleClick={() => renameLocation(l.id, l.name)} title={t('Double-click to rename')}>
-                      {l.name}
-                    </span>
-                    <span className="lib-nav-actions">
-                      <button className="icon-btn ghost" title={t('Rename')} onClick={() => renameLocation(l.id, l.name)}>
-                        <Pencil size={12} />
-                      </button>
-                      <button className="icon-btn ghost" title={t('Remove the location')} onClick={() => removeLocation(l.id, l.name)}>
-                        <Trash2 size={12} />
-                      </button>
-                    </span>
-                    <span className="count">{list.length}</span>
-                  </div>
-                  {list.map((c) => (
-                    <button
-                      key={c.id}
-                      className={`oc-channel ${c.id === ch?.id ? 'on' : ''}`}
-                      onClick={() => {
-                        setCurrent(c.id);
-                        setSel('program');
-                      }}
-                    >
-                      <span className={`oc-dot ${warns(c) ? 'warn' : 'ok'}`} />
-                      <span className="grow">
-                        <span>{c.name}</span>
-                        <small>
-                          {formatLabel(c)} · {tn(destCount(c), '{n} destination', '{n} destinations')}
-                        </small>
-                      </span>
-                    </button>
-                  ))}
-                  <button className="oc-channel add" onClick={() => addChannel(l.id)}>
-                    <Plus size={13} /> {t('Add a channel')}
-                  </button>
-                </div>
-              );
-            })}
-          </aside>
-
-          {ch && (
+        ch && (
             <main className={`oc-main ${panel ? 'ux3-panel-open' : ''}`}>
-              <header className="oc-head">
-                <div>
-                  <div className="row">
-                    <h1>{ch.name}</h1>
-                    <span className="chip">{locations.find((l) => l.id === (ch.location || locations[0].id))?.name}</span>
-                  </div>
-                  <span className="muted small">
-                    {formatLabel(ch)} · {projectName(liveCh?.projectId) ? t('plays “{name}”', { name: projectName(liveCh?.projectId)! }) : t('no project loaded')} · {tn(allDests.length, '{n} destination', '{n} destinations')}
-                  </span>
-                </div>
-              </header>
-
               <div className="oc-body">
-                <div {...cv.viewport} className={`oc-canvas ${cv.viewport.className}`} onPointerDown={(e) => (setAddMenu(null), cv.viewport.onPointerDown(e))}>
+                <div
+                  {...cv.viewport}
+                  className={`oc-canvas ${cv.viewport.className}`}
+                  onPointerDown={(e) => {
+                    setAddMenu(null);
+                    voidDown.current = e.button === 0 && !(e.target as HTMLElement).closest('[data-node], .cv-controls, .oc-add-menu') ? { x: e.clientX, y: e.clientY } : null;
+                    cv.viewport.onPointerDown(e);
+                  }}
+                  onPointerUp={(e) => {
+                    const d = voidDown.current;
+                    voidDown.current = null;
+                    if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) setSel('');
+                  }}
+                >
                   <div ref={planeRef} data-canvas-void className={`oc-plane ${wire ? (wire.moving ? 'wiring-in' : 'wiring-out') : ''}`} style={{ width, height, ...cv.spaceStyle }}
                     onPointerDown={() => setAddMenu(null)}
                     onContextMenu={(e) => {
@@ -1193,6 +1182,18 @@ export function Outputs({ mode }: { mode: Mode }) {
                 </button>
 
                 <aside className="oc-inspector">
+                  {!selNode && (
+                    <div className="oc-ins-head" style={{ ['--k' as string]: 'var(--text-3)' }}>
+                      <span className="oc-swatch" />
+                      <div className="grow">
+                        <small>{t('Channel')}</small>
+                        <strong>{ch.name}</strong>
+                      </div>
+                      <button className="icon-btn ghost ux3-drawer-close" title={t('Close the panel')} onClick={() => setPanel(false)}>
+                        <PanelRightClose size={15} />
+                      </button>
+                    </div>
+                  )}
                   {selNode && (
                     <div className="oc-ins-head" style={{ ['--k' as string]: selNode.color ?? KIND[selNode.kind].color }}>
                       <span className="oc-swatch" />
@@ -1288,37 +1289,20 @@ export function Outputs({ mode }: { mode: Mode }) {
                       );
                     })()}
 
+                  {!selNode && (
+                    <>
+                      {chFields}
+                      {cfg.channels.length > 1 && (
+                        <button className="btn small danger oc-remove-ch" onClick={() => void removeChannel(ch.id)}>
+                          <Trash2 size={13} /> {t('Remove the channel')}
+                        </button>
+                      )}
+                    </>
+                  )}
+
                   {selNode?.kind === 'program' && (
                     <>
-                      <Field label={t('Name')}>
-                        <input value={ch.name} onChange={(e) => editCh((c) => void (c.name = e.target.value))} />
-                      </Field>
-                      <Field label={t('Location')}>
-                        <Dropdown
-                          value={ch.location || locations[0].id}
-                          title={t('Location')}
-                          options={locations.map((l) => ({ value: l.id, label: l.name }))}
-                          onChange={(v) => edit((c) => void ((c.locations = c.locations?.length ? c.locations : [...locations]), (c.channels[chIndex].location = v)))}
-                        />
-                      </Field>
-                      <Field label={t('Video format')}>
-                        <Dropdown
-                          value={String(videoFormatIndex(ch))}
-                          title={t('Video format')}
-                          options={[...(videoFormatIndex(ch) < 0 ? [{ value: '-1', label: formatLabel(ch), disabled: true }] : []), ...VIDEO_FORMATS.map((f, i) => ({ value: String(i), label: f.label }))]}
-                          onChange={(v) =>
-                            editCh((c) => {
-                              const f = VIDEO_FORMATS[Number(v)];
-                              if (!f) return;
-                              c.width = f.width;
-                              c.height = f.height;
-                              c.frameRate = f.rate;
-                              if (f.interlaced) c.interlaced = true;
-                              else delete c.interlaced;
-                            })
-                          }
-                        />
-                      </Field>
+                      {chFields}
                       {liveCh && (
                         <Field label={t('Project on air')}>
                           <Dropdown
@@ -1341,11 +1325,6 @@ export function Outputs({ mode }: { mode: Mode }) {
                           onChange={(v) => editCh((c) => void (c.renderAhead = Number(v)))}
                         />
                       </Field>
-                      {cfg.channels.length > 1 && (
-                        <button className="btn small danger" onClick={removeChannel}>
-                          <Trash2 size={13} /> {t('Remove the channel')}
-                        </button>
-                      )}
                     </>
                   )}
 
@@ -1510,9 +1489,52 @@ export function Outputs({ mode }: { mode: Mode }) {
                   )}
                 </aside>
               </div>
+              <nav className="oc-tabs" aria-label={t('Channels')}>
+                {cfg.channels.map((c) =>
+                  renaming === c.id ? (
+                    <input key={c.id} className="oc-tab-name" autoFocus defaultValue={c.name} onFocus={(e) => e.currentTarget.select()} onBlur={(e) => renameChannel(c.id, e.currentTarget.value)} onKeyDown={(e) => (e.key === 'Enter' ? e.currentTarget.blur() : e.key === 'Escape' && (e.preventDefault(), setRenaming(null)))} />
+                  ) : (
+                    <button
+                      key={c.id}
+                      className={c.id === ch.id ? 'on' : ''}
+                      onClick={() => c.id !== ch.id && openChannel(c.id)}
+                      onDoubleClick={() => setRenaming(c.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setTabMenu({ id: c.id, x: e.clientX, y: e.clientY });
+                      }}
+                    >
+                      <span className={`oc-dot ${warns(c) ? 'warn' : 'ok'}`} />
+                      {c.name}
+                    </button>
+                  ),
+                )}
+                <button className="oc-tab-add" title={t('Add a channel')} onClick={addChannel}>
+                  <Plus size={15} />
+                </button>
+                <span className="oc-tabs-info">
+                  {formatLabel(ch)} · {projectName(liveCh?.projectId) ? t('plays “{name}”', { name: projectName(liveCh?.projectId)! }) : t('no project loaded')} · {tn(allDests.length, '{n} destination', '{n} destinations')}
+                </span>
+              </nav>
+              {tabMenu &&
+                createPortal(
+                  <div className="menu oc-add-menu oc-add-root" ref={keepInWindow} style={{ left: tabMenu.x, top: tabMenu.y }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+                    <button onClick={() => (setTabMenu(null), setRenaming(tabMenu.id))}>
+                      <Pencil size={14} /> {t('Rename')}
+                    </button>
+                    <button onClick={() => (setTabMenu(null), duplicateChannel(tabMenu.id))}>
+                      <Copy size={14} /> {t('Duplicate')}
+                    </button>
+                    {cfg.channels.length > 1 && (
+                      <button className="danger" onClick={() => (setTabMenu(null), void removeChannel(tabMenu.id))}>
+                        <Trash2 size={14} /> {t('Remove')}
+                      </button>
+                    )}
+                  </div>,
+                  document.body,
+                )}
             </main>
-          )}
-        </div>
+          )
       )}
 
       {coreModal && <CoreDestModal dests={coreDests} used={usedCore()} onClose={() => setCoreModal(null)} onSave={saveCore} />}

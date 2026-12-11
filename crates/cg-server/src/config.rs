@@ -160,12 +160,11 @@ pub struct RoomConfig {
     pub items: Vec<String>,
 }
 
-/// A place the channels belong to (a studio, a gallery, a truck…).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Location {
-    pub id: String,
-    pub name: String,
+/// A site of older versions (the channels were sorted by them): read only,
+/// to keep their order when they became one list (see [`ServerConfig::normalize`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct OldLocation {
+    id: String,
 }
 
 /// Another shape of the same program (e.g. 9:16 for social media): same
@@ -219,9 +218,9 @@ pub struct ChannelConfig {
     /// Extra renditions (9:16, 1:1…) driven by the same playout.
     #[serde(default)]
     pub renditions: Vec<Rendition>,
-    /// Location id ("" = none).
-    #[serde(default)]
-    pub location: String,
+    /// The site of older versions: read, never written.
+    #[serde(default, skip_serializing)]
+    location: String,
     /// Still picture (`/assets/…`) the main picture shows while no project is loaded.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub slate: String,
@@ -426,9 +425,10 @@ pub struct ServerConfig {
     /// Default IANA time zone of clocks ("" = the server's zone).
     #[serde(default)]
     pub timezone: String,
-    /// Places the channels are sorted by.
-    #[serde(default)]
-    pub locations: Vec<Location>,
+    /// Sites of older versions: their channels, in their order, became the
+    /// list of channels (read, never written).
+    #[serde(default, skip_serializing)]
+    locations: Option<Vec<OldLocation>>,
     #[serde(default)]
     pub channels: Vec<ChannelConfig>,
     #[serde(default)]
@@ -463,7 +463,7 @@ impl Default for ServerConfig {
             public_outputs: true,
             trusted_origins: Vec::new(),
             timezone: String::new(),
-            locations: Vec::new(),
+            locations: None,
             channels: Vec::new(),
             mos: MosConfig::default(),
             inputs: Vec::new(),
@@ -504,6 +504,15 @@ impl ServerConfig {
         if c.channels.is_empty() {
             let mut ch = ChannelConfig::new("main", "Canal 1");
             ch.outputs = legacy.unwrap_or_default();
+            // A new channel has its web page, as one added on the page.
+            if ch.outputs.html5.is_empty() {
+                ch.outputs.html5.push(Html5Config {
+                    id: String::new(),
+                    name: "Web page".into(),
+                    path: String::new(),
+                    background: String::new(),
+                });
+            }
             c.channels.push(ch);
             let _ = c.save(data_dir);
         } else if let Some(o) = legacy {
@@ -518,8 +527,8 @@ impl ServerConfig {
         c
     }
 
-    /// Ids for every destination, and a location for the channels of a
-    /// config made before locations existed.
+    /// Ids for every destination; the channels of older versions' sites
+    /// become one list, site after site.
     pub fn normalize(&mut self) {
         // The control rooms: named once each, their channels once each.
         let mut seen = std::collections::HashSet::new();
@@ -529,21 +538,14 @@ impl ServerConfig {
             r.items.retain(|c| !c.is_empty() && ids.insert(c.clone()));
             !r.name.is_empty() && seen.insert(r.name.clone())
         });
-        if self.locations.is_empty() {
-            // A config from before the outputs canvas: its channels already
-            // had their web page, which is now a destination like the others.
-            for ch in &mut self.channels {
-                if ch.outputs.html5.is_empty() {
-                    ch.outputs.html5.push(Html5Config {
-                        id: String::new(),
-                        name: "Web page".into(),
-                        path: String::new(),
-                        background: String::new(),
-                    });
-                }
-            }
+        if let Some(sites) = self.locations.take() {
+            // A channel of no known site was shown in the first one.
+            let rank =
+                |c: &ChannelConfig| sites.iter().position(|l| l.id == c.location).unwrap_or(0);
+            self.channels.sort_by_key(rank);
         }
         for ch in &mut self.channels {
+            ch.location.clear();
             ch.ensure_ids();
         }
         self.ensure_output_paths();
@@ -557,25 +559,6 @@ impl ServerConfig {
                 }
                 i.id = format!("input-{n}");
                 taken.insert(i.id.clone());
-            }
-        }
-        if self.locations.is_empty() {
-            self.locations.push(Location {
-                id: "main".into(),
-                name: "Principal".into(),
-            });
-        }
-        // The default site of older versions had an English name.
-        for l in &mut self.locations {
-            if l.id == "main" && l.name == "Main" {
-                l.name = "Principal".into();
-            }
-        }
-        let known: HashSet<String> = self.locations.iter().map(|l| l.id.clone()).collect();
-        let first = self.locations[0].id.clone();
-        for ch in &mut self.channels {
-            if !known.contains(&ch.location) {
-                ch.location = first.clone();
             }
         }
     }
@@ -650,15 +633,6 @@ impl ServerConfig {
         }
         if self.channels.is_empty() {
             return Err("at least one channel is required".into());
-        }
-        let mut loc_ids = HashSet::new();
-        for l in &self.locations {
-            if l.id.trim().is_empty() || !loc_ids.insert(l.id.as_str()) {
-                return Err("location ids must be unique".into());
-            }
-            if l.name.trim().is_empty() {
-                return Err("every location needs a name".into());
-            }
         }
         let mut paths = HashSet::new();
         for ch in &self.channels {
@@ -762,6 +736,31 @@ mod tests {
         .unwrap();
         assert_eq!(c.mos.project_id, "news");
         assert_eq!(serde_json::to_value(&c.mos).unwrap(), serde_json::json!({"projectId": "news"}));
+    }
+
+    #[test]
+    fn the_sites_of_older_versions_become_one_list() {
+        let ch = |id: &str, site: &str| {
+            serde_json::json!({"id": id, "name": id, "width": 1920, "height": 1080,
+                "frameRate": {"num": 25, "den": 1}, "location": site})
+        };
+        let mut c: ServerConfig = serde_json::from_value(serde_json::json!({
+            "locations": [{"id": "truck", "name": "Car"}, {"id": "main", "name": "Principal"}],
+            "channels": [ch("a", "main"), ch("b", "truck"), ch("c", "gone"), ch("d", "truck"), ch("e", "main")]
+        }))
+        .unwrap();
+        c.normalize();
+        let ids: Vec<_> = c.channels.iter().map(|c| c.id.as_str()).collect();
+        // Site after site, in their order (no known site: the first one).
+        assert_eq!(ids, ["b", "c", "d", "a", "e"]);
+        let saved = serde_json::to_value(&c).unwrap();
+        assert!(saved.get("locations").is_none(), "{saved}");
+        assert!(saved["channels"][0].get("location").is_none(), "{saved}");
+        assert!(c.validate().is_ok());
+        // Saved again: as it is.
+        let mut again: ServerConfig = serde_json::from_value(saved).unwrap();
+        again.normalize();
+        assert_eq!(again, c);
     }
 
     #[test]
