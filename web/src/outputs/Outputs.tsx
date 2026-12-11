@@ -1,7 +1,7 @@
 import { ArrowLeftRight, ArrowRightToLine, Check, ChevronRight, Copy, ExternalLink, Frame, ImageOff, MapPin, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RadioTower, RefreshCw, Save, Trash2, Globe, MonitorPlay } from 'lucide-react';
 import { NumberField } from '../ui/fields';
 import { Dropdown } from '../ui/Dropdown';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, can, coreSettingsUrl, useApp, useChanged } from '../store';
 import { KIND_COLOR, VIDEO_FORMATS, emptyOutputs, slateStyleOf, videoFormatIndex, type ChannelConfig, type CoreDestination, type CoreOutput, type CoreSource, type Html5Output, type InputConfig, type OutputState, type OutputsConfig, type ServerConfig, type SlateStyle, type SystemInfo } from './types';
@@ -61,6 +61,30 @@ const NODE_W = 232;
 const COL = { program: 40, picture: 330, dest: 690 };
 /** Format nodes are wider: their title carries the size and rate. */
 const FORMAT_W = 290;
+
+/** A node's box on the plane (`h`: its height as drawn). */
+type Box = { x: number; y: number; w: number; h: number };
+
+/**
+ * A wire from an output port (right side, 27 px down) to an input port (left
+ * side). The input further right: an S curve. Further left (nodes stacked or
+ * reversed): out to the right, across just past the node it leaves (in the gap
+ * between the two nodes; side by side, under both) and in from the left,
+ * around the nodes rather than under them (where they hid it).
+ */
+const wirePath = (a: Box, b: Box) => {
+  const [x1, y1, x2, y2] = [a.x + a.w, a.y + 27, b.x, b.y + 27];
+  if (x2 - x1 >= 40) {
+    const c = Math.max(40, (x2 - x1) / 2);
+    return `M${x1},${y1} C${x1 + c},${y1} ${x2 - c},${y2} ${x2},${y2}`;
+  }
+  const ym = b.y >= a.y + a.h + 8 ? Math.min((a.y + a.h + b.y) / 2, a.y + a.h + 24) : b.y + b.h <= a.y - 8 ? Math.max((b.y + b.h + a.y) / 2, a.y - 24) : Math.max(a.y + a.h, b.y + b.h) + 24;
+  // Straight lines with rounded corners: down (or up) beside the nodes, never across them.
+  const [xr, xl] = [Math.max(x1, x2) + 28, Math.min(x1, x2) - 28];
+  const [s1, s2] = [Math.sign(ym - y1) || 1, Math.sign(y2 - ym) || 1];
+  const [r1, r2] = [Math.min(14, Math.abs(ym - y1) / 2), Math.min(14, Math.abs(y2 - ym) / 2)];
+  return `M${x1},${y1} H${xr - r1} Q${xr},${y1} ${xr},${y1 + s1 * r1} V${ym - s1 * r1} Q${xr},${ym} ${xr - r1},${ym} H${xl + r2} Q${xl},${ym} ${xl},${ym + s2 * r2} V${y2 - s2 * r2} Q${xl},${y2} ${xl + r2},${y2} H${x2}`;
+};
 
 /** Extra formats (renditions); the first ones have their own button in the toolbar. */
 const PICTURE_PRESETS = [
@@ -247,6 +271,13 @@ export function Outputs({ mode }: { mode: Mode }) {
   const [slatePick, setSlatePick] = useState<string | null>(null);
   const inputLive = useInputs();
   const planeRef = useRef<HTMLDivElement>(null);
+  // The nodes' heights as drawn: the wires going back left pass between them.
+  const [heights, setHeights] = useState<Record<string, number>>({});
+  useLayoutEffect(() => {
+    const next: Record<string, number> = {};
+    planeRef.current?.querySelectorAll<HTMLElement>('[data-node]').forEach((n) => (next[n.dataset.node!] = n.offsetHeight));
+    setHeights((cur) => (Object.keys(next).length === Object.keys(cur).length && Object.entries(next).every(([k, h]) => cur[k] === h) ? cur : next));
+  });
   // The add menu closes on a click elsewhere.
   useEffect(() => {
     if (!addMenu) return;
@@ -534,7 +565,7 @@ export function Outputs({ mode }: { mode: Mode }) {
     );
     setLayout((l) => ({ ...l, [ch.id]: { ...(l[ch.id] ?? {}), ...at } }));
   };
-  const width = Math.max(980, ...Object.values(pos).map((p) => p.x + NODE_W + 60));
+  const width = Math.max(980, ...Object.entries(pos).map(([id, p]) => p.x + widthOf(id) + 60));
   const height = Math.max(560, ...Object.values(pos).map((p) => p.y + 160));
 
   // ---- actions ----
@@ -997,12 +1028,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                         const a = pos[e.from];
                         const b = pos[e.to];
                         if (!a || !b || e.to === wire?.moving) return null;
-                        const x1 = a.x + widthOf(e.from);
-                        const y1 = a.y + 27;
-                        const x2 = b.x;
-                        const y2 = b.y + 27;
-                        const c = Math.max(40, (x2 - x1) / 2);
-                        const d = `M${x1},${y1} C${x1 + c},${y1} ${x2 - c},${y2} ${x2},${y2}`;
+                        const d = wirePath({ ...a, w: widthOf(e.from), h: heights[e.from] ?? 124 }, { ...b, w: widthOf(e.to), h: heights[e.to] ?? 124 });
                         if (e.src)
                           return (
                             <g key={`${e.from}-${e.to}`} className="oc-wire-g">

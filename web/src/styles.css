@@ -5081,6 +5081,8 @@ a.btn {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  /* Wires to nodes above or left of the plane, or around the last column. */
+  overflow: visible;
 }
 .oc-wires path {
   fill: none;
