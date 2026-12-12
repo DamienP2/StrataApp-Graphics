@@ -4,6 +4,7 @@ import { projectFormats } from '../../../engine/formats';
 import { publishState } from '../../../engine/drafts';
 import { t, tc } from '../../../i18n';
 import { useTrackPreview } from '../../../designer/Tracking';
+import { isBehind } from '../../../engine/tracking';
 import { designer, hasLayer, layers, project, selected, shown, template, withText } from '../../probe';
 import { dd, openWhenReady } from './logic';
 
@@ -18,27 +19,36 @@ const addRect: Lesson['steps'][number] = {
   at: rectTool,
   done: () => hasLayer('rect'),
 };
-/** A row of the template's settings (right panel), by its label. */
-const tplField = (label: string) => withText('.tpl-field', t(label));
-/** The template's camera tracking list. */
-const cameraList = () => dd(tplField('Camera tracking')?.querySelector('.dd-btn'));
+/** The camera of the preview, over the stage. */
+const cameraList = () => dd(shown('.tpv .dd-btn'));
 /** The safe areas' margins in the Display menu. */
 const safeMenuOpen = () => !!withText('.ux2-drow.open', t('Safe area'));
 /** The number of versions in the History list. */
 const versions = () => document.querySelectorAll('.history-pop .pjp-restore').length;
-/** The layer's Tracking section (right panel). */
-function trackingSection(): HTMLElement | null {
+/** The layer's Set section (right panel). */
+function setSection(): HTMLElement | null {
   for (const s of document.querySelectorAll<HTMLElement>('.pp-group'))
-    if (s.querySelector(':scope > header span')?.textContent === tc('camera', 'Tracking') && s.getClientRects().length) return s;
+    if (s.querySelector(':scope > header span')?.textContent === tc('layer', 'Set') && s.getClientRects().length) return s;
   return null;
 }
-/** A row of the Tracking section by its label (its header while it is folded). */
-function trackRow(label: string): Element | null {
-  const s = trackingSection();
+/** A row of the Set section by its label (its header while it is folded). */
+function setRow(label: string): Element | null {
+  const s = setSection();
   if (!s) return null;
   if (!s.classList.contains('open')) return s.querySelector('header');
-  return [...s.querySelectorAll('.wk-row')].find((r) => r.querySelector('.prop-label')?.textContent === t(label)) ?? s;
+  return [...s.querySelectorAll('.tpv-row')].find((r) => r.querySelector('span')?.textContent === t(label)) ?? s;
 }
+/** The Set section's « Place on the set ». */
+const placeButton = () => {
+  const s = setSection();
+  return s && !s.classList.contains('open') ? s.querySelector('header') : (s?.querySelector('.tpv-place') ?? null);
+};
+/** A simulated camera, chosen over the stage. */
+const simulated: Lesson['steps'][number] = {
+  say: { fr: 'Au-dessus de l’aperçu : choisissez une caméra « simulée ». Pas besoin de la vraie.', en: 'Above the preview: choose a « simulated » camera. No need for the real one.' },
+  at: cameraList,
+  done: () => !!useTrackPreview.getState().sim,
+};
 /** Brings what a step points at into view once it is there (the right panel scrolls). */
 const reveal = (at: () => Element | null) => () => {
   let k = 0;
@@ -147,28 +157,21 @@ export const lessons: Lesson[] = [
     id: 'designer.air.tracking',
     cat: 'designer',
     chapter: 'air',
-    title: { fr: 'Tracking caméra', en: 'Camera tracking' },
+    title: { fr: 'Fixé au décor', en: 'Fixed to the set' },
     setup: { kind: 'designer' },
     steps: [
+      simulated,
+      addRect,
       {
-        say: { fr: 'À droite, Tracking caméra : ouvrez la liste.', en: 'On the right, Camera tracking: open the list.' },
-        at: cameraList,
-        done: () => !!shown('.dd-list') || !!template()?.camera,
+        say: { fr: 'Décor : Fixé au décor. Sur une chaîne, il suit la caméra du canal.', en: 'Set: Fixed to the set. On air, it follows the channel’s camera.' },
+        before: reveal(() => setSection()),
+        at: () => setRow('Fixed to the set'),
+        done: () => selected().some((l) => !!l.anchor),
       },
       {
-        say: { fr: 'Choisissez une caméra : le modèle suivra ses mouvements.', en: 'Choose a camera: the template will follow its moves.' },
-        at: cameraList,
-        done: () => !!template()?.camera,
-      },
-      {
-        say: { fr: 'Aperçu : Simulé. Pas besoin de la vraie caméra.', en: 'Preview: Simulated. No need for the real camera.' },
-        at: () => tplField('Preview')?.querySelector('.segmented, [role="radiogroup"]') ?? tplField('Preview'),
-        done: () => !!useTrackPreview.getState().sim,
-      },
-      {
-        say: { fr: 'Tirez Pan : les calques ancrés au décor suivront.', en: 'Drag Pan: the layers anchored to the set will follow.' },
-        at: () => shown('.tpl-sim'),
-        done: () => Math.abs(useTrackPreview.getState().sim?.pan ?? 0) > 0.5,
+        say: { fr: 'Tirez Pan : le calque reste sur le plateau.', en: 'Drag Pan: the layer stays on the set.' },
+        at: () => shown('.tpv-sl'),
+        done: () => Math.abs((useTrackPreview.getState().sim?.pan ?? 0) - (useTrackPreview.getState().rest?.pan ?? 0)) > 0.5,
       },
     ],
   },
@@ -179,28 +182,18 @@ export const lessons: Lesson[] = [
     title: { fr: 'Derrière les personnes', en: 'Behind the people' },
     setup: { kind: 'designer' },
     steps: [
-      {
-        say: { fr: 'Tracking caméra : choisissez la caméra.', en: 'Camera tracking: choose the camera.' },
-        at: cameraList,
-        done: () => !!template()?.camera,
-      },
-      {
-        say: { fr: 'Aperçu : Simulé. Pas besoin de la vraie caméra.', en: 'Preview: Simulated. No need for the real camera.' },
-        at: () => tplField('Preview')?.querySelector('.segmented, [role="radiogroup"]') ?? tplField('Preview'),
-        done: () => !!useTrackPreview.getState().sim,
-      },
       addRect,
       {
-        say: { fr: 'Tracking, Ancrage : Décor. Le calque reste sur le plateau.', en: 'Tracking, Anchoring: Set. The layer stays on the set.' },
-        before: reveal(() => trackingSection()),
-        at: () => trackRow('Anchoring'),
-        done: () => selected().some((l) => !!l.anchor),
+        say: { fr: 'Décor : Derrière les personnes. Le calque passe derrière les gens filmés par la caméra du canal (Caméras › Découpe), fixé au décor ou non.', en: 'Set: Behind the people. The layer goes behind the people the channel’s camera films (Cameras › Cut out), fixed to the set or not.' },
+        before: reveal(() => setRow('Behind the people')),
+        at: () => setRow('Behind the people'),
+        done: () => layers().some(isBehind),
       },
       {
-        say: { fr: 'Personnes : Derrière. Le calque passe derrière les gens filmés.', en: 'People: Behind. The layer goes behind the people filmed.' },
-        before: reveal(() => trackRow('People')),
-        at: () => trackRow('People'),
-        done: () => layers().some((l) => !!l.anchor?.behind),
+        say: { fr: 'Placer sur le plateau, puis cliquez le sol dans l’aperçu : il s’y pose, à la bonne distance.', en: 'Place on the set, then click the floor in the preview: it lands there, at the right distance.' },
+        before: reveal(() => setSection()),
+        at: () => (useTrackPreview.getState().placing ? shown('.tpv-floor') : placeButton()),
+        done: () => selected().some((l) => !!l.anchor?.distance) || !useTrackPreview.getState().cam,
       },
     ],
   },

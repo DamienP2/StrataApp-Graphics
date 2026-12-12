@@ -6,6 +6,7 @@ mod apiv1;
 mod archive;
 mod asrun;
 mod auth;
+mod cameras;
 mod colors;
 mod config;
 mod core;
@@ -24,6 +25,7 @@ mod logicflows;
 mod media;
 mod mos;
 mod paths;
+mod freed;
 mod people;
 mod people_models;
 mod people_net;
@@ -185,10 +187,14 @@ pub async fn serve(
     // Each iteration is one engine "cycle"; settings changes end the cycle
     // and the loop rebuilds everything with the new configuration.
     loop {
-        let config = config::ServerConfig::load(&data_dir);
+        let mut config = config::ServerConfig::load(&data_dir);
         let listener = bind_retry(args.bind).await?;
         let bind = listener.local_addr()?;
-        let library = library::Library::load(&data_dir)?;
+        let mut library = library::Library::load(&data_dir)?;
+        // The cameras templates chose in older versions: on their channels.
+        if let Err(e) = cameras::migrate(&mut config, &mut library, &data_dir) {
+            tracing::warn!("cameras of the templates not moved to the channels: {e}");
+        }
         let mut channels = BTreeMap::new();
         for c in &config.channels {
             // None: no project, on purpose; a deleted one unloads.

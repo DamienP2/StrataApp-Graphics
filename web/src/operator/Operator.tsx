@@ -969,7 +969,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
                     <div key={p.id} className={`opx-monitor ${simulation ? 'sim' : ''}`} style={{ flex: `${p.width / p.height} 1 0` }}>
                       <Screen width={p.width} height={p.height}>
                         {/* A monitor: 30 frames a second are enough (the HTML5 output runs at the display rate). */}
-                        <Program project={project} live={liveState} width={p.width} height={p.height} maxFps={MONITOR_FPS} bus={p.bus ?? 0} />
+                        <Program project={project} live={liveState} width={p.width} height={p.height} maxFps={MONITOR_FPS} bus={p.bus ?? 0} camera={channelInfo?.camera} />
                       </Screen>
                       {simulation && (
                         <div className="opx-sim-mark" aria-hidden>

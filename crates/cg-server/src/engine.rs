@@ -838,13 +838,15 @@ fn clock(
         for (id, late) in state.people.delays() {
             state.tracking.set_extra(&id, late);
         }
+        // The camera the channel's graphics follow.
+        let camera = ch.config.load().camera.clone();
         for p in &pictures {
             // Shown `ahead` ticks from now.
             let shown = at + period * p.ahead as u32;
             // Where the cameras its graphics follow look then (late by their delay).
             let cameras = project
                 .as_ref()
-                .map(|pr| state.tracking.for_project(pr, shown))
+                .map(|pr| state.tracking.for_project(pr, camera.as_deref(), shown))
                 .unwrap_or_default();
             let shown_ms = shown
                 .duration_since(std::time::UNIX_EPOCH)
@@ -856,10 +858,11 @@ fn clock(
                 snapshot.bus(p.bus)
             };
             shown_state.cameras = cameras;
+            shown_state.camera = camera.clone();
             // The people those cameras see then (graphics behind them).
             shown_state.people = project
                 .as_ref()
-                .map(|pr| state.people.for_project(pr, shown))
+                .map(|pr| state.people.for_project(pr, camera.as_deref(), shown))
                 .unwrap_or_default();
             p.request((n, project.clone(), shown_state, shown_ms));
         }

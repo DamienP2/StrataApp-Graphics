@@ -4078,6 +4078,7 @@ mod conv {
     fn mk(id: &str, name: &str, parent: Option<&str>, kind: LayerKind) -> Layer {
         Layer {
             anchor: None,
+            behind: false,
             widget: None,
             lit: None,
             list: None,

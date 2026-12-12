@@ -251,6 +251,11 @@ pub struct ChannelConfig {
     /// not started.
     #[serde(default, skip_serializing_if = "OutputsConfig::is_empty")]
     pub unwired: OutputsConfig,
+    /// The tracked camera its graphics follow (a tracking input; one a
+    /// channel): its layers fixed to the set move with it, those behind the
+    /// people are cut by them (Cameras › Channels).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<String>,
 }
 
 fn default_render_ahead() -> u32 {
@@ -333,6 +338,7 @@ impl ChannelConfig {
             slate_style: None,
             render_ahead: default_render_ahead(),
             unwired: OutputsConfig::default(),
+            camera: None,
         }
     }
 

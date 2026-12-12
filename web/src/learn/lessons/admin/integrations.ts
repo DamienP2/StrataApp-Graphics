@@ -64,23 +64,36 @@ export const lessons: Lesson[] = [
     id: 'admin.integrations.tracking',
     cat: 'admin',
     chapter: 'integrations',
-    title: { fr: 'Tracking caméra', en: 'Camera tracking' },
+    title: { fr: 'Caméras', en: 'Cameras' },
     setup: { kind: 'page', path: '/tracking' },
     steps: [
       {
-        say: { fr: 'Chaque caméra envoie sa position en OpenTrackIO. Cliquez + : ajouter une caméra.', en: 'Each camera sends its position in OpenTrackIO. Click +: add a camera.' },
-        at: () => shown(`.lib-nav-section .icon-btn[title="${t('Add a camera')}"]`) ?? shown('.tk-empty .btn'),
+        say: { fr: 'Cliquez + Caméra.', en: 'Click + Camera.' },
+        at: () => shown('.tk2-add') ?? shown('.tk-empty .btn'),
         done: dirty,
       },
       {
-        say: { fr: 'Réception : multicast ou unicast, port, source. Retard : calé sur l’image.', en: 'Reception: multicast or unicast, port, source. Delay: matched to the picture.' },
-        at: () => withText('.tk-card', t('Reception')),
-        // Under the picture: brought into view.
-        before: () => void setTimeout(() => withText('.tk-card', t('Reception'))?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300),
+        say: { fr: '1 Image : l’entrée vidéo de la caméra.', en: '1 Picture: the camera’s video input.' },
+        at: () => shown('.tk2-step .dd-btn'),
         done: 'next',
       },
       {
-        say: { fr: 'Abandonner : rien n’est changé.', en: 'Discard: nothing changes.' },
+        say: { fr: '2 Position : cliquez le système de tracking trouvé sur le réseau (OpenTrackIO ou FreeD). Sinon : Manuel.', en: '2 Position: click the tracking system found on the network (OpenTrackIO or FreeD). Else: Manual.' },
+        at: () => shown('.tk2-found') ?? withText('.tk2-fold', t('Manual')),
+        done: 'next',
+      },
+      {
+        say: { fr: '3 Découpe : IA, ou Plateau (balayez le plateau vide).', en: '3 Cut out: AI, or Plate (sweep the empty set).' },
+        at: () => shown('.tk2-modes'),
+        done: 'next',
+      },
+      {
+        say: { fr: '4 Canaux : leurs graphismes suivent cette caméra. Une caméra par canal.', en: '4 Channels: their graphics follow this camera. One camera a channel.' },
+        at: () => shown('.tk2-chips'),
+        done: 'next',
+      },
+      {
+        say: { fr: 'Abandonner : rien n’est changé.', en: 'Discard: nothing changes.' },
         at: '.save-bar.show .btn:not(.primary)',
         done: () => !dirty(),
       },

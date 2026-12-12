@@ -1253,6 +1253,11 @@ pub struct ChannelState {
     /// input (set by the server for the renderer, never sent).
     #[serde(skip)]
     pub people: std::collections::BTreeMap<String, std::sync::Arc<crate::tracking::People>>,
+    /// The channel's camera (its tracking input): the one its graphics
+    /// follow, else the one a template of an older version chose
+    /// (`Template::camera`). Set by the server for the renderer, never sent.
+    #[serde(skip)]
+    pub camera: Option<String>,
 }
 
 /// What a playlist last took: its row, and how many rows so far (a change

@@ -1547,6 +1547,7 @@ mod tests {
     pub(super) fn layer(c: Config) -> Layer {
         Layer {
             anchor: None,
+            behind: false,
             widget: None,
             lit: None,
             list: None,

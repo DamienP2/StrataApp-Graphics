@@ -1,0 +1,394 @@
+/* ---- Cameras: the list, the chosen camera, its four steps ---- */
+.tk2-page {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 268px minmax(0, 1fr) 340px;
+}
+.tk2-list {
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  padding: 12px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tk2-cam {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 0 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+.tk2-cam:hover {
+  color: var(--text);
+  border-color: var(--line-2);
+}
+.tk2-cam.on {
+  background: var(--accent-soft);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+.tk2-thumb {
+  aspect-ratio: 16 / 9;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+}
+.tk2-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tk2-cam-name {
+  padding: 0 10px;
+  font-weight: 600;
+  color: var(--text);
+}
+.tk2-lights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 0 10px;
+}
+.tk2-light {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-12);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.tk2-light i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+  opacity: 0.6;
+  flex: none;
+}
+.tk2-light.ok i {
+  background: var(--pvw);
+  opacity: 1;
+}
+.tk2-light.warn i {
+  background: var(--warn);
+  opacity: 1;
+}
+.tk2-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  cursor: pointer;
+}
+.tk2-add:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.tk2-center {
+  min-width: 0;
+  overflow: auto;
+  padding: 0 20px 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tk2-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+}
+.tk2-head .tk-name {
+  margin-left: -8px;
+}
+.tk2-screen {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.tk2-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+.tk2-foot b {
+  color: var(--text);
+  font-weight: 600;
+}
+.tk2-move {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tk2-steps {
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  overflow: auto;
+  padding-bottom: 96px;
+}
+.tk2-step {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tk2-step h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text);
+}
+.tk2-n {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--panel-3);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.tk2-found {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tk2-sys {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tk2-sys:hover {
+  color: var(--text);
+  border-color: var(--line-2);
+}
+.tk2-sys.on {
+  background: var(--accent-soft);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+.tk2-sys .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tk2-sys small {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.tk2-sys.used:not(.on) {
+  opacity: 0.6;
+}
+.tk2-fold {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.tk2-fold:hover,
+.tk2-fold.open {
+  color: var(--text-2);
+}
+.tk2-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tk2-rows > label {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.tk2-rows > label.tk2-sl {
+  grid-template-columns: 84px minmax(0, 1fr) 44px 20px;
+}
+.tk2-sl input[type='range'] {
+  width: 100%;
+}
+.tk2-sl b {
+  text-align: right;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.tk2-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.tk2-modes button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.tk2-modes button:hover {
+  color: var(--text);
+  border-color: var(--line-2);
+}
+.tk2-modes button.on {
+  background: var(--accent-soft);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+.tk2-plate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tk2-grid {
+  display: grid;
+  gap: 3px;
+}
+.tk2-grid i {
+  height: 12px;
+  border-radius: 2px;
+  background: var(--panel-3);
+}
+.tk2-grid i.part {
+  background: color-mix(in srgb, var(--pvw) 40%, var(--panel-3));
+}
+.tk2-grid i.ok {
+  background: var(--pvw);
+  opacity: 0.85;
+}
+.tk2-grid i.here {
+  outline: 2px solid var(--text);
+  outline-offset: -1px;
+}
+.tk2-sweep {
+  justify-content: center;
+}
+.tk2-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tk2-chip {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.tk2-chip:hover {
+  color: var(--text);
+}
+.tk2-chip.on {
+  background: var(--accent-soft);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+.tk2-cam.off {
+  opacity: 0.55;
+}
+.tk2-note {
+  font-size: var(--fs-11);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tk2-note.warn {
+  color: var(--warn, var(--text-2));
+}
+.tk2-src {
+  margin-left: 6px;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+.tk2-sweep-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tk2-sweep-row .tk2-sweep {
+  flex: 1;
+}
+.tk2-sweep.on {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.tk2-rows > label.tk2-zoom {
+  grid-template-columns: 84px minmax(0, 1fr) 64px;
+}
+.tk2-zoom .btn {
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.tk2-rows > .seg {
+  align-self: stretch;
+}
+.tk2-chip small {
+  margin-left: 6px;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.tk2-chip.used:not(.on) {
+  opacity: 0.7;
+}

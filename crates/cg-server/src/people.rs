@@ -209,6 +209,16 @@ impl Cam {
         *lock(&self.message) = m.into();
     }
 
+    /// How they are cut out from now on (another method: its own delay, measured again).
+    fn set_cut(&self, cut: Cut) {
+        let mut was = lock(&self.cut);
+        if was.method != cut.method {
+            self.delay.store(0, Ordering::Relaxed);
+            lock(&self.took).clear();
+        }
+        *was = cut;
+    }
+
     fn ask(&self) {
         *lock(&self.asked) = Some(Instant::now());
     }
@@ -233,7 +243,14 @@ impl Cam {
     /// drawn as far ahead as the outputs draw.
     fn update_delay(&self) {
         let period = *lock(&self.period);
-        let took = self.took().map_or(period * 0.8, |(_, slow)| slow / 1000.0);
+        // Before any was measured: as long as the method takes, about.
+        let guess = match lock(&self.cut).method {
+            Method::None => 0.0,
+            Method::Auto => 0.8,
+            Method::Fine => 1.5,
+            Method::Plate => 2.0,
+        };
+        let took = self.took().map_or(period * guess, |(_, slow)| slow / 1000.0);
         let lead = *lock(&self.lead);
         let need = 1 + ((lead + took) / period).ceil().max(1.0) as u32;
         self.delay.fetch_max(need, Ordering::Relaxed);
@@ -312,7 +329,7 @@ impl People {
                 .get(id.as_str())
                 .filter(|(image, _)| *image == cam.image);
             match keep {
-                Some((_, cut)) => *lock(&cam.cut) = (*cut).clone(),
+                Some((_, cut)) => cam.set_cut((*cut).clone()),
                 None => cam.stop.store(true, Ordering::Relaxed),
             }
             keep.is_some()
@@ -344,6 +361,7 @@ impl People {
     pub fn for_project(
         &self,
         p: &cg_core::Project,
+        camera: Option<&str>,
         shown: SystemTime,
     ) -> BTreeMap<String, Arc<Found>> {
         let cams = lock(&self.cams);
@@ -356,7 +374,8 @@ impl People {
             .map_or(0.0, |d| d.as_secs_f64());
         let at = instant_of(shown);
         for t in &p.templates {
-            let Some((id, cam)) = t.camera.as_ref().and_then(|id| cams.get_key_value(id)) else {
+            // The channel's camera, else the one the template chose (older versions).
+            let Some((id, cam)) = camera.or(t.camera.as_deref()).and_then(|id| cams.get_key_value(id)) else {
                 continue;
             };
             {
@@ -367,10 +386,8 @@ impl People {
                     cam.update_delay();
                 }
             }
-            let behind = t
-                .layers
-                .iter()
-                .any(|l| l.parent.is_none() && l.anchor.is_some_and(|a| a.behind));
+            // Behind the people, fixed to the set or not: the picture alone is enough.
+            let behind = t.layers.iter().any(|l| l.is_behind());
             if !behind || out.contains_key(id) {
                 continue;
             }
@@ -387,6 +404,10 @@ impl People {
         lock(&self.cams)
             .iter()
             .map(|(id, c)| {
+                // Nobody cut out: the picture is not held for them.
+                if lock(&c.cut).method == Method::None {
+                    return (id.clone(), Duration::ZERO);
+                }
                 let period = *lock(&c.period);
                 (
                     id.clone(),
@@ -408,7 +429,7 @@ impl People {
         };
         let (method, fallback) = lock(&c.using).clone();
         let fetch = match cut.method {
-            Method::Auto => None,
+            Method::None | Method::Auto => None,
             Method::Fine => models::status(&models::FINE),
             Method::Plate => models::status(&models::PLATE),
         }
@@ -427,7 +448,7 @@ impl People {
             plate,
             running: c.wanted(),
             ms: c.took().map(|(mid, _)| (mid * 10.0).round() / 10.0),
-            delay: c.delay(),
+            delay: if cut.method == Method::None { 0 } else { c.delay() },
             device,
             message,
         })
@@ -438,7 +459,15 @@ impl People {
     /// them would be), and the number of that picture.
     pub fn preview(&self, id: &str, inputs: &Inputs, view: View) -> Option<(u64, Pixmap)> {
         let cam = lock(&self.cams).get(id)?.clone();
-        cam.ask();
+        // Nobody cut out: the picture as it is.
+        let view = match view {
+            View::Cut | View::Result if lock(&cam.cut).method == Method::None => View::Image,
+            View::People if lock(&cam.cut).method == Method::None => return None,
+            v => v,
+        };
+        if view != View::Image {
+            cam.ask();
+        }
         let (n, rgb, found) = match view {
             View::Image => {
                 let (n, pic, _) = inputs.latest_at(&cam.image)?;
@@ -471,6 +500,11 @@ impl People {
             let m = found.as_ref().map_or(1.0, |f| f.data[i] as f32 / 255.0);
             let px = match view {
                 View::Image | View::Plate => *p,
+                View::People => {
+                    // Premultiplied, as a pixmap holds it.
+                    data.extend_from_slice(&[byte(p[0] * m), byte(p[1] * m), byte(p[2] * m), byte(m)]);
+                    continue;
+                }
                 View::Cut => {
                     // The people as they are, the rest darker and tinted.
                     let k = 0.28 + 0.72 * m;
@@ -506,7 +540,7 @@ impl People {
         let Some(cam) = lock(&self.cams).get(id).cloned() else {
             return false;
         };
-        *lock(&cam.cut) = cut;
+        cam.set_cut(cut);
         true
     }
 
@@ -529,6 +563,24 @@ impl People {
             }
         }
         true
+    }
+
+    /// The camera's empty set as a grid of the directions swept, whether it
+    /// is being taken, its views, how much of the view now it covers.
+    pub fn plate_cover(&self, id: &str) -> Option<PlateCover> {
+        let cam = lock(&self.cams).get(id).cloned()?;
+        let now = *lock(&cam.sample);
+        let (cover, views) = {
+            let plate = lock(&cam.plate);
+            (plate.cover(now.as_ref()), plate.len())
+        };
+        let coverage = *lock(&cam.coverage);
+        Some(PlateCover {
+            cover,
+            capturing: cam.capturing.load(Ordering::Relaxed),
+            views,
+            coverage,
+        })
     }
 
     /// Stops every camera (the server stops).
@@ -558,6 +610,8 @@ pub enum View {
     Result,
     /// The empty set as the camera sees it now (`Method::Plate`).
     Plate,
+    /// The people alone, the rest transparent (PNG: the Designer's set).
+    People,
 }
 
 /// What is done with a camera's empty set.
@@ -652,7 +706,10 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String, 
     let mut engine: Option<(Processor, Engine)> = None;
     let mut fine = FineState::default();
     while !cam.stop.load(Ordering::Relaxed) {
-        if !cam.wanted() {
+        if !cam.wanted() || lock(&cam.cut).method == Method::None {
+            if lock(&cam.cut).method == Method::None {
+                *lock(&cam.using) = (Method::None, String::new());
+            }
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
@@ -756,7 +813,7 @@ fn finely(
     camera: Option<&CameraSample>,
 ) -> Option<Finer> {
     let method = lock(&cam.cut).method;
-    let r = if method == Method::Auto {
+    let r = if matches!(method, Method::Auto | Method::None) {
         st.net = None;
         Err(String::new())
     } else {
@@ -789,20 +846,12 @@ fn fine_find(
         _ => (&models::FINE, FineKind::Image),
     };
     // Before the model: the set must be known where the camera looks.
+    ahead(method, camera.is_some(), lock(&cam.plate).len())?;
     let sample = match kind {
-        FineKind::Plate => {
-            let s = camera.ok_or("No tracking")?;
-            if lock(&cam.plate).len() == 0 {
-                return Err("No picture of the empty set".into());
-            }
-            Some(*s)
-        }
+        FineKind::Plate => camera.copied(),
         FineKind::Image => None,
     };
-    let file = models::get(data, model).map_err(|f| match f {
-        Fetch::Failed { error } => error,
-        _ => "The model is being fetched".to_string(),
-    })?;
+    let file = models::get(data, model).map_err(fetch_why)?;
     if st.net.as_ref().is_none_or(|(m, _)| *m != method) {
         st.net = None;
         if let Some((m, why, when)) = &st.failed {
@@ -875,6 +924,27 @@ fn fine_find(
         }
     }
     Ok(Finer { w, h, alpha, known })
+}
+
+/// Why the model asked for cannot be tried now (the built-in one finds the
+/// people meanwhile, `Status::fallback`): the empty set wants the tracking
+/// and views of it; the built-in one and none want nothing more.
+fn ahead(method: Method, tracked: bool, views: usize) -> Result<(), String> {
+    match method {
+        Method::None | Method::Auto => Err(String::new()),
+        Method::Fine => Ok(()),
+        Method::Plate if !tracked => Err("No tracking".into()),
+        Method::Plate if views == 0 => Err("No picture of the empty set".into()),
+        Method::Plate => Ok(()),
+    }
+}
+
+/// Why a model fetched on demand is not there.
+fn fetch_why(f: Fetch) -> String {
+    match f {
+        Fetch::Failed { error } => error,
+        _ => "The model is being fetched".to_string(),
+    }
 }
 
 /// A picture at its size, RGB from 0 to 1.
@@ -1722,6 +1792,35 @@ pub async fn plate(
     }
 }
 
+/// `GET /api/inputs/<id>/plate`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlateCover {
+    #[serde(flatten)]
+    pub cover: crate::people_plate::Cover,
+    pub capturing: bool,
+    pub views: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<f32>,
+}
+
+/// `GET /api/inputs/<id>/plate`: the camera's empty set, cell by cell (404
+/// when its people are not found).
+pub async fn plate_cover(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    if !me.is_admin() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let people = s.people.clone();
+    match tokio::task::spawn_blocking(move || people.plate_cover(&id)).await {
+        Ok(Some(c)) => Json(c).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct PlateBody {
     act: PlateAct,
@@ -1754,7 +1853,7 @@ pub async fn preview(
         if q.after == Some(n) {
             return Some((n, None));
         }
-        Some((n, cg_render::jpeg(&pm, W as u32, 78)))
+        Some((n, if q.view == View::People { pm.encode_png().ok().map(|b| (b, "image/png")) } else { cg_render::jpeg(&pm, W as u32, 78).map(|b| (b, "image/jpeg")) }))
     })
     .await
     .ok()
@@ -1765,13 +1864,13 @@ pub async fn preview(
         }
     };
     match shot {
-        Some((n, Some(jpeg))) => {
+        Some((n, Some((bytes, kind)))) => {
             let mut r = (
                 [
-                    (header::CONTENT_TYPE, "image/jpeg"),
+                    (header::CONTENT_TYPE, kind),
                     (header::CACHE_CONTROL, "no-store"),
                 ],
-                jpeg,
+                bytes,
             )
                 .into_response();
             frame(&mut r, n);
@@ -2132,5 +2231,43 @@ mod tests {
         let cut: Cut = serde_json::from_str(r#"{"method":"plate"}"#).unwrap();
         assert_eq!(cut.method, Method::Plate);
         assert_eq!(Cut::default().method, Method::Auto);
+    }
+
+    #[test]
+    fn what_cannot_run_falls_back_on_the_built_in_model() {
+        // The built-in one and none: nothing more to try.
+        assert_eq!(ahead(Method::Auto, true, 3), Err(String::new()));
+        assert_eq!(ahead(Method::None, true, 3), Err(String::new()));
+        // The finer one: tried (its model, then the graphics card, say why not).
+        assert_eq!(ahead(Method::Fine, false, 0), Ok(()));
+        // The empty set: the tracking, then views of it.
+        assert_eq!(ahead(Method::Plate, false, 3), Err("No tracking".into()));
+        assert_eq!(ahead(Method::Plate, true, 0), Err("No picture of the empty set".into()));
+        assert_eq!(ahead(Method::Plate, true, 1), Ok(()));
+        // The model on its way, or not fetched.
+        assert_eq!(fetch_why(Fetch::Coming { done: 0.5 }), "The model is being fetched");
+        assert_eq!(fetch_why(Fetch::Failed { error: "HTTP 404".into() }), "HTTP 404");
+        // What finds them then: the built-in model, the reason kept for the page.
+        let cam = Cam::new("pic", Cut { method: Method::Plate, ..Cut::default() }, Plate::default());
+        let pic = Pixmap::new(64, 36).unwrap();
+        let small = shrink(&pic, W, H);
+        let r = finely(&cam, std::path::Path::new("/nonexistent"), &mut FineState::default(), &pic, &small, None);
+        assert!(r.is_none());
+        assert_eq!(*lock(&cam.using), (Method::Auto, "No tracking".to_string()));
+    }
+
+    #[test]
+    fn another_method_measures_its_delay_again() {
+        let cam = Cam::new("pic", Cut::default(), Plate::default());
+        *lock(&cam.period) = 0.02;
+        cam.update_delay();
+        let auto = cam.delay();
+        cam.set_cut(Cut { method: Method::Plate, ..Cut::default() });
+        // Taken longer by the empty set's model, before it is measured.
+        assert!(cam.delay() > auto, "{} {auto}", cam.delay());
+        // The same method: kept (the mixer is set once).
+        let plate = cam.delay();
+        cam.set_cut(Cut { method: Method::Plate, edge: 10.0, ..Cut::default() });
+        assert_eq!(cam.delay(), plate);
     }
 }

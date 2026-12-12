@@ -49,7 +49,11 @@ pub fn router() -> Router<Shared> {
         .route("/api/inputs/{id}/live.mjpeg", get(crate::inputs::mjpeg))
         .route("/api/inputs/{id}/people.jpg", get(crate::people::preview))
         .route("/api/inputs/{id}/cut", put(crate::people::try_cut))
-        .route("/api/inputs/{id}/plate", post(crate::people::plate))
+        .route(
+            "/api/inputs/{id}/plate",
+            get(crate::people::plate_cover).post(crate::people::plate),
+        )
+        .route("/api/tracking/discover", get(crate::tracking::discover))
         .route("/api/keys", get(list_keys).post(create_key))
         .route("/api/keys/{id}", axum::routing::delete(delete_key))
         .route("/api/openapi.json", get(openapi))
@@ -2602,8 +2606,10 @@ async fn channel_preview(
     // Its anchored graphics where the cameras see them, cut by the people they see.
     if let Some(p) = &project {
         let now = std::time::SystemTime::now();
-        state.cameras = s.tracking.for_project(p, now);
-        state.people = s.people.for_project(p, now);
+        let camera = ch.config.load().camera.clone();
+        state.cameras = s.tracking.for_project(p, camera.as_deref(), now);
+        state.people = s.people.for_project(p, camera.as_deref(), now);
+        state.camera = camera;
     }
     let wanted = q.rendition.as_deref().unwrap_or("main");
     let slate = ch

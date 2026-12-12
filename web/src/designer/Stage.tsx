@@ -1,7 +1,8 @@
 import { openBuilderPage } from './builder';
 import { repeatPreview } from '../engine/built';
 import { useTableEditor } from '../widgets/table-editor-store';
-import { TrackContext } from '../engine/tracking';
+import { TemplateCamera, TrackContext } from '../engine/tracking';
+import { StageCamera, StageFloor, StagePeople } from './StageSet';
 import { useTrackPreview } from './Tracking';
 import { clientNow } from '../store';
 import { useShallow } from 'zustand/react/shallow';
@@ -257,8 +258,8 @@ export function Stage({ project: _project, size, showZones, background, bgInput 
   const ghostOpacity = ghostPick.opacity;
   // Anchored layers: where they are drawn, or where the template's camera
   // looks (received, or moved by hand).
-  const { sim, live } = useTrackPreview();
-  const trackStage = useMemo(() => (sim || live ? { w: size.width, h: size.height, sim: sim ?? undefined } : null), [size.width, size.height, sim, live]);
+  const { sim, live, cam: previewCam } = useTrackPreview();
+  const trackStage = useMemo(() => (previewCam && (sim || live) ? { w: size.width, h: size.height, sim: sim ?? undefined } : null), [size.width, size.height, sim, live, previewCam]);
   // The Widget Builder's grid: the elements snap to it too.
   const builderGrid = useBuilderUi((s) => s.grid) && !!template?.builder;
   const targets = () => {
@@ -724,8 +725,8 @@ export function Stage({ project: _project, size, showZones, background, bgInput 
     // Around the picture too: a layer dragged out of it is still picked there (or nothing: deselects).
     <div className="stage-wrap" ref={wrapRef} onPointerDown={onPointerDown}>
       <div className={`stage-room ${stageZoom === null ? 'fit' : ''}`} style={{ padding: `${room.t}px ${room.r}px ${room.b}px ${room.l}px` }}>
-        <div className={`stage-frame bg-${shown.background}`} onPointerDown={(e) => e.stopPropagation()}>
-          {shown.background === 'video' && <StageVideo input={bgInput} />}
+        <div className={`stage-frame bg-${previewCam ? 'black' : shown.background}`} onPointerDown={(e) => e.stopPropagation()}>
+          {shown.background === 'video' && !previewCam && <StageVideo input={bgInput} />}
           <div
             ref={sceneRef}
             onPointerDown={onPointerDown}
@@ -757,13 +758,18 @@ export function Stage({ project: _project, size, showZones, background, bgInput 
                   </div>
                 )}
                 {/* While the zones are edited: the zones alone, no graphic. */}
+                {/* The camera of the preview: what it films under the layers, its people over those behind them. */}
+                {!zonesEdit && previewCam && <StageCamera id={previewCam} w={project.width} h={project.height} />}
                 {!zonesEdit && (
                   <div style={{ position: 'absolute', inset: 0, filter: shown.filter }}>
                     <TrackContext.Provider value={trackStage}>
-                      <Scene template={builderShown ?? template} frame={frame} data={data} interactive />
+                      <TemplateCamera.Provider value={previewCam ?? undefined}>
+                        <Scene template={builderShown ?? template} frame={frame} data={data} interactive />
+                      </TemplateCamera.Provider>
                     </TrackContext.Provider>
                   </div>
                 )}
+                {!zonesEdit && previewCam && <StagePeople id={previewCam} w={project.width} h={project.height} template={builderShown ?? template} scene={sceneRef} />}
               </LiveTime>
             </Viewport>
             {/* What is outside the picture still shows, greyed (it is cut on air). */}
@@ -792,6 +798,7 @@ export function Stage({ project: _project, size, showZones, background, bgInput 
               </div>
             ))}
             {!zonesEdit && quad && selected.length === 1 && quad.id === selected[0] && <TransformFrame quad={quad} onDown={(e, mode) => beginDrag(e, mode, [quad.id])} />}
+            {previewCam && <StageFloor id={previewCam} w={project.width} h={project.height} scale={scale} />}
           </div>
         </div>
       </div>

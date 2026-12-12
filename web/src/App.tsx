@@ -1,11 +1,11 @@
-import { ArrowUpRight, Ban, Blocks, Crosshair, MessagesSquare, Database, FolderOpen, Library as LibraryIcon, PenTool, Radio, Settings, Workflow } from 'lucide-react';
+import { ArrowUpRight, Ban, Blocks, Video, MessagesSquare, Database, FolderOpen, Library as LibraryIcon, PenTool, Radio, Settings, Workflow } from 'lucide-react';
 import { Brand } from './ui/Brand';
 import { DialogHost } from './ui/dialogs';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { HOST_PROJECT } from './widgetLibrary';
 import { Output } from './output/Output';
-import { t, tc, useLang } from './i18n';
+import { t, useLang } from './i18n';
 import { Projects } from './pages/Projects';
 import { navigate, parseRoute, projectPath, type ProjectPage, type Route } from './router';
 import { can, cockpitUrl, coreSettingsUrl, useApp } from './store';
@@ -211,7 +211,7 @@ function MainRail({ current }: { current: Route['page'] }) {
       {can.admin(user) && (
         <>
           <span className="gx-rail-sep" />
-          {tab('tracking', '/tracking', Crosshair, tc('page', 'Camera tracking'))}
+          {tab('tracking', '/tracking', Video, t('Cameras'))}
         </>
       )}
       <span className="gx-rail-sep" />
@@ -231,7 +231,7 @@ function homeTitle(page: Route['page']): string {
     case 'data': return t('Data');
     case 'outputs': return t('Output streams');
     case 'inputs': return t('Video inputs');
-    case 'tracking': return tc('page', 'Camera tracking');
+    case 'tracking': return t('Cameras');
     case 'system': return t('Automation');
     case 'shortcuts': return t('Keyboard shortcuts');
     case 'learn': return t('Learn');

@@ -92,12 +92,64 @@ export interface InputConfig {
   image?: string;
   /** Tracking: how the people are cut out of `image` (defaults when missing). */
   cut?: Partial<Cut>;
+  /** Tracking: what the camera sends ('opentrackio' when missing). */
+  protocol?: TrackProtocol;
+  /** Tracking: the address it sends from (any when missing). */
+  from?: string;
+  /** Tracking, FreeD: the raw zoom at the widest and the longest, and the focal lengths there (mm). */
+  zoom?: Partial<ZoomCal>;
+  /** Tracking: frames its picture is delayed at the mixer, as set there (computed when missing). */
+  mixer?: number;
+}
+
+export type TrackProtocol = 'opentrackio' | 'freed';
+
+export interface ZoomCal {
+  wide: number;
+  tele: number;
+  wideMm: number;
+  teleMm: number;
+}
+
+/** The BRC-AM7's lens (crates/cg-server/src/inputs.rs `Zoom`). */
+export const ZOOM_DEFAULTS: ZoomCal = { wide: 0, tele: 16384, wideMm: 9.3, teleMm: 186 };
+
+/** The port each protocol listens on by default. */
+export const TRACK_PORTS: Record<TrackProtocol, number> = { opentrackio: 55555, freed: 40000 };
+
+/** `GET /api/tracking/discover`: a tracking system heard on the network. */
+export interface FoundTracker {
+  id: string;
+  protocol: TrackProtocol;
+  address: string;
+  port: number;
+  /** OpenTrackIO's source number, FreeD's camera number. */
+  source: number;
+  name?: string;
+  hz?: number;
+  live: boolean;
+}
+
+/** `GET /api/inputs/<id>/plate`: the empty set swept, cell by cell (pan across, tilt down). */
+export interface PlateCover {
+  cols: number;
+  rows: number;
+  /** Degrees: pan at the left and right edges (positive to the left), tilt at the top and bottom. */
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  /** 0 to 1, row by row from the top. */
+  cells: number[];
+  capturing: boolean;
+  views: number;
+  coverage?: number;
 }
 
 /** How a tracked camera's people are cut out. */
 export interface Cut {
-  /** What finds the people: the built-in model, a finer one fetched on demand, the picture against the empty set. */
-  method: 'auto' | 'fine' | 'plate';
+  /** What finds the people: nobody, the built-in model, a finer one fetched on demand (the AI), the picture against the empty set. */
+  method: 'none' | 'auto' | 'fine' | 'plate';
   processor: 'auto' | 'gpu' | 'cpu';
   /** Points of a 1920-wide picture, −10 to 10. */
   contour: number;
@@ -142,6 +194,8 @@ export interface InputInfo {
   /** A tracked camera with a picture: the people found in it. */
   /** A tracked camera: frames its picture is to be delayed at the mixer. */
   mixerDelay?: number;
+  /** A FreeD camera: its zoom as the lens counts it. */
+  rawZoom?: number;
   people?: {
     running: boolean;
     ms?: number;
@@ -205,6 +259,8 @@ export interface ChannelConfig {
   renderAhead?: number;
   /** Destinations wired to no format: kept, not started. */
   unwired?: OutputsConfig;
+  /** The tracked camera its graphics follow (one a channel). */
+  camera?: string;
 }
 
 /** What a running audio output tells (`/api/audio/status`). */

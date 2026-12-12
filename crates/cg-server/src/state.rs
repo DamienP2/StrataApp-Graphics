@@ -196,6 +196,9 @@ pub struct ChannelInfo {
     pub slate_style: SlateStyle,
     /// Its HTML5 pages (`/output/<path>`).
     pub html5: Vec<Html5Info>,
+    /// The tracked camera its graphics follow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -356,6 +359,7 @@ impl ChannelRt {
                     })
                 })
                 .collect(),
+            camera: c.load().camera.clone(),
         }
     }
 }

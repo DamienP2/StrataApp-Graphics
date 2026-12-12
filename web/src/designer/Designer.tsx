@@ -7,6 +7,7 @@ import type { Layer, LayerType, Project, Template } from '../engine/types';
 import { api, importAfterEffects, thumbnailUrl, useApp } from '../store';
 import { descendants, duplicateLayers, findLayer, makeLayer, newTemplate, setProp, useDesigner } from './designerStore';
 import { useShallow } from 'zustand/react/shallow';
+import { PreviewCamera } from './Tracking';
 import { Inspector } from './Inspector';
 import { LockOverlay, TopPublish, useEditLock } from './Collab';
 import { Stage, StageZoom } from './Stage';
@@ -683,6 +684,7 @@ export const Designer = memo(function Designer({ builder: builderId }: { /** The
               topSlot,
             )}
           {!template?.builder && <FormatBar project={project} />}
+          {template && !template.builder && <PreviewCamera />}
           {template?.builder && <BuilderStageBar />}
           <div className="spacer" />
           {/* The Widget Builder has its Logic as a space of its own. */}

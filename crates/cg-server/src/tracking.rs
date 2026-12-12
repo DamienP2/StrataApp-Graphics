@@ -1,5 +1,6 @@
 //! Camera tracking received over the network: OpenTrackIO (SMPTE RIS
-//! OSVP), as the Sony FR7 sends it, in multicast or unicast.
+//! OSVP), as the Sony FR7 sends it, in multicast or unicast, and FreeD
+//! (type D1, `crate::freed`), as the BRC-AM7 and the FR7 send it.
 //!
 //! A packet is a 16-byte header, then a segment of the payload: "OTrk",
 //! a reserved byte, the encoding (1 JSON, 2 CBOR), a sequence number (u16),
@@ -8,15 +9,19 @@
 //! the segment; big-endian. A camera sends to 239.135.1.<source number>,
 //! port 55555, by default.
 //!
-//! Each tracking input (an input of kind `tracking`) has a receiving
-//! thread. Its samples are kept for two seconds, stamped on a steady clock
+//! One thread listens on each port a tracking input (an input of kind
+//! `tracking`) uses, and passes each packet to the cameras it is for (by
+//! protocol, source or camera number, and address when set). While the
+//! Cameras page looks for tracking systems, the default ports are listened
+//! on too (and the first OpenTrackIO groups joined): what is heard there is
+//! listed (`Tracking::discover`). A camera's samples are kept for two seconds, stamped on a steady clock
 //! locked to their arrivals (the network delivers them unevenly). A frame
 //! takes where the camera looked `delay` frames before the frame is shown,
 //! to meet the video it is keyed over: between the two samples around that
 //! time, or on from the last at the same pace for a few samples.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -24,7 +29,8 @@ use std::time::{Duration, Instant, SystemTime};
 use cg_core::tracking::{mix, CameraSample, Distortion};
 use serde_json::Value as Json;
 
-use crate::inputs::{InputConfig, InputKind, InputStatus};
+use crate::freed;
+use crate::inputs::{InputConfig, InputKind, InputStatus, Protocol};
 
 /// The port OpenTrackIO sends to by default.
 pub const PORT: u16 = 55555;
@@ -112,30 +118,55 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The tracking inputs that run.
+/// The tracking inputs that run, and the ports listened on.
 pub struct Tracking {
+    inner: Arc<Inner>,
+}
+
+/// What the listening threads share with the server.
+struct Inner {
     running: Mutex<HashMap<String, Receiver>>,
+    /// One thread a port: every camera sending to it, every system heard there.
+    listeners: Mutex<HashMap<u16, Listener>>,
     shown: tokio::sync::watch::Sender<Shown>,
+    /// The tracking systems heard: their protocol, address, port and number.
+    heard: Mutex<HashMap<(Protocol, Ipv4Addr, u16, u8), Heard>>,
+    /// Looked for until then (the Cameras page is open).
+    discover_until: Mutex<Option<Instant>>,
+    /// The network card of the Tracking role (multicast joined on it).
+    iface: Mutex<Option<Ipv4Addr>>,
+}
+
+struct Listener {
+    stop: Arc<AtomicBool>,
+    iface: Option<Ipv4Addr>,
 }
 
 impl Default for Tracking {
     fn default() -> Self {
         Self {
-            running: Default::default(),
-            shown: tokio::sync::watch::channel(Shown::default()).0,
+            inner: Arc::new(Inner {
+                running: Default::default(),
+                listeners: Default::default(),
+                shown: tokio::sync::watch::channel(Shown::default()).0,
+                heard: Default::default(),
+                discover_until: Default::default(),
+                iface: Default::default(),
+            }),
         }
     }
 }
 
 struct Receiver {
     config: InputConfig,
-    iface: Option<Ipv4Addr>,
     cam: Arc<Cam>,
 }
 
-/// One camera: what its thread received.
+/// One camera: what was received from it.
 struct Cam {
     id: String,
+    /// Its settings (what it is told apart by, its optics, its delays).
+    config: InputConfig,
     /// Frames late (at the camera's rate).
     delay: u32,
     /// Late on top of that, µs: the camera delayed at the mixer while its
@@ -146,18 +177,69 @@ struct Cam {
     lead: AtomicU64,
     /// The time between two samples as they come, s (the middle of the last ones).
     seen: Mutex<Option<f64>>,
-    source: u8,
-    stop: AtomicBool,
     samples: Mutex<VecDeque<(Instant, CameraSample)>>,
+    /// How the samples come: stamped evenly, their gaps.
+    pace: Mutex<Pace>,
     /// Samples a second, as the camera says.
     rate: Mutex<Option<f64>>,
     received: AtomicU64,
     message: Mutex<String>,
     /// The sensor's width, sent from time to time (the static block).
     sensor: Mutex<f64>,
+    /// FreeD: the zoom as the lens counts it (the calibration).
+    raw_zoom: Mutex<Option<u32>>,
+}
+
+/// The arrivals of a camera's samples.
+#[derive(Default)]
+struct Pace {
+    steady: Steady,
+    came: Option<Instant>,
+    gaps: VecDeque<f64>,
+}
+
+impl Pace {
+    /// A sample came `now`: the middle of the last gaps, once enough came.
+    fn came(&mut self, now: Instant) -> Option<f64> {
+        let mut seen = None;
+        if let Some(c) = self.came {
+            let gap = (now - c).as_secs_f64();
+            if (0.004..0.25).contains(&gap) {
+                self.gaps.push_back(gap);
+                if self.gaps.len() > 64 {
+                    self.gaps.pop_front();
+                }
+                if self.gaps.len() >= 10 {
+                    let mut g: Vec<f64> = self.gaps.iter().copied().collect();
+                    g.sort_by(f64::total_cmp);
+                    seen = Some(g[g.len() / 2]);
+                }
+            }
+        }
+        self.came = Some(now);
+        seen
+    }
 }
 
 impl Cam {
+    fn new(c: &InputConfig) -> Self {
+        Self {
+            id: c.id.clone(),
+            config: c.clone(),
+            delay: c.delay,
+            extra: AtomicU64::new(0),
+            lead: AtomicU64::new(0),
+            seen: Mutex::new(None),
+            samples: Default::default(),
+            pace: Default::default(),
+            rate: Default::default(),
+            received: AtomicU64::new(0),
+            message: Mutex::new("Waiting for the camera…".into()),
+            sensor: Mutex::new(0.0),
+            raw_zoom: Mutex::new(None),
+        }
+    }
+
     fn say(&self, m: impl Into<String>) {
         *lock(&self.message) = m.into();
     }
@@ -186,6 +268,10 @@ impl Cam {
     /// ahead of their time find its samples there (with a quarter of a
     /// frame to spare).
     fn mixer(&self) -> u32 {
+        // As set at the mixer.
+        if let Some(m) = self.config.mixer {
+            return m;
+        }
         let period = self.period();
         let people = (self.extra.load(Ordering::Relaxed) as f64 / 1e6 / period).round() as u32;
         let lead = self.lead.load(Ordering::Relaxed) as f64 / 1e6;
@@ -251,6 +337,79 @@ impl Cam {
             })
             .collect()
     }
+
+    /// A sample received: kept, stamped evenly, sent to the clients.
+    fn take(&self, mut s: CameraSample, rate: Option<f64>, shown: &tokio::sync::watch::Sender<Shown>) {
+        // The input's settings: a sensor mode the camera does not say, the
+        // optical centre when it does not send it.
+        if self.config.sensor > 0.0 {
+            s.sensor = self.config.sensor;
+        }
+        if !s.pupil_sent {
+            s.pupil = self.config.pupil;
+        }
+        if let Some(r) = rate {
+            *lock(&self.rate) = Some(r);
+        }
+        let now = Instant::now();
+        let at = {
+            let mut pace = lock(&self.pace);
+            if let Some(seen) = pace.came(now) {
+                *lock(&self.seen) = Some(seen);
+            }
+            pace.steady.stamp(now, self.period())
+        };
+        {
+            let mut kept = lock(&self.samples);
+            kept.push_back((at, s));
+            while kept
+                .front()
+                .is_some_and(|(t, _)| now.saturating_duration_since(*t) > KEPT)
+            {
+                kept.pop_front();
+            }
+        }
+        if self.received.fetch_add(1, Ordering::Relaxed) == 0 {
+            self.say("Receiving");
+        }
+        // To the clients: each sample, with the ones before it.
+        let sent = self.sent();
+        shown.send_modify(|m| {
+            Arc::make_mut(m).insert(self.id.clone(), sent);
+        });
+    }
+
+    /// An OpenTrackIO sample.
+    fn take_otrk(&self, v: &Json, shown: &tokio::sync::watch::Sender<Shown>) {
+        if let Some(w) = sensor_of(v) {
+            *lock(&self.sensor) = w;
+        }
+        let Some(mut s) = sample_of(v) else {
+            return;
+        };
+        if s.sensor == 0.0 {
+            s.sensor = *lock(&self.sensor);
+        }
+        s.sensor_sent = s.sensor > 0.0;
+        self.take(s, rate_of(v), shown);
+    }
+
+    /// A FreeD message.
+    fn take_freed(&self, d: &freed::D1, shown: &tokio::sync::watch::Sender<Shown>) {
+        *lock(&self.raw_zoom) = Some(d.zoom);
+        let mut s = freed::sample(d, &self.config.zoom);
+        s.sensor = freed::SENSOR_MM;
+        self.take(s, None, shown);
+    }
+}
+
+/// The port a tracking input listens on.
+fn port_of(c: &InputConfig) -> u16 {
+    if c.port == 0 {
+        c.protocol.port()
+    } else {
+        c.port
+    }
 }
 
 /// The same reception: what is received, how (its picture and how its
@@ -264,70 +423,311 @@ fn same_reception(a: &InputConfig, b: &InputConfig) -> bool {
     plain(a) == plain(b)
 }
 
+/// The ports listened on while tracking systems are looked for.
+const DISCOVER_PORTS: [u16; 2] = [PORT, freed::PORT];
+/// The OpenTrackIO groups joined while they are looked for (source numbers 1 to this).
+const DISCOVER_GROUPS: u8 = 8;
+/// Groups a socket joins at most (Linux's `igmp_max_memberships`).
+const MOST_GROUPS: usize = 20;
+/// Looked for this long after the page last asked.
+const DISCOVERING: Duration = Duration::from_secs(30);
+/// A system not heard for this long is forgotten.
+const FORGOTTEN: Duration = Duration::from_secs(30);
+
+/// A tracking system heard on the network.
+struct Heard {
+    name: Option<String>,
+    last: Instant,
+    /// Seconds between two of its samples (smoothed; 0 before two came).
+    period: f64,
+}
+
+/// `GET /api/tracking/discover`: a tracking system heard on the network.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Found {
+    pub id: String,
+    pub protocol: Protocol,
+    /// The address it sends from.
+    pub address: String,
+    pub port: u16,
+    /// OpenTrackIO's source number, FreeD's camera number.
+    pub source: u8,
+    /// Its name, when it says it (OpenTrackIO's static block).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Samples a second.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hz: Option<f64>,
+    /// Heard in the last two seconds.
+    pub live: bool,
+}
+
+impl Inner {
+    fn discovering(&self) -> bool {
+        lock(&self.discover_until).is_some_and(|t| Instant::now() < t)
+    }
+
+    /// A thread listens on `port`.
+    fn needs(&self, port: u16) -> bool {
+        (self.discovering() && DISCOVER_PORTS.contains(&port))
+            || lock(&self.running).values().any(|r| port_of(&r.config) == port)
+    }
+
+    /// The OpenTrackIO groups joined on `port`: the cameras' (multicast),
+    /// then those looked in.
+    fn groups(&self, port: u16) -> BTreeSet<u8> {
+        let mut out: BTreeSet<u8> = lock(&self.running)
+            .values()
+            .map(|r| &r.config)
+            .filter(|c| c.protocol == Protocol::OpenTrackIO && c.multicast && c.source > 0 && port_of(c) == port)
+            .map(|c| c.source)
+            .collect();
+        if port == PORT && self.discovering() {
+            for n in 1..=DISCOVER_GROUPS {
+                if out.len() >= MOST_GROUPS {
+                    break;
+                }
+                out.insert(n);
+            }
+        }
+        out.into_iter().take(MOST_GROUPS).collect()
+    }
+
+    /// Something to say to the cameras listening on `port`.
+    fn say_on(&self, port: u16, m: &str) {
+        for r in lock(&self.running).values() {
+            if port_of(&r.config) == port {
+                r.cam.say(m);
+            }
+        }
+    }
+
+    /// The cameras the packet of `from` is for.
+    fn cams_for(&self, protocol: Protocol, port: u16, from: Ipv4Addr, source: Option<u8>) -> Vec<Arc<Cam>> {
+        lock(&self.running)
+            .values()
+            .filter(|r| {
+                let c = &r.config;
+                c.protocol == protocol
+                    && port_of(c) == port
+                    && (c.from.is_empty() || c.from.parse::<Ipv4Addr>().is_ok_and(|a| a == from))
+                    && source.is_none_or(|n| n == c.source)
+            })
+            .map(|r| r.cam.clone())
+            .collect()
+    }
+
+    fn hear(&self, key: (Protocol, Ipv4Addr, u16, u8), name: Option<String>) {
+        let now = Instant::now();
+        let mut heard = lock(&self.heard);
+        if heard.len() > 256 && !heard.contains_key(&key) {
+            heard.retain(|_, h| h.last.elapsed() < FORGOTTEN);
+        }
+        let h = heard.entry(key).or_insert(Heard {
+            name: None,
+            last: now,
+            period: 0.0,
+        });
+        let gap = (now - h.last).as_secs_f64();
+        if (0.004..0.25).contains(&gap) {
+            h.period = if h.period > 0.0 { h.period * 0.9 + gap * 0.1 } else { gap };
+        }
+        h.last = now;
+        // Its name comes with the static block, from time to time.
+        if name.is_some() {
+            h.name = name;
+        }
+    }
+
+    /// A packet received on `port` from `from`.
+    fn packet(&self, port: u16, from: SocketAddr, p: &[u8], parts: &mut HashMap<SocketAddr, Segments>) {
+        let IpAddr::V4(ip) = from.ip() else {
+            return;
+        };
+        if let Some(d) = freed::decode(p) {
+            self.hear((Protocol::FreeD, ip, port, d.camera), None);
+            for cam in self.cams_for(Protocol::FreeD, port, ip, Some(d.camera)) {
+                cam.take_freed(&d, &self.shown);
+            }
+            return;
+        }
+        // Each sender's segments apart.
+        if parts.len() > 64 && !parts.contains_key(&from) {
+            parts.clear();
+        }
+        let Some((encoding, payload)) = parts.entry(from).or_default().push(p) else {
+            return;
+        };
+        let value = match encoding {
+            1 => serde_json::from_slice(&payload).map_err(|e| e.to_string()),
+            2 => cbor(&payload),
+            e => Err(format!("unknown encoding {e}")),
+        };
+        let v = match value {
+            Ok(v) => v,
+            Err(e) => {
+                for cam in self.cams_for(Protocol::OpenTrackIO, port, ip, None) {
+                    cam.say(format!("Unreadable sample: {e}"));
+                }
+                return;
+            }
+        };
+        // Another camera in the same group or on the same port: not this one's.
+        let source = v
+            .get("sourceNumber")
+            .and_then(Json::as_u64)
+            .and_then(|n| u8::try_from(n).ok());
+        self.hear((Protocol::OpenTrackIO, ip, port, source.unwrap_or(0)), name_of(&v));
+        for cam in self.cams_for(Protocol::OpenTrackIO, port, ip, source) {
+            cam.take_otrk(&v, &self.shown);
+        }
+    }
+}
+
+/// The thread listening on `port`, while a camera or the discovery needs it.
+fn listen(inner: Arc<Inner>, port: u16, iface: Option<Ipv4Addr>, stop: Arc<AtomicBool>) {
+    let sock = match open(port) {
+        Ok(s) => s,
+        Err(e) => {
+            inner.say_on(port, &format!("Cannot listen: {e}"));
+            stop.store(true, Ordering::Relaxed);
+            return;
+        }
+    };
+    let on = iface.unwrap_or(Ipv4Addr::UNSPECIFIED);
+    let mut joined: BTreeSet<u8> = BTreeSet::new();
+    let mut parts: HashMap<SocketAddr, Segments> = HashMap::new();
+    let mut checked: Option<Instant> = None;
+    let mut buf = vec![0u8; 65_536];
+    while !stop.load(Ordering::Relaxed) {
+        if checked.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) {
+            checked = Some(Instant::now());
+            {
+                // Decided with the listeners held: a camera added meanwhile finds this thread gone.
+                let _held = lock(&inner.listeners);
+                if !inner.needs(port) {
+                    stop.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+            let wanted = inner.groups(port);
+            for g in joined.difference(&wanted).copied().collect::<Vec<_>>() {
+                let _ = sock.leave_multicast_v4(&group(g), &on);
+                joined.remove(&g);
+            }
+            for g in wanted.difference(&joined).copied().collect::<Vec<_>>() {
+                match sock.join_multicast_v4(&group(g), &on) {
+                    Ok(()) => {
+                        joined.insert(g);
+                    }
+                    Err(e) => tracing::debug!("tracking: cannot join {}: {e}", group(g)),
+                }
+            }
+        }
+        match sock.recv_from(&mut buf) {
+            Ok((n, from)) => inner.packet(port, from, &buf[..n], &mut parts),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(e) => {
+                inner.say_on(port, &format!("Cannot receive: {e}"));
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+}
+
 impl Tracking {
     /// Runs the tracking inputs: new and changed ones start, removed ones stop.
     /// `iface`: the network card of the Tracking role (multicast joined on it).
     pub fn apply(&self, inputs: &[InputConfig], iface: Option<Ipv4Addr>) {
+        *lock(&self.inner.iface) = iface;
         let configs: Vec<&InputConfig> = inputs
             .iter()
             .filter(|c| c.enabled && c.kind == InputKind::Tracking && !c.id.is_empty())
             .collect();
-        let mut running = lock(&self.running);
-        running.retain(|id, r| {
-            let keep = configs
-                .iter()
-                .any(|c| &c.id == id && same_reception(c, &r.config) && r.iface == iface);
+        {
+            let mut running = lock(&self.inner.running);
+            running.retain(|id, r| configs.iter().any(|c| &c.id == id && same_reception(c, &r.config)));
+            for c in configs {
+                running.entry(c.id.clone()).or_insert_with(|| Receiver {
+                    config: c.clone(),
+                    cam: Arc::new(Cam::new(c)),
+                });
+            }
+            // The cameras no longer received are no longer shown.
+            let ids: Vec<String> = running.keys().cloned().collect();
+            self.inner.shown.send_if_modified(|m| {
+                let before = m.len();
+                Arc::make_mut(m).retain(|id, _| ids.contains(id));
+                m.len() != before
+            });
+        }
+        self.listen();
+    }
+
+    /// The threads of the ports needed started (again when the card changed), the others stopped.
+    fn listen(&self) {
+        let iface = *lock(&self.inner.iface);
+        let mut listeners = lock(&self.inner.listeners);
+        let mut ports: BTreeSet<u16> = lock(&self.inner.running).values().map(|r| port_of(&r.config)).collect();
+        if self.inner.discovering() {
+            ports.extend(DISCOVER_PORTS);
+        }
+        listeners.retain(|port, l| {
+            let keep = !l.stop.load(Ordering::Relaxed) && l.iface == iface && ports.contains(port);
             if !keep {
-                r.cam.stop.store(true, Ordering::Relaxed);
+                l.stop.store(true, Ordering::Relaxed);
             }
             keep
         });
-        for c in configs {
-            if running.contains_key(&c.id) {
+        for port in ports {
+            if listeners.contains_key(&port) {
                 continue;
             }
-            let cam = Arc::new(Cam {
-                id: c.id.clone(),
-                delay: c.delay,
-                extra: AtomicU64::new(0),
-                lead: AtomicU64::new(0),
-                seen: Mutex::new(None),
-                source: c.source,
-                stop: AtomicBool::new(false),
-                samples: Default::default(),
-                rate: Default::default(),
-                received: AtomicU64::new(0),
-                message: Mutex::new("Starting…".into()),
-                sensor: Mutex::new(0.0),
-            });
-            let (config, shown, thread_cam) = (c.clone(), self.shown.clone(), cam.clone());
+            let stop = Arc::new(AtomicBool::new(false));
+            let (inner, s) = (self.inner.clone(), stop.clone());
             let spawned = std::thread::Builder::new()
-                .name(format!("cg-tracking-{}", c.id))
-                .spawn(move || receive(&thread_cam, &config, iface, &shown));
+                .name(format!("cg-tracking-{port}"))
+                .spawn(move || listen(inner, port, iface, s));
             if let Err(e) = spawned {
-                cam.say(format!("cannot start: {e}"));
+                self.inner.say_on(port, &format!("cannot start: {e}"));
+                continue;
             }
-            running.insert(
-                c.id.clone(),
-                Receiver {
-                    config: c.clone(),
-                    iface,
-                    cam,
-                },
-            );
+            listeners.insert(port, Listener { stop, iface });
         }
-        // The cameras no longer received are no longer shown.
-        let ids: Vec<String> = running.keys().cloned().collect();
-        self.shown.send_if_modified(|m| {
-            let before = m.len();
-            Arc::make_mut(m).retain(|id, _| ids.contains(id));
-            m.len() != before
-        });
+    }
+
+    /// The tracking systems heard on the network (OpenTrackIO, FreeD),
+    /// looked for a while from now on.
+    pub fn discover(&self) -> Vec<Found> {
+        *lock(&self.inner.discover_until) = Some(Instant::now() + DISCOVERING);
+        self.listen();
+        let mut heard = lock(&self.inner.heard);
+        heard.retain(|_, h| h.last.elapsed() < FORGOTTEN);
+        let mut out: Vec<Found> = heard
+            .iter()
+            .map(|((protocol, ip, port, source), h)| Found {
+                id: format!("{}:{ip}:{port}:{source}", if *protocol == Protocol::FreeD { "freed" } else { "otrk" }),
+                protocol: *protocol,
+                address: ip.to_string(),
+                port: *port,
+                source: *source,
+                name: h.name.clone(),
+                hz: (h.period > 0.0).then(|| (1.0 / h.period * 100.0).round() / 100.0),
+                live: h.last.elapsed() < Duration::from_secs(2),
+            })
+            .collect();
+        out.sort_by(|a, b| (a.protocol as u8, &a.address, a.source).cmp(&(b.protocol as u8, &b.address, b.source)));
+        out
     }
 
     /// Camera `id` is late `late` more (its picture delayed at the mixer).
     pub fn set_extra(&self, id: &str, late: Duration) {
-        if let Some(r) = lock(&self.running).get(id) {
+        if let Some(r) = lock(&self.inner.running).get(id) {
             r.cam
                 .extra
                 .store(late.as_micros() as u64, Ordering::Relaxed);
@@ -337,37 +737,43 @@ impl Tracking {
     /// Where camera `id` looks for graphics shown now (late by its delay).
     #[cfg(test)]
     pub fn sample(&self, id: &str) -> Option<CameraSample> {
-        lock(&self.running).get(id)?.cam.at(Instant::now())
+        lock(&self.inner.running).get(id)?.cam.at(Instant::now())
     }
 
     /// Where camera `id` looked when its picture coming at `t` was taken
     /// (none while it sends nothing).
     pub fn filmed(&self, id: &str, t: Instant) -> Option<CameraSample> {
-        let cam = lock(&self.running).get(id)?.cam.clone();
+        let cam = lock(&self.inner.running).get(id)?.cam.clone();
         cam.live().then(|| cam.filmed(t)).flatten()
     }
 
-    /// The cameras the templates of a project follow, for a frame shown at `shown`.
+    /// The cameras a channel's graphics follow, for a frame shown at
+    /// `shown`: the channel's (`camera`), else the ones the templates of
+    /// older versions chose (`Template::camera`).
     pub fn for_project(
         &self,
         p: &cg_core::Project,
+        camera: Option<&str>,
         shown: SystemTime,
     ) -> BTreeMap<String, CameraSample> {
         let at = instant_of(shown);
         let lead = shown
             .duration_since(SystemTime::now())
             .map_or(0, |d| d.as_micros() as u64);
-        let running = lock(&self.running);
+        let running = lock(&self.inner.running);
         let mut out = BTreeMap::new();
-        for t in &p.templates {
-            if let Some(id) = &t.camera {
-                if !out.contains_key(id) {
-                    if let Some(r) = running.get(id) {
-                        r.cam.lead.fetch_max(lead, Ordering::Relaxed);
-                    }
-                    if let Some(s) = running.get(id).and_then(|r| r.cam.at(at)) {
-                        out.insert(id.clone(), s);
-                    }
+        let ids: Vec<&str> = match camera {
+            Some(c) => vec![c],
+            None => p.templates.iter().filter_map(|t| t.camera.as_deref()).collect(),
+        };
+        for id in ids {
+            if out.contains_key(id) {
+                continue;
+            }
+            if let Some(r) = running.get(id) {
+                r.cam.lead.fetch_max(lead, Ordering::Relaxed);
+                if let Some(s) = r.cam.at(at) {
+                    out.insert(id.to_string(), s);
                 }
             }
         }
@@ -376,12 +782,12 @@ impl Tracking {
 
     /// Every camera as it is shown, for the clients (the HTML5 outputs, the Designer).
     pub fn watch(&self) -> tokio::sync::watch::Receiver<Shown> {
-        self.shown.subscribe()
+        self.inner.shown.subscribe()
     }
 
     /// The running cameras' latest samples (late by their delay), by input.
     pub fn latest(&self) -> Vec<(String, CameraSample)> {
-        lock(&self.running)
+        lock(&self.inner.running)
             .iter()
             .filter(|(_, r)| r.cam.live())
             .filter_map(|(id, r)| r.cam.at(Instant::now()).map(|s| (id.clone(), s)))
@@ -389,7 +795,7 @@ impl Tracking {
     }
 
     pub fn status(&self) -> Vec<InputStatus> {
-        lock(&self.running)
+        lock(&self.inner.running)
             .values()
             .map(|r| InputStatus {
                 id: r.cam.id.clone(),
@@ -398,14 +804,15 @@ impl Tracking {
                 frames: r.cam.received.load(Ordering::Relaxed),
                 fps: r.cam.live().then(|| 1.0 / r.cam.period()),
                 mixer_delay: Some(r.cam.mixer()),
+                raw_zoom: *lock(&r.cam.raw_zoom),
                 ..Default::default()
             })
             .collect()
     }
 
     pub fn stop(&self) {
-        for r in lock(&self.running).values() {
-            r.cam.stop.store(true, Ordering::Relaxed);
+        for l in lock(&self.inner.listeners).values() {
+            l.stop.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -421,136 +828,16 @@ pub fn group(source: u8) -> Ipv4Addr {
     Ipv4Addr::new(239, 135, 1, source)
 }
 
-fn open(c: &InputConfig, iface: Option<Ipv4Addr>) -> std::io::Result<UdpSocket> {
+fn open(port: u16) -> std::io::Result<UdpSocket> {
     use socket2::{Domain, Protocol, Socket, Type};
-    let port = if c.port == 0 { PORT } else { c.port };
     let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-    // Several cameras on the same port, each in its group.
+    // A thread started again on the port while the last one ends.
     s.set_reuse_address(true)?;
     #[cfg(unix)]
     s.set_reuse_port(true)?;
     s.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
-    if c.multicast {
-        s.join_multicast_v4(&group(c.source), &iface.unwrap_or(Ipv4Addr::UNSPECIFIED))?;
-    }
     s.set_read_timeout(Some(Duration::from_millis(200)))?;
     Ok(s.into())
-}
-
-/// The receiving thread of a camera.
-fn receive(
-    cam: &Cam,
-    c: &InputConfig,
-    iface: Option<Ipv4Addr>,
-    shown: &tokio::sync::watch::Sender<Shown>,
-) {
-    let sock = match open(c, iface) {
-        Ok(s) => s,
-        Err(e) => {
-            cam.say(format!("Cannot listen: {e}"));
-            return;
-        }
-    };
-    cam.say("Waiting for the camera…");
-    let mut buf = vec![0u8; 65_536];
-    let mut parts = Segments::default();
-    let mut steady = Steady::default();
-    let mut came: Option<Instant> = None;
-    let mut gaps: VecDeque<f64> = VecDeque::new();
-    while !cam.stop.load(Ordering::Relaxed) {
-        match sock.recv(&mut buf) {
-            Ok(n) => {
-                let Some((encoding, payload)) = parts.push(&buf[..n]) else {
-                    continue;
-                };
-                let value = match encoding {
-                    1 => serde_json::from_slice(&payload).map_err(|e| e.to_string()),
-                    2 => cbor(&payload),
-                    e => Err(format!("unknown encoding {e}")),
-                };
-                let v = match value {
-                    Ok(v) => v,
-                    Err(e) => {
-                        cam.say(format!("Unreadable sample: {e}"));
-                        continue;
-                    }
-                };
-                // Another camera in the same group or on the same port.
-                if v.get("sourceNumber")
-                    .and_then(Json::as_u64)
-                    .is_some_and(|n| n != u64::from(cam.source))
-                {
-                    continue;
-                }
-                if let Some(w) = sensor_of(&v) {
-                    *lock(&cam.sensor) = w;
-                }
-                let Some(mut s) = sample_of(&v) else {
-                    continue;
-                };
-                if s.sensor == 0.0 {
-                    s.sensor = *lock(&cam.sensor);
-                }
-                s.sensor_sent = s.sensor > 0.0;
-                // The input's settings: a sensor mode the camera does not
-                // say, the optical centre when it does not send it.
-                if c.sensor > 0.0 {
-                    s.sensor = c.sensor;
-                }
-                if !s.pupil_sent {
-                    s.pupil = c.pupil;
-                }
-                if let Some(r) = rate_of(&v) {
-                    *lock(&cam.rate) = Some(r);
-                }
-                let now = Instant::now();
-                // The pace they come at.
-                if let Some(c) = came {
-                    let gap = (now - c).as_secs_f64();
-                    if (0.004..0.25).contains(&gap) {
-                        gaps.push_back(gap);
-                        if gaps.len() > 64 {
-                            gaps.pop_front();
-                        }
-                        if gaps.len() >= 10 {
-                            let mut g: Vec<f64> = gaps.iter().copied().collect();
-                            g.sort_by(f64::total_cmp);
-                            *lock(&cam.seen) = Some(g[g.len() / 2]);
-                        }
-                    }
-                }
-                came = Some(now);
-                let at = steady.stamp(now, cam.period());
-                {
-                    let mut kept = lock(&cam.samples);
-                    kept.push_back((at, s));
-                    while kept
-                        .front()
-                        .is_some_and(|(t, _)| now.saturating_duration_since(*t) > KEPT)
-                    {
-                        kept.pop_front();
-                    }
-                }
-                if cam.received.fetch_add(1, Ordering::Relaxed) == 0 {
-                    cam.say("Receiving");
-                }
-                // To the clients: each sample, with the ones before it.
-                let sent = cam.sent();
-                shown.send_modify(|m| {
-                    Arc::make_mut(m).insert(cam.id.clone(), sent);
-                });
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
-            Err(e) => {
-                cam.say(format!("Cannot receive: {e}"));
-                std::thread::sleep(Duration::from_secs(1));
-            }
-        }
-    }
 }
 
 // ------------------------------------------------------------- packets --
@@ -834,6 +1121,27 @@ fn sensor_of(v: &Json) -> Option<f64> {
     f(v, &s).or_else(|| f(v, &s[1..])).filter(|w| *w > 0.0)
 }
 
+/// The name a sample's static block gives: the camera's label, else its
+/// make and model, else the tracker's.
+fn name_of(v: &Json) -> Option<String> {
+    let st = v.get("static")?;
+    let text = |path: &[&str]| {
+        path.iter()
+            .try_fold(st, |v, k| v.get(k))
+            .and_then(Json::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let pair = |who: &str| {
+        let both: Vec<&str> = [text(&[who, "make"]), text(&[who, "model"])].into_iter().flatten().collect();
+        (!both.is_empty()).then(|| both.join(" "))
+    };
+    text(&["camera", "label"])
+        .map(str::to_string)
+        .or_else(|| pair("camera"))
+        .or_else(|| pair("tracker"))
+}
+
 fn rate_of(v: &Json) -> Option<f64> {
     let num = f(v, &["timing", "sampleRate", "num"])?;
     let den = f(v, &["timing", "sampleRate", "denom"]).unwrap_or(1.0);
@@ -876,6 +1184,22 @@ pub async fn to_data(shared: crate::state::Shared) {
             }
         }
     }
+}
+
+/// `GET /api/tracking/discover`: the tracking systems heard on the network
+/// (looked for 30 s from each call: the page asks again meanwhile).
+pub async fn discover(
+    axum::extract::State(s): axum::extract::State<crate::state::Shared>,
+    crate::auth::CurrentUser(me): crate::auth::CurrentUser,
+) -> Result<axum::Json<Vec<Found>>, axum::http::StatusCode> {
+    if !me.is_admin() {
+        return Err(axum::http::StatusCode::FORBIDDEN);
+    }
+    let t = s.tracking.clone();
+    tokio::task::spawn_blocking(move || t.discover())
+        .await
+        .map(axum::Json)
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 #[cfg(test)]
@@ -994,20 +1318,13 @@ mod tests {
     }
 
     fn cam(delay: u32) -> Cam {
-        Cam {
+        let c = Cam::new(&InputConfig {
             id: "c".into(),
             delay,
-            extra: AtomicU64::new(0),
-            lead: AtomicU64::new(0),
-            seen: Mutex::new(None),
-            source: 1,
-            stop: AtomicBool::new(false),
-            samples: Default::default(),
-            rate: Mutex::new(Some(50.0)),
-            received: AtomicU64::new(0),
-            message: Default::default(),
-            sensor: Mutex::new(0.0),
-        }
+            ..serde_json::from_str(r#"{"name":"c"}"#).unwrap()
+        });
+        *lock(&c.rate) = Some(50.0);
+        c
     }
 
     fn pan(p: f64) -> CameraSample {
@@ -1141,5 +1458,128 @@ mod tests {
         t.apply(&[], None);
         assert!(t.sample("fr7").is_none());
         assert!(t.watch().borrow().is_empty());
+    }
+
+    /// A free port on this machine.
+    fn free_port() -> u16 {
+        let s = UdpSocket::bind("127.0.0.1:0").unwrap();
+        s.local_addr().unwrap().port()
+    }
+
+    #[test]
+    fn a_freed_camera_is_received_by_its_number_and_address() {
+        let port = free_port();
+        let t = Tracking::default();
+        let input = |id: &str, source: u8, from: &str| InputConfig {
+            id: id.into(),
+            kind: InputKind::Tracking,
+            protocol: Protocol::FreeD,
+            port,
+            multicast: false,
+            source,
+            from: from.into(),
+            ..serde_json::from_str(r#"{"name":"BRC"}"#).unwrap()
+        };
+        // Camera 1 from this machine; camera 1 from elsewhere (not this one's).
+        t.apply(&[input("am7", 1, "127.0.0.1"), input("away", 1, "10.9.9.9")], None);
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let d = |camera: u8, pan: f64| freed::D1 {
+            camera,
+            pan,
+            tilt: -4.0,
+            roll: 0.0,
+            x: 0.0,
+            y: 0.0,
+            z: 1.2,
+            zoom: 0,
+            focus: 0,
+        };
+        for _ in 0..100 {
+            tx.send_to(&freed::encode(&d(2, 50.0)), ("127.0.0.1", port)).unwrap();
+            tx.send_to(&freed::encode(&d(1, 20.0)), ("127.0.0.1", port)).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            if t.sample("am7").is_some() {
+                break;
+            }
+        }
+        let s = t.sample("am7").expect("a sample");
+        // FreeD pans the other way.
+        assert_eq!((s.pan, s.tilt, s.z), (-20.0, -4.0, 1.2));
+        assert!((s.focal - crate::inputs::Zoom::default().wide_mm).abs() < 1e-9);
+        assert!(t.sample("away").is_none());
+        let st = t.status();
+        assert_eq!(st.iter().find(|x| x.id == "am7").and_then(|x| x.raw_zoom), Some(0));
+        t.apply(&[], None);
+    }
+
+    #[test]
+    fn what_is_heard_is_listed() {
+        let port = free_port();
+        let t = Tracking::default();
+        // A camera listening keeps the port open; the others heard there are listed.
+        let input = InputConfig {
+            id: "fr7".into(),
+            kind: InputKind::Tracking,
+            port,
+            multicast: false,
+            source: 1,
+            ..serde_json::from_str(r#"{"name":"FR7"}"#).unwrap()
+        };
+        t.apply(std::slice::from_ref(&input), None);
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let named = SAMPLE.replace(
+            r#""static":{"camera":{"#,
+            r#""static":{"camera":{"label":"Plateau A","#,
+        );
+        let freed2 = freed::encode(&freed::D1 {
+            camera: 2,
+            pan: 0.0,
+            tilt: 0.0,
+            roll: 0.0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            zoom: 0,
+            focus: 0,
+        });
+        let mut found = Vec::new();
+        for _ in 0..100 {
+            tx.send_to(&packet(1, named.as_bytes()), ("127.0.0.1", port)).unwrap();
+            tx.send_to(&freed2, ("127.0.0.1", port)).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            found = t.discover().into_iter().filter(|f| f.port == port).collect();
+            if found.len() == 2 && found.iter().all(|f| f.hz.is_some()) {
+                break;
+            }
+        }
+        assert_eq!(found.len(), 2, "{found:?}");
+        let o = found.iter().find(|f| f.protocol == Protocol::OpenTrackIO).unwrap();
+        assert_eq!((o.address.as_str(), o.source, o.name.as_deref()), ("127.0.0.1", 1, Some("Plateau A")));
+        assert!(o.live);
+        let f = found.iter().find(|f| f.protocol == Protocol::FreeD).unwrap();
+        assert_eq!((f.source, f.name.as_deref()), (2, None));
+        assert_eq!(f.id, format!("freed:127.0.0.1:{port}:2"));
+        t.apply(&[], None);
+    }
+
+    #[test]
+    fn a_name_is_read_from_the_static_block() {
+        let v = serde_json::json!({"static": {"camera": {"make": "Sony", "model": "ILME-FR7"}}});
+        assert_eq!(name_of(&v).as_deref(), Some("Sony ILME-FR7"));
+        let v = serde_json::json!({"static": {"camera": {"label": " A ", "make": "Sony"}}});
+        assert_eq!(name_of(&v).as_deref(), Some("A"));
+        let v = serde_json::json!({"static": {"tracker": {"make": "Mo-Sys", "model": "StarTracker"}}});
+        assert_eq!(name_of(&v).as_deref(), Some("Mo-Sys StarTracker"));
+        assert_eq!(name_of(&serde_json::json!({"static": {"camera": {"make": ""}}})), None);
+        assert_eq!(name_of(&serde_json::json!({"sourceNumber": 1})), None);
+    }
+
+    #[test]
+    fn the_mixer_delay_set_there_is_kept() {
+        let mut c = cam(0);
+        c.lead.store(40_000, Ordering::Relaxed);
+        assert_eq!(c.mixer(), 3);
+        c.config.mixer = Some(5);
+        assert_eq!(c.mixer(), 5);
     }
 }

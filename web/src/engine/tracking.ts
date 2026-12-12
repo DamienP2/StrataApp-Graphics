@@ -194,3 +194,45 @@ export function useTrackedCamera(layer: Layer): { cam: CameraSample; w: number; 
   const cam = stage!.sim ?? cameraAt(useCameras.getState().history[id!], now + offset - lagOf(id!));
   return cam ? { cam, w: stage!.w, h: stage!.h } : null;
 }
+
+/** Height of the optical centre above the floor when the camera does not send its position, m (mirror of cg_core::tracking::LENS_HEIGHT_M). */
+export const LENS_HEIGHT_M = 1.5;
+
+/** The optical centre's height above the floor, and the camera's rotation. */
+function overFloor(cam: CameraSample): { r: M3; centre: number[]; height: number } {
+  const r = rotation(cam.pan, cam.tilt, cam.roll);
+  const centre = apply3(r, [0, cam.pupil ?? 0, 0]);
+  return { r, centre, height: ((cam.z ?? 0) > 0.01 ? cam.z! : LENS_HEIGHT_M) + centre[2] };
+}
+
+/**
+ * How far from the optical centre the floor (Z = 0) is seen at the point
+ * (px, py) of a w × h picture, m: where the ray through it meets the floor,
+ * from the camera's pose; null above the horizon (mirror of
+ * cg_core::tracking::floor_distance).
+ */
+export function floorDistance(cam: CameraSample, w: number, h: number, px: number, py: number): number | null {
+  const f = focalPx(cam.focal, cam.sensor, w);
+  let [x, y] = [(px - w / 2) / f, (py - h / 2) / f];
+  if (cam.distortion) [x, y] = undistort(cam.distortion, x, y);
+  const local = [x, 1, -y];
+  const { r, height } = overFloor(cam);
+  const dir = apply3(r, local);
+  if (dir[2] >= -1e-9 || height <= 0) return null;
+  const d = (height / -dir[2]) * Math.hypot(...local);
+  return d <= 200 ? d : null;
+}
+
+/** Where the point of the floor `x`, `y` m from below the optical centre (world axes) is seen in a w × h picture; null behind the camera. */
+export function floorPoint(cam: CameraSample, w: number, h: number, x: number, y: number): [number, number] | null {
+  const { r, height } = overFloor(cam);
+  const d = back3(r, [x, y, -height]);
+  if (d[1] <= 1e-3) return null;
+  let [u, v] = [d[0] / d[1], -d[2] / d[1]];
+  if (cam.distortion) [u, v] = distort(cam.distortion, u, v);
+  const f = focalPx(cam.focal, cam.sensor, w);
+  return [f * u + w / 2, f * v + h / 2];
+}
+
+/** A top-level layer passes behind the people: said so, or fixed to the set behind them (older versions) (mirror of cg_core::Layer::is_behind). */
+export const isBehind = (l: Layer) => !l.parent && (!!l.behind || !!l.anchor?.behind);

@@ -156,6 +156,35 @@ fn sample(rgb: &[[f32; 3]], x: f32, y: f32) -> [f32; 3] {
     out
 }
 
+/// The empty set swept, cell by cell, for the page: the directions the
+/// views saw, pan across and tilt down.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cover {
+    pub cols: usize,
+    pub rows: usize,
+    /// The grid's edges, degrees: its left and right (pan: positive to the
+    /// left), its top and bottom (tilt).
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+    /// How much of each cell the views saw (0 to 1), row by row from the top.
+    pub cells: Vec<f32>,
+}
+
+/// Columns of the grid.
+const COVER_COLS: usize = 12;
+
+/// Half the field of view of a camera across and down, degrees.
+fn half_view(t: &Track) -> (f64, f64) {
+    let f = focal(t);
+    (
+        (0.5 / f).atan().to_degrees(),
+        (0.5 * PH as f64 / PW as f64 / f).atan().to_degrees(),
+    )
+}
+
 impl Plate {
     /// The views kept in `dir`.
     pub fn load(dir: PathBuf) -> Self {
@@ -234,6 +263,65 @@ impl Plate {
                 g.any_inside().then_some((v, g, sharp))
             })
             .collect()
+    }
+
+    /// Where the views were taken, as a grid around them (and around where
+    /// the camera looks now, `now`).
+    pub fn cover(&self, now: Option<&CameraSample>) -> Cover {
+        let seen: Vec<(Track, (f64, f64))> = self.views.iter().map(|v| (v.track, half_view(&v.track))).collect();
+        let here = now.map(track_of);
+        let mut span = seen.iter().chain(here.as_ref().map(|t| (*t, half_view(t))).iter()).fold(
+            None::<(f64, f64, f64, f64)>,
+            |acc, (t, (hx, hy))| {
+                let b = (t.pan - hx, t.pan + hx, t.tilt - hy, t.tilt + hy);
+                Some(acc.map_or(b, |a| (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3))))
+            },
+        )
+        .unwrap_or((-40.0, 40.0, -20.0, 10.0));
+        // A little around, on 5° steps; at least 60° across and 20° down.
+        let out = |lo: f64, hi: f64, least: f64| {
+            let (mut lo, mut hi) = (((lo - 5.0) / 5.0).floor() * 5.0, ((hi + 5.0) / 5.0).ceil() * 5.0);
+            if hi - lo < least {
+                let more = ((least - (hi - lo)) / 10.0).ceil() * 5.0;
+                lo -= more;
+                hi += more;
+            }
+            (lo, hi)
+        };
+        let (right, left) = out(span.0, span.1, 60.0);
+        let (bottom, top) = out(span.2, span.3, 20.0);
+        span = (right, left, bottom, top);
+        let cols = COVER_COLS;
+        let rows = ((cols as f64 * (top - bottom) / (left - right)).round() as usize).clamp(2, 6);
+        // Each cell: the share of its directions (4 × 4) a view saw.
+        const SUB: usize = 4;
+        let mut cells = Vec::with_capacity(cols * rows);
+        for r in 0..rows {
+            for c in 0..cols {
+                let mut hit = 0;
+                for sy in 0..SUB {
+                    for sx in 0..SUB {
+                        let pan = span.1 - (c as f64 + (sx as f64 + 0.5) / SUB as f64) / cols as f64 * (left - right);
+                        let tilt = span.3 - (r as f64 + (sy as f64 + 0.5) / SUB as f64) / rows as f64 * (top - bottom);
+                        let saw = seen.iter().any(|(t, (hx, hy))| {
+                            let dp = (pan - t.pan + 540.0).rem_euclid(360.0) - 180.0;
+                            (dp * tilt.to_radians().cos()).abs() < *hx && (tilt - t.tilt).abs() < *hy
+                        });
+                        hit += usize::from(saw);
+                    }
+                }
+                cells.push(hit as f32 / (SUB * SUB) as f32);
+            }
+        }
+        Cover {
+            cols,
+            rows,
+            left,
+            right,
+            top,
+            bottom,
+            cells,
+        }
     }
 
     /// How much of the picture seen from `cam` the views cover (0 to 1).
@@ -478,5 +566,34 @@ mod tests {
         let g = light(&picture, &plate, &known, None);
         assert!((g[0].0 - 1.1).abs() < 0.02 && (g[0].1 - 0.02).abs() < 0.01, "{g:?}");
         assert!((g[2].0 - 1.0).abs() < 0.02, "{g:?}");
+    }
+
+    #[test]
+    fn the_grid_shows_where_the_views_were_taken() {
+        let mut p = Plate::default();
+        // Nothing taken, nowhere looked: a grid in front, all to sweep.
+        let c = p.cover(None);
+        assert_eq!((c.cols, c.cells.len()), (COVER_COLS, c.cols * c.rows));
+        assert!(c.cells.iter().all(|v| *v == 0.0));
+        // A view straight ahead (about 54° across, 32° down).
+        p.views.push(View {
+            track: track_of(&cam(0.0, 0.0, 35.0)),
+            file: String::new(),
+            rgb: Vec::new(),
+        });
+        let c = p.cover(None);
+        assert_eq!((c.left, c.right, c.top, c.bottom), (35.0, -35.0, 25.0, -25.0));
+        let at = |pan: f64, tilt: f64| {
+            let col = ((c.left - pan) / (c.left - c.right) * c.cols as f64) as usize;
+            let row = ((c.top - tilt) / (c.top - c.bottom) * c.rows as f64) as usize;
+            c.cells[row * c.cols + col]
+        };
+        assert_eq!(at(0.5, 0.5), 1.0);
+        assert_eq!(at(34.0, 24.0), 0.0);
+        assert_eq!(at(-34.0, -24.0), 0.0);
+        // Looking left of it: the grid goes there too.
+        let c = p.cover(Some(&cam(60.0, 0.0, 35.0)));
+        assert!(c.left >= 85.0 && c.right == -35.0, "{} {}", c.left, c.right);
+        assert!(c.cells[..c.cols].iter().all(|v| *v < 1.0));
     }
 }

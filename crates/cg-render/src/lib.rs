@@ -996,14 +996,16 @@ impl Renderer {
                     lang: &project.language,
                     item_index: $i,
                     item_key: *a.key.get_or_init(|| item_key(a.item)),
-                    camera: t
+                    camera: state
                         .camera
                         .as_ref()
+                        .or(t.camera.as_ref())
                         .and_then(|c| state.cameras.get(c))
                         .map(|c| (*c, dw as f64, dh as f64)),
-                    people: t
+                    people: state
                         .camera
                         .as_ref()
+                        .or(t.camera.as_ref())
                         .and_then(|c| state.people.get(c))
                         .map(|p| &**p),
                 }
@@ -1603,8 +1605,9 @@ impl Renderer {
             };
             // Behind the people the camera sees: cut where they are.
             let held;
-            let mask = match (&layer.anchor, ctx.people, &layer.parent) {
-                (Some(a), Some(people), None) if a.behind && !planning => {
+            // Fixed to the set or not: the people are where the camera sees them.
+            let mask = match ctx.people {
+                Some(people) if layer.is_behind() && !planning => {
                     held = self.behind_people(pm, people, mask);
                     Some(&held)
                 }
@@ -1842,7 +1845,7 @@ impl Renderer {
     ) -> (cache::Motion, Option<cache::Motion>) {
         use cache::Motion;
         // It (or a group it is in) repeats a movement: drawn again on each frame.
-        if loops(ctx.template, r.layer) {
+        if loops(ctx.template, r.layer, ctx.camera.is_some(), ctx.people.is_some()) {
             return (Motion::Moving, None);
         }
         if cg_core::wid::widget_id(&r.layer.kind).is_some() {
@@ -3403,12 +3406,13 @@ fn load_svg(path: &Path) -> Option<Pixmap> {
 }
 
 /// The layer or one of its parents repeats a movement (`Layer::motion`),
-/// or follows the camera (`Layer::anchor`).
-fn loops(t: &Template, layer: &cg_core::Layer) -> bool {
+/// or follows the camera (`Layer::anchor`, `tracked`: the graphic has one),
+/// or passes behind the people it sees (`people`: they are found).
+fn loops(t: &Template, layer: &cg_core::Layer, tracked: bool, people: bool) -> bool {
     let mut at = Some(layer);
     for _ in 0..64 {
         let Some(l) = at else { break };
-        if l.motion.is_some() || (l.anchor.is_some() && t.camera.is_some()) {
+        if l.motion.is_some() || (l.anchor.is_some() && tracked) || (people && l.is_behind()) {
             return true;
         }
         at = l

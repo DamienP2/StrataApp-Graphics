@@ -84,6 +84,74 @@ pub struct InputConfig {
     /// Tracking: how the people are cut out of `image`.
     #[serde(default, skip_serializing_if = "Cut::is_default")]
     pub cut: Cut,
+    /// Tracking: what the camera sends.
+    #[serde(default, skip_serializing_if = "Protocol::is_default")]
+    pub protocol: Protocol,
+    /// Tracking: the address it sends from ("" = any): two cameras with
+    /// the same number on the same port are told apart by it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+    /// Tracking, FreeD: the zoom as the lens counts it, as a focal length.
+    #[serde(default, skip_serializing_if = "Zoom::is_default")]
+    pub zoom: Zoom,
+    /// Tracking: frames the camera's picture is delayed at the mixer, as set
+    /// there (none: as computed, see `crate::tracking`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixer: Option<u32>,
+}
+
+/// What a tracked camera sends (`crate::tracking`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    /// SMPTE RIS OSVP (the FR7 from firmware 4.00).
+    #[default]
+    OpenTrackIO,
+    /// FreeD type D1 (the BRC-AM7, the FR7), `crate::freed`.
+    FreeD,
+}
+
+impl Protocol {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The port listened on when the input says none.
+    pub fn port(self) -> u16 {
+        match self {
+            Self::OpenTrackIO => crate::tracking::PORT,
+            Self::FreeD => crate::freed::PORT,
+        }
+    }
+}
+
+/// A FreeD camera's zoom calibration: the raw zoom at the widest and at
+/// the longest, and the focal lengths there (mm). Between: in proportion
+/// (`crate::freed::focal`). By default the BRC-AM7's lens (20×).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Zoom {
+    pub wide: u32,
+    pub tele: u32,
+    pub wide_mm: f64,
+    pub tele_mm: f64,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self {
+            wide: 0,
+            tele: 16384,
+            wide_mm: 9.3,
+            tele_mm: 186.0,
+        }
+    }
+}
+
+impl Zoom {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// How a tracked camera's people are cut out (see `crate::people`).
@@ -113,6 +181,8 @@ pub struct Cut {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Method {
+    /// Nobody is cut out: the graphics behind the people are drawn whole.
+    None,
     /// The model built in (MediaPipe), on the graphics card or the processor.
     #[default]
     Auto,
@@ -210,6 +280,9 @@ pub struct InputStatus {
     /// A tracked camera: frames its picture is to be delayed at the mixer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mixer_delay: Option<u32>,
+    /// A FreeD camera: its zoom as the lens counts it (the calibration).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_zoom: Option<u32>,
 }
 
 /// Pictures waiting for their time, and the one on show.
@@ -418,6 +491,7 @@ impl Inputs {
                     interlaced: l.interlaced.load(Ordering::Relaxed),
                     people: None,
                     mixer_delay: None,
+                    raw_zoom: None,
                 }
             })
             .collect()
@@ -819,6 +893,10 @@ mod tests {
             pupil: 0.0,
             image: String::new(),
             cut: Cut::default(),
+            protocol: Protocol::default(),
+            from: String::new(),
+            zoom: Zoom::default(),
+            mixer: None,
         }
     }
 

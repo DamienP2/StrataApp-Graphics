@@ -99,8 +99,10 @@ export type Layer = LayerKind & {
   span?: { from: number; to: number };
   /** A movement repeated while the layer is on air (Designer › Animations › Loop); runs on the layer's age, also once the template holds. */
   motion?: Motion;
-  /** Anchored to the scene: follows the camera of its template (Template.camera); top-level layers only. */
+  /** Fixed to the set: follows the camera of the channel it plays on (or the Designer's preview camera); top-level layers only (a folder carries its layers). */
   anchor?: Track;
+  /** Behind the people the channel's camera sees (server outputs), fixed to the set or not; top-level layers only (older versions: `anchor.behind`). */
+  behind?: boolean;
   /** A widget built with the Builder: this folder holds the elements generated from its definition (Project.widgets; engine/built.ts). */
   widget?: WidgetInstance;
   /** A copy made by a Repeater: drawn in full while the number in `data[key]` is above `index`, else at `off` of its opacity. */
@@ -363,7 +365,7 @@ export interface Template {
   revision?: number;
   /** Marker model (MARKER_MODEL); older templates are converted by the server. */
   markerModel?: number;
-  /** The tracking input whose camera its anchored layers follow. */
+  /** Older versions: the tracking input its anchored layers followed (now the channel's camera, ChannelInfo.camera; moved there by the server). */
   camera?: string;
   /** The Builder: this is a widget being made (its definition but its layers, which are the template's); never saved as a template. */
   builder?: Omit<WidgetDef, 'layers'>;
@@ -850,6 +852,8 @@ export interface ChannelInfo {
   slateStyle?: string;
   /** Its HTML5 pages (/output/<path>): the picture each plays and its background. */
   html5?: { path: string; picture: string; background: string }[];
+  /** The tracked camera its graphics follow. */
+  camera?: string;
 }
 
 export type Role = 'admin' | 'designer' | 'operator' | 'viewer';

@@ -26,6 +26,7 @@ fn layer(
 ) -> Layer {
     Layer {
         anchor: None,
+        behind: false,
         widget: None,
         lit: None,
         list: None,

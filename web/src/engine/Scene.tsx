@@ -674,12 +674,14 @@ function SceneBody({ template, frame, data, interactive, clock, tweaks }: SceneP
     return out;
   }, [template, frame, data, hold, fontsReady, clock.secs, tweaks]); // eslint-disable-line react-hooks/exhaustive-deps
   const rich = useMemo(() => typedKeys(template), [template.fields]);
+  // The camera around it (the channel's on air, the Designer's preview), else the one a template of an older version chose.
+  const outerCamera = useContext(TemplateCamera);
   return (
     <RichKeys.Provider value={rich}>
       <SceneLayers.Provider value={template.layers}>
       <LogicContext.Provider value={logic}>
       <FramedContext.Provider value={framed}>
-      <TemplateCamera.Provider value={template.camera}>
+      <TemplateCamera.Provider value={outerCamera ?? template.camera}>
         {(childrenOf.get(null) ?? []).map((l) => (
           // A layer that does not change with the playhead (nor anything inside it) is drawn once, not on each frame of the timeline.
           <LayerNode key={l.id} layer={l} childrenOf={childrenOf} frame={framed.has(l.id) ? frame : hold} data={data} hold={hold} interactive={interactive} />

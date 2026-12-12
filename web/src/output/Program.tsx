@@ -10,14 +10,14 @@ import { areaClip, zoneArea } from '../engine/zones';
 import type { Layer, PlayoutItem, Project, Template } from '../engine/types';
 import type { Live } from '../store';
 import { busItems } from '../engine/buses';
-import { TrackContext } from '../engine/tracking';
+import { TemplateCamera, TrackContext } from '../engine/tracking';
 
 /**
  * Composites every playout layer of a channel into a `width` × `height`
  * picture: the project format closest to that shape (16:9, 9:16…) is used
  * and letterboxed, like the Rust renderer does for SDI / ST 2110.
  */
-export const Program = memo(function Program({ project, live, width, height, maxFps, bus = 0 }: { project: Project; live: Live | undefined; width: number; height: number; /** A monitor: at most this many frames a second (the HTML5 output: every frame). */ maxFps?: number; /** The output shown (0: the antenne). */ bus?: number }) {
+export const Program = memo(function Program({ project, live, width, height, maxFps, bus = 0, camera }: { project: Project; live: Live | undefined; width: number; height: number; /** A monitor: at most this many frames a second (the HTML5 output: every frame). */ maxFps?: number; /** The output shown (0: the antenne). */ bus?: number; /** The channel's tracked camera (its graphics fixed to the set follow it). */ camera?: string }) {
   const format = formatFor(project, width, height);
   // Templates laid out in that format, computed once per project change.
   const templates = useMemo(() => new Map<string, Template>(project.templates.map((t) => [t.id, inFormat(t, format.id)])), [project, format.id]);
@@ -69,6 +69,7 @@ export const Program = memo(function Program({ project, live, width, height, max
   const stage = useMemo(() => ({ w: format.width, h: format.height }), [format.width, format.height]);
   return (
     <TrackContext.Provider value={stage}>
+    <TemplateCamera.Provider value={camera}>
     <div
       style={{
         position: 'absolute',
@@ -151,6 +152,7 @@ export const Program = memo(function Program({ project, live, width, height, max
         );
       })}
     </div>
+    </TemplateCamera.Provider>
     </TrackContext.Provider>
   );
 });

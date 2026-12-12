@@ -185,9 +185,10 @@ fn a_scaled_picture_is_the_same_kept() {
 /// camera sees it, kept or not, and on the other side when it pans.
 #[test]
 fn an_anchored_layer_follows_the_camera() {
+    // The channel's camera (the template picks none).
     let t: cg_core::Template = serde_json::from_value(serde_json::json!({
         "id": "tag", "name": "Tag", "duration": 10.0, "zone": "", "fields": [],
-        "markers": [], "camera": "fr7",
+        "markers": [],
         "layers": [{
             "id": "box", "name": "Box", "type": "rect",
             "anchor": {"pan": 0.0, "tilt": 0.0, "focal": 35.0, "sensor": 35.6},
@@ -214,6 +215,7 @@ fn an_anchored_layer_follows_the_camera() {
             ..Default::default()
         };
         s.cameras.insert("fr7".into(), cam);
+        s.camera = Some("fr7".into());
         frames.push((s, ms));
         ms += 20.0;
     }
@@ -312,4 +314,60 @@ fn a_layer_behind_the_people_is_cut_where_they_are() {
         255,
         "no picture: whole"
     );
+}
+
+/// Behind the people without being fixed to the set, and without any
+/// tracking: the channel's camera and its people are enough (the layer
+/// stays where it is drawn, cut where they are).
+#[test]
+fn a_layer_on_the_screen_goes_behind_the_people_without_tracking() {
+    let t: cg_core::Template = serde_json::from_value(serde_json::json!({
+        "id": "band", "name": "Band", "duration": 10.0, "zone": "", "fields": [],
+        "markers": [],
+        "layers": [{
+            "id": "panel", "name": "Panel", "type": "rect", "behind": true,
+            "props": {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0, "fill": [0.2, 0.4, 0.9, 1.0]}
+        }]
+    }))
+    .unwrap();
+    let mut p = sample::demo_project();
+    p.templates.push(t);
+    let p = Arc::new(p);
+    let mut st = ChannelState::default();
+    take_in(&mut st, &p, "band", None, Some("full-screen"));
+    for _ in 0..12 {
+        st.tick(1.0);
+    }
+    // The channel's camera: no sample of where it looks, only its people (the left half).
+    st.camera = Some("am7".into());
+    let (w, h) = (32u32, 18u32);
+    let data: Vec<u8> = (0..w * h).map(|i| if i % w < w / 2 { 255 } else { 0 }).collect();
+    let mut frames = Vec::new();
+    let mut ms = 1_800_000_000_000.0;
+    for i in 0..6 {
+        let mut s = st.clone();
+        s.people.insert(
+            "am7".into(),
+            Arc::new(cg_core::tracking::People {
+                width: w,
+                height: h,
+                data: if i == 3 { vec![0; (w * h) as usize] } else { data.clone() },
+            }),
+        );
+        frames.push((s, ms));
+        ms += 20.0;
+    }
+    same_everywhere(&p, &frames);
+    let alpha = |st: &ChannelState, x: u32| {
+        let f = Renderer::new(assets()).render_channel_at(&p, st, OUT, "UTC", ms);
+        f.data[((OUT.height / 2 * OUT.width + x) * 4 + 3) as usize]
+    };
+    assert_eq!(alpha(&frames[0].0, 40), 0, "cut on the person");
+    assert_eq!(alpha(&frames[0].0, OUT.width - 40), 255, "drawn where nobody is");
+    assert_eq!(alpha(&frames[3].0, 40), 255, "nobody: whole");
+    // Not behind them: never cut.
+    let mut front = (*p).clone();
+    front.templates.last_mut().unwrap().layers[0].behind = false;
+    let f = Renderer::new(assets()).render_channel_at(&front, &frames[0].0, OUT, "UTC", ms);
+    assert_eq!(f.data[((OUT.height / 2 * OUT.width + 40) * 4 + 3) as usize], 255);
 }

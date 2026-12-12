@@ -721,10 +721,14 @@ pub struct Layer {
     /// Loop): it runs on the layer's age, also once the template holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<Motion>,
-    /// Anchored to the scene: follows the camera of its template
-    /// ([`Template::camera`]); top-level layers only.
+    /// Fixed to the set: follows the camera of the channel (older versions:
+    /// of its template, [`Template::camera`]); top-level layers only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<crate::tracking::Track>,
+    /// Behind the people the channel's camera sees: cut where they are,
+    /// fixed to the set or not ([`Layer::is_behind`]); top-level layers only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub behind: bool,
     /// A widget built with the Builder: this folder holds the elements
     /// generated from its definition ([`crate::built`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1034,6 +1038,12 @@ pub struct Span {
 }
 
 impl Layer {
+    /// Passes behind the people (a top-level layer): said so, or fixed to
+    /// the set behind them (older versions, `Track::behind`).
+    pub fn is_behind(&self) -> bool {
+        self.parent.is_none() && (self.behind || self.anchor.is_some_and(|a| a.behind))
+    }
+
     /// Shown at `frame` of its template: visible, and within its span.
     pub fn shown_at(&self, frame: f64) -> bool {
         self.visible && self.span.is_none_or(|s| frame >= s.from && frame < s.to)

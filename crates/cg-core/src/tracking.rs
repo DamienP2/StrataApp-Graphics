@@ -298,6 +298,37 @@ pub fn follow(
     Some((u - px, v - py, scale))
 }
 
+/// The height of the optical centre above the floor assumed when the
+/// camera does not send its position (a camera on a tripod), m.
+pub const LENS_HEIGHT_M: f64 = 1.5;
+/// Farther than this, a point of the floor is taken as the horizon, m.
+const FLOOR_FAR_M: f64 = 200.0;
+
+/// How far from the optical centre the floor (Z = 0) is seen at the point
+/// (`px`, `py`) of a `w` × `h` picture, m: where the ray through that point
+/// meets it, from the camera's pose (its height `z`, else
+/// [`LENS_HEIGHT_M`]). None above the horizon (mirror of
+/// web/src/engine/tracking.ts `floorDistance`).
+pub fn floor_distance(cam: &CameraSample, w: f64, h: f64, px: f64, py: f64) -> Option<f64> {
+    let f = focal_px(cam.focal, cam.sensor, w);
+    let (mut x, mut y) = ((px - w / 2.0) / f, (py - h / 2.0) / f);
+    if let Some(d) = &cam.distortion {
+        (x, y) = d.undistort(x, y);
+    }
+    let local = [x, 1.0, -y];
+    let r = rotation(cam.pan, cam.tilt, cam.roll);
+    let dir = apply3(&r, local);
+    // The optical centre: ahead of the pan and tilt axes.
+    let centre = apply3(&r, [0.0, cam.pupil, 0.0]);
+    let height = if cam.z > 0.01 { cam.z } else { LENS_HEIGHT_M } + centre[2];
+    if dir[2] >= -1e-9 || height <= 0.0 {
+        return None;
+    }
+    let along = height / -dir[2];
+    let d = along * local.iter().map(|v| v * v).sum::<f64>().sqrt();
+    (d <= FLOOR_FAR_M).then_some(d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +580,37 @@ mod tests {
             540.0
         )
         .is_none());
+    }
+
+    #[test]
+    fn the_floor_is_where_the_ray_meets_it() {
+        // Looking 45° down from 1.5 m: the middle of the picture is √2 × 1.5 m away.
+        let mut c = cam(0.0, -45.0, 35.0);
+        let d = floor_distance(&c, 1920.0, 1080.0, 960.0, 540.0).unwrap();
+        assert!((d - 1.5 * 2f64.sqrt()).abs() < 1e-9, "{d}");
+        // The camera's own height when it sends it.
+        c.z = 3.0;
+        let d = floor_distance(&c, 1920.0, 1080.0, 960.0, 540.0).unwrap();
+        assert!((d - 3.0 * 2f64.sqrt()).abs() < 1e-9, "{d}");
+        // Lower in the picture: nearer; panned: the same.
+        let low = floor_distance(&c, 1920.0, 1080.0, 960.0, 900.0).unwrap();
+        assert!(low < d);
+        c.pan = 70.0;
+        let panned = floor_distance(&c, 1920.0, 1080.0, 960.0, 540.0).unwrap();
+        assert!((panned - d).abs() < 1e-9);
+        // The point found is on the floor.
+        let f = focal_px(c.focal, c.sensor, 1920.0);
+        let local = [0.0, 1.0, -(900.0 - 540.0) / f];
+        let n = local.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let p = apply3(&rotation(c.pan, c.tilt, c.roll), local).map(|v| v / n * low);
+        assert!((c.z + p[2]).abs() < 1e-9);
+        // Level, or above the horizon: no floor there.
+        assert!(floor_distance(&cam(0.0, 0.0, 35.0), 1920.0, 1080.0, 960.0, 540.0).is_none());
+        assert!(floor_distance(&cam(0.0, -10.0, 35.0), 1920.0, 1080.0, 960.0, 0.0).is_none());
+        // Looking straight down, the optical centre 0.2 m ahead of the axes: 0.2 m lower.
+        let mut down = cam(0.0, -90.0, 35.0);
+        down.pupil = 0.2;
+        let d = floor_distance(&down, 1920.0, 1080.0, 960.0, 540.0).unwrap();
+        assert!((d - 1.3).abs() < 1e-9, "{d}");
     }
 }
