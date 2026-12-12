@@ -413,8 +413,8 @@ pub struct ServerConfig {
     /// Friendly name shown in the UI and the tray app.
     #[serde(default = "default_name")]
     pub name: String,
-    /// Let HTML5 output pages (OBS / vMix / CasparCG browser sources) play
-    /// without logging in.
+    /// HTML5 output pages (OBS / vMix / CasparCG browser sources) play
+    /// without logging in; always on (an older `false` is read back as on).
     #[serde(default = "yes")]
     pub public_outputs: bool,
     /// Addresses of other sites whose pages may act with a user's session
@@ -530,6 +530,8 @@ impl ServerConfig {
     /// Ids for every destination; the channels of older versions' sites
     /// become one list, site after site.
     pub fn normalize(&mut self) {
+        // HTML5 output pages are always open: that is what they are for.
+        self.public_outputs = true;
         // The control rooms: named once each, their channels once each.
         let mut seen = std::collections::HashSet::new();
         self.rooms.retain_mut(|r| {
