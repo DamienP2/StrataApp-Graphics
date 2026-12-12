@@ -98,7 +98,7 @@ export interface InputConfig {
   from?: string;
   /** Tracking, FreeD: the raw zoom at the widest and the longest, and the focal lengths there (mm). */
   zoom?: Partial<ZoomCal>;
-  /** Tracking: frames its picture is delayed at the mixer, as set there (computed when missing). */
+  /** Tracking: video frames its picture is delayed at the mixer, as set there: applied as it is (set by the server when missing). */
   mixer?: number;
   /** Tracking: its head driven over VISCA over IP (the sweep of the empty set); off when missing. */
   visca?: Partial<ViscaCfg>;
@@ -207,6 +207,9 @@ export interface Stroke {
 
 export const CUT_DEFAULTS: Cut = { method: 'auto', processor: 'auto', contour: 0, edge: 40, steady: 60, shift: 0, foreground: 'all', strokes: [] };
 
+/** What goes wrong with a camera: its tracking lost (held where last seen), its picture lost, the delay set too short, its people cut out otherwise than asked or not at all. */
+export type CamAlert = 'tracking' | 'picture' | 'delay' | 'cut';
+
 /** `GET /api/inputs`. */
 export interface InputInfo {
   id: string;
@@ -220,15 +223,21 @@ export interface InputInfo {
   frames: number;
   /** Frames a second of the source (streams: as detected). */
   fps?: number;
-  /** A tracked camera with a picture: the people found in it. */
-  /** A tracked camera: frames its picture is to be delayed at the mixer. */
+  /** A tracked camera: video frames its picture is delayed at the mixer (as set), and needed there (shown only). */
   mixerDelay?: number;
+  mixerNeed?: number;
+  /** A tracked camera a channel follows: what goes wrong. */
+  alerts?: CamAlert[];
+  /** A tracked camera: the channels following it with graphics on air. */
+  onAir?: string[];
   /** A FreeD camera: its zoom as the lens counts it. */
   rawZoom?: number;
+  /** A tracked camera with a picture: the people found in it. */
   people?: {
     running: boolean;
     ms?: number;
-    delay: number;
+    /** Frames needed at the mixer, as measured (shown only). */
+    need: number;
     message?: string;
     device?: { kind: 'gpu' | 'cpu'; provider?: string; threads?: number; noGpu?: string };
     /** What the strokes chose: a person or an object, and its strokes (their places). */

@@ -163,7 +163,7 @@ export const lessons: Lesson[] = [
       simulated,
       addRect,
       {
-        say: { fr: 'Décor : Fixé au décor. Sur une chaîne, il suit la caméra du canal.', en: 'Set: Fixed to the set. On air, it follows the channel’s camera.' },
+        say: { fr: 'Décor : Fixé au décor. Sur une chaîne, il suit la caméra du canal. Posez-le avec cette caméra : son nom s’affiche à côté (en orange si le canal en suit une autre).', en: 'Set: Fixed to the set. On air, it follows the channel’s camera. Place it with that camera: its name shows beside (orange when the channel follows another).' },
         before: reveal(() => setSection()),
         at: () => setRow('Fixed to the set'),
         done: () => selected().some((l) => !!l.anchor),
@@ -188,6 +188,12 @@ export const lessons: Lesson[] = [
         before: reveal(() => setRow('Behind the people')),
         at: () => setRow('Behind the people'),
         done: () => layers().some(isBehind),
+      },
+      {
+        say: { fr: 'Sans découpe : si l’image de la caméra est perdue, le calque est masqué (ou affiché devant les personnes, au choix).', en: 'Without cut out: when the camera’s picture is lost, the layer is hidden (or shown in front of the people, as chosen).' },
+        before: reveal(() => setRow('Without cut out')),
+        at: () => setRow('Without cut out'),
+        done: 'next',
       },
       {
         say: { fr: 'Placer sur le plateau, puis cliquez le sol dans l’aperçu : il s’y pose, à la bonne distance.', en: 'Place on the set, then click the floor in the preview: it lands there, at the right distance.' },

@@ -138,6 +138,17 @@
   color: var(--text);
   font-weight: 600;
 }
+.tk2-foot {
+  flex-wrap: wrap;
+}
+.tk2-mixer {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.tk2-mixer .dd-btn {
+  min-width: 96px;
+}
 .tk2-move {
   display: inline-flex;
   align-items: center;

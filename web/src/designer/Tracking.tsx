@@ -1,7 +1,7 @@
-import { Anchor, Folder, MousePointerClick, Users, Video } from 'lucide-react';
+import { Anchor, EyeOff, Folder, MousePointerClick, Users, Video } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { api } from '../store';
+import { api, useApp } from '../store';
 import { t, tc } from '../i18n';
 import { Dropdown } from '../ui/Dropdown';
 import { anchorFrom, floorDistance, follow, isBehind, useCameras } from '../engine/tracking';
@@ -15,7 +15,10 @@ import './tracking.css';
  * The set in the Designer: the camera the stage shows (one received, or one
  * moved by hand), and a layer fixed to the set, placed on its floor, behind
  * the people. The template picks no camera: on air, the channel's camera
- * moves its layers (Cameras › Channels).
+ * moves its layers (Cameras › Channels). An anchor holds for the camera it
+ * was placed with (kept, shown: another camera on the channel moves it
+ * wrong); a layer behind the people says what it does while they cannot
+ * be found (hidden, or in front).
  */
 
 /**
@@ -27,6 +30,12 @@ import './tracking.css';
 export const useTrackPreview = create<{ cam: string | null; sim: CameraSample | null; rest: CameraSample | null; live: boolean; placing: string | null }>(() => ({ cam: null, sim: null, rest: null, live: false, placing: null }));
 
 const SIM: CameraSample = { pan: 0, tilt: 0, roll: 0, focal: 35, sensor: 0 };
+
+/** An anchor of where the stage's camera looks now, said to be of that camera. */
+const anchorNow = (cam: CameraSample, distance: number) => {
+  const id = useTrackPreview.getState().cam;
+  return { ...anchorFrom(cam, true, distance), ...(id ? { camera: id } : {}) };
+};
 
 /** The tracking inputs of the server. */
 function useTrackingInputs(): InputInfo[] {
@@ -116,7 +125,7 @@ export function placeOnFloor(layerId: string, cam: CameraSample, x: number, y: n
     const lw = Number(l.props.width ?? 0);
     const lh = Number(l.props.height ?? 0);
     l.props = { ...l.props, x: Math.round(x - lw / 2), y: Math.round(y - lh) };
-    l.anchor = { ...anchorFrom(cam, true, distance), ...(l.anchor?.behind ? { behind: true } : {}) };
+    l.anchor = { ...anchorNow(cam, distance), ...(l.anchor?.behind ? { behind: true } : {}) };
   });
   return true;
 }
@@ -150,6 +159,14 @@ export function LayerAnchor({ layer, template }: { layer: Layer; template: Templ
   const edit = (fn: (l: Layer) => void) => update((tt) => fn(findLayer(tt, layer.id)!));
   const anchor = top.anchor;
   const none = cam ? undefined : t('Nothing received from the camera');
+  // The camera it was placed with; another one on the channels playing the project: said.
+  const inputs = useTrackingInputs();
+  const project = useApp((s) => s.project?.id);
+  const channels = useApp((s) => s.channels);
+  const channelCams = channels.filter((c) => c.projectId === project && c.camera).map((c) => c.camera!);
+  const placed = anchor?.camera;
+  const placedName = placed ? (inputs.find((i) => i.id === placed)?.name ?? placed) : null;
+  const elsewhere = !!placed && channelCams.length > 0 && !channelCams.includes(placed);
   const focus = cam?.focus && cam.focus > 0 ? cam.focus : 0;
   const toggle = (on: boolean, disabled: string | undefined, onClick: () => void) => (
     <button className={`wk-tog ${on ? 'on' : ''}`} disabled={!!disabled} title={disabled} aria-pressed={on} onClick={onClick}>
@@ -182,9 +199,14 @@ export function LayerAnchor({ layer, template }: { layer: Layer; template: Templ
         <div className="tpv-row">
           <Anchor size={14} />
           <span>{t('Fixed to the set')}</span>
+          {placedName && (
+            <small className={`tpv-cam ${elsewhere ? 'warn' : ''}`} title={elsewhere ? t('Placed with another camera than the channel’s') : undefined}>
+              {placedName}
+            </small>
+          )}
           {toggle(!!anchor, !anchor ? none : undefined, () =>
             edit((l) => {
-              if (!l.anchor) return void (cam && (l.anchor = anchorFrom(cam, true, focus)));
+              if (!l.anchor) return void (cam && (l.anchor = anchorNow(cam, focus)));
               // Behind the people still (older versions said it on the anchor).
               if (l.anchor.behind) l.behind = true;
               delete l.anchor;
@@ -202,11 +224,28 @@ export function LayerAnchor({ layer, template }: { layer: Layer; template: Templ
               // Fixed to the set or not: only the camera's picture is needed.
               if (isBehind(l)) {
                 delete l.behind;
+                delete l.uncut;
                 if (l.anchor) delete l.anchor.behind;
               } else l.behind = true;
             }),
           )}
         </div>
+        {isBehind(layer) && (
+          <div className="tpv-row">
+            <EyeOff size={14} />
+            <span>{t('Without cut out')}</span>
+            <Dropdown
+              value={layer.uncut ?? 'hide'}
+              title={t('Without cut out')}
+              className="tpv-dd"
+              options={[
+                { value: 'hide', label: t('Hide the layer') },
+                { value: 'front', label: t('Show in front') },
+              ]}
+              onChange={(v) => edit((l) => void (v === 'front' ? (l.uncut = 'front') : delete l.uncut))}
+            />
+          </div>
+        )}
       </div>
     </SpecSection>
   );

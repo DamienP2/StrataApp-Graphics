@@ -105,6 +105,14 @@
   border-color: var(--line-2);
   outline: none;
 }
+.tpv-cam {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.tpv-cam.warn {
+  color: var(--warn);
+}
 .tpv-row > .wk-tog {
   margin-left: auto;
   width: auto;

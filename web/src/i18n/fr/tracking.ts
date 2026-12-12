@@ -46,4 +46,15 @@ export const tracking: Record<string, string> = {
   'cam|live': 'direct',
   'cam|simulated': 'simulée',
   'No camera preview': 'Sans caméra',
+  'Placed with another camera than the channel’s': 'Posé avec une autre caméra que celle du canal',
+  'Without cut out': 'Sans découpe',
+  'Hide the layer': 'Masquer le calque',
+  'Show in front': 'Afficher devant',
+  // Cameras: on air, what goes wrong.
+  'Graphics on air. Change anyway?': 'Graphique à l’antenne. Changer quand même ?',
+  'Tracking lost': 'Tracking perdu',
+  'Picture lost': 'Image perdue',
+  'Cut out fallback': 'Découpe en repli',
+  'Too short': 'Trop court',
+  'Layers fixed to the set were placed with {camera}.': 'Les calques fixés au décor ont été posés avec {camera}.',
 };

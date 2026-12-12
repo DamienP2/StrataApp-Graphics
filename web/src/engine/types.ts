@@ -103,6 +103,8 @@ export type Layer = LayerKind & {
   anchor?: Track;
   /** Behind the people the channel's camera sees (server outputs), fixed to the set or not; top-level layers only (older versions: `anchor.behind`). */
   behind?: boolean;
+  /** Behind the people while they cannot be found (picture lost, cut out failing): hidden when missing, or drawn whole in front. */
+  uncut?: 'front';
   /** A widget built with the Builder: this folder holds the elements generated from its definition (Project.widgets; engine/built.ts). */
   widget?: WidgetInstance;
   /** A copy made by a Repeater: drawn in full while the number in `data[key]` is above `index`, else at `off` of its opacity. */
@@ -423,6 +425,8 @@ export interface Track {
   distortion?: Distortion;
   /** Cut where the camera sees people (server outputs): it passes behind them. */
   behind?: boolean;
+  /** The tracking input it was anchored with (it holds for that camera). */
+  camera?: string;
 }
 
 export type TextMetric = 'width' | 'height' | 'lines' | 'chars';

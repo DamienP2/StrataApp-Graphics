@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../store';
 import { t, tc, tn } from '../i18n';
 import { Dropdown } from '../ui/Dropdown';
+import { confirmDialog } from '../ui/dialogs';
 import { NumberField } from '../ui/fields';
 import { anchorFrom, follow, useCameras } from '../engine/tracking';
 import { useLiveFrame } from '../engine/liveInputs';
 import { num } from '../perf/format';
-import { CUT_DEFAULTS, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type Cut, type FoundTracker, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Stroke, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
+import { CUT_DEFAULTS, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type CamAlert, type Cut, type FoundTracker, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Stroke, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
 import { OnSwitch } from './OnSwitch';
 import { inputState, useInputStatus, type Tone } from './Inputs';
 import './tracking.css';
@@ -18,10 +19,29 @@ import './tracking.css';
  * takes, in order: its picture, its position (a tracking system heard on
  * the network), how its people are cut out, the channels whose graphics
  * follow it (one camera a channel). Saved with the rest of the settings
- * (the save bar); the cut out is tried at once.
+ * (the save bar); the cut out is tried at once (the saved one back when
+ * the camera is left). What changes the antenne (picture, method, delays,
+ * on/off, channels) is confirmed while a channel of the camera has
+ * graphics on air.
  */
 
 type Edit = (fn: (x: InputConfig) => void) => void;
+
+/** Done once confirmed while `channels` (of the camera) have graphics on air. */
+async function guarded(channels: string[] | undefined, fn: () => void, line?: string) {
+  if (channels?.length || line) {
+    const title = channels?.length ? t('Graphics on air. Change anyway?') : line!;
+    if (!(await confirmDialog({ title, message: channels?.length ? line : undefined, confirm: t('Change') }))) return;
+  }
+  fn();
+}
+
+/** What goes wrong, as shown (the delay too short: with what it needs). */
+const ALERTS: Record<Exclude<CamAlert, 'delay'>, () => string> = {
+  tracking: () => t('Tracking lost'),
+  picture: () => t('Picture lost'),
+  cut: () => t('Cut out fallback'),
+};
 
 /** The settings, the defaults where missing (and nothing of older ones). */
 const cutOf = (i: InputConfig): Cut => Object.fromEntries(Object.entries(CUT_DEFAULTS).map(([k, v]) => [k, i.cut?.[k as keyof Cut] ?? v])) as unknown as Cut;
@@ -78,7 +98,7 @@ function lightsOf(i: InputConfig, cfg: ServerConfig, saved: ServerConfig, status
   return {
     image: !i.image ? 'idle' : picState?.live ? 'ok' : 'warn',
     position: own?.live ? 'ok' : own && i.enabled !== false ? 'warn' : 'idle',
-    cut: cut.method === 'none' || !i.image ? 'idle' : p?.fallback || p?.fetch ? 'warn' : 'ok',
+    cut: cut.method === 'none' || !i.image ? 'idle' : p?.fallback || p?.fetch || own?.alerts?.includes('cut') ? 'warn' : 'ok',
   };
 }
 
@@ -106,15 +126,18 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
     edit((c) => void (c.inputs ??= []).push({ id, name, kind: 'tracking', url: '', port: TRACK_PORTS.opentrackio, multicast: true, source: 1, delay: 0, coreSource: '', width: 1920, height: 1080, fps: 25, buffer: 2 }));
     setSel(id);
   };
-  const remove = (id: string) => {
-    const at = cams.findIndex((c) => c.id === id);
-    edit((c) => {
-      c.inputs = (c.inputs ?? []).filter((i) => i.id !== id);
-      // Its channels follow no camera.
-      for (const ch of c.channels) if (ch.camera === id) delete ch.camera;
+  const remove = (id: string) =>
+    guarded(status.find((x) => x.id === id)?.onAir, () => {
+      const at = cams.findIndex((c) => c.id === id);
+      edit((c) => {
+        c.inputs = (c.inputs ?? []).filter((i) => i.id !== id);
+        // Its channels follow no camera.
+        for (const ch of c.channels) if (ch.camera === id) delete ch.camera;
+      });
+      setSel(cams[at + 1]?.id ?? cams[at - 1]?.id ?? null);
     });
-    setSel(cams[at + 1]?.id ?? cams[at - 1]?.id ?? null);
-  };
+  // The channels with graphics on air (those following a camera).
+  const airing = new Set(status.flatMap((x) => x.onAir ?? []));
 
   return (
     <div className="tk2-page">
@@ -152,6 +175,7 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
           found={found}
           others={cams.filter((c) => c.id !== current.id)}
           channels={cfg.channels}
+          airing={airing}
         />
       ) : (
         <div className="vs-empty tk-empty">
@@ -201,6 +225,7 @@ function Camera({
   found,
   others,
   channels,
+  airing,
 }: {
   input: InputConfig;
   info?: InputInfo;
@@ -214,8 +239,12 @@ function Camera({
   found: FoundTracker[] | null;
   others: InputConfig[];
   channels: ServerConfig['channels'];
+  airing: Set<string>;
 }) {
   const [view, setView] = useState<View>('result');
+  // A change the antenne sees: confirmed while on air.
+  const onAir = info?.onAir;
+  const guard = (fn: (x: InputConfig) => void) => void guarded(onAir, () => edit(fn));
   const [tool, setTool] = useState<Tool>({ erase: false, size: 0.03 });
   const cut = cutOf(i);
   const chosen = cut.foreground === 'chosen' && cut.method !== 'none';
@@ -238,6 +267,17 @@ function Camera({
     }, 120);
     return () => clearTimeout(h);
   }, [i.id, i.image, key]);
+  // Left with a cut out tried, not saved: the saved one back on the camera.
+  const savedKey = JSON.stringify(savedCut);
+  const back = useRef({ id: i.id, image: i.image, savedKey });
+  back.current = { id: i.id, image: i.image, savedKey };
+  useEffect(
+    () => () => {
+      const b = back.current;
+      if (b.image && sent.current && sent.current !== b.savedKey) void api('PUT', `/api/inputs/${encodeURIComponent(b.id)}/cut`, JSON.parse(b.savedKey)).catch(() => {});
+    },
+    [],
+  );
 
   // B: the brush, E: the eraser (not while typing).
   useEffect(() => {
@@ -258,11 +298,14 @@ function Camera({
   ];
   const shown = views.some(([v]) => v === view) ? view : 'result';
   const hz = info?.live && info.fps ? Math.round(info.fps) : null;
+  const need = info?.mixerNeed ?? 0;
+  const mixer = i.mixer ?? info?.mixerDelay;
+  const short = mixer != null && need > mixer;
   return (
     <>
       <main className="tk2-center">
         <header className="tk2-head">
-          <OnSwitch on={i.enabled !== false} onChange={(v) => edit((x) => void (v ? delete x.enabled : (x.enabled = false)))} />
+          <OnSwitch on={i.enabled !== false} onChange={(v) => guard((x) => void (v ? delete x.enabled : (x.enabled = false)))} />
           <input className="tk-name" value={i.name} spellCheck={false} aria-label={t('Name')} onChange={(e) => edit((x) => void (x.name = e.target.value))} />
           <span className="spacer" />
           <div className="segmented tk-views">
@@ -287,11 +330,29 @@ function Camera({
           {chosen && i.image && <Paint id={i.id} strokes={cut.strokes} shown={shown !== 'image'} tool={tool} add={(st) => setCut({ strokes: [...cut.strokes, st] })} />}
         </div>
         <footer className="tk2-foot">
-          {info?.mixerDelay != null && (
-            <span>
-              {t('Delay at the mixer')} : <b>{tn(info.mixerDelay, '{n} frame', '{n} frames')}</b>
+          <label className="tk2-mixer">
+            <span>{t('Delay at the mixer')}</span>
+            <Dropdown
+              value={mixer == null ? '' : String(mixer)}
+              title={t('Delay at the mixer')}
+              options={[...(mixer == null ? [{ value: '', label: '—' }] : []), ...[...new Set([...MIXER, ...(mixer == null ? [] : [mixer])])].sort((a, b) => a - b).map((d) => ({ value: String(d), label: tn(d, '{n} frame', '{n} frames') }))]}
+              onChange={(v) => v !== '' && guard((x) => void (x.mixer = Number(v)))}
+            />
+          </label>
+          {short && (
+            <span className="tk2-light warn" title={t('Delay at the mixer')}>
+              <i />
+              {t('Too short')} · ≥ {need}
             </span>
           )}
+          {(info?.alerts ?? [])
+            .filter((a): a is Exclude<CamAlert, 'delay'> => a !== 'delay')
+            .map((a) => (
+              <span key={a} className="tk2-light warn">
+                <i />
+                {ALERTS[a]()}
+              </span>
+            ))}
           <span className="spacer" />
           <Movement id={i.id} live={lights.position === 'ok'} hz={hz} />
         </footer>
@@ -306,14 +367,14 @@ function Camera({
               ...pictures.map((p) => ({ value: p.id, label: p.name })),
               ...(i.image && !pictures.some((p) => p.id === i.image) ? [{ value: i.image, label: t('(missing: {source})', { source: i.image }) }] : []),
             ]}
-            onChange={(v) => edit((x) => void (v ? (x.image = v) : delete x.image))}
+            onChange={(v) => guard((x) => void (v ? (x.image = v) : delete x.image))}
           />
         </Step>
         <Step n={2} title={t('Position')} tone={lights.position} aside={hz ? `${hz} Hz` : undefined}>
-          <Position input={i} info={info} edit={edit} found={found} others={others} />
+          <Position input={i} info={info} edit={edit} guard={guard} found={found} others={others} />
         </Step>
         <Step n={3} title={tc('trkview', 'Cut out')}>
-          <CutStep input={i} saved={savedInput} edit={edit} cut={cut} setCut={setCut} info={info} tool={tool} setTool={setTool} />
+          <CutStep input={i} saved={savedInput} edit={edit} cut={cut} setCut={setCut} setMethod={(m) => void guarded(onAir, () => setCut({ method: m }))} info={info} tool={tool} setTool={setTool} />
         </Step>
         <Step n={4} title={t('Channels')}>
           <div className="tk2-chips">
@@ -329,12 +390,18 @@ function Camera({
                   aria-pressed={on}
                   title={other}
                   onClick={() =>
-                    editAll((cfg) => {
-                      const ch = cfg.channels.find((x) => x.id === c.id);
-                      if (!ch) return;
-                      if (on) delete ch.camera;
-                      else ch.camera = i.id;
-                    })
+                    void guarded(
+                      airing.has(c.id) ? [c.id] : undefined,
+                      () =>
+                        editAll((cfg) => {
+                          const ch = cfg.channels.find((x) => x.id === c.id);
+                          if (!ch) return;
+                          if (on) delete ch.camera;
+                          else ch.camera = i.id;
+                        }),
+                      // Its layers fixed to the set were placed with the other camera.
+                      other ? t('Layers fixed to the set were placed with {camera}.', { camera: other }) : undefined,
+                    )
                   }
                 >
                   {c.name}
@@ -437,6 +504,8 @@ function Fold({ label, open: start = false, children }: { label: string; open?: 
 
 /** Frames the samples can be held, to meet the video. */
 const DELAYS = [0, 1, 2, 3, 4, 5, 6, 8, 10];
+/** Frames the mixer can delay the camera by. */
+const MIXER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
 /** Sensor widths a camera can film with (mm). */
 const SENSORS = [
   { mm: 35.6, label: () => t('Full frame') },
@@ -445,7 +514,7 @@ const SENSORS = [
 ];
 
 /** The tracking systems heard: one click. Typed by hand when none answers. */
-function Position({ input: i, info, edit, found, others }: { input: InputConfig; info?: InputInfo; edit: Edit; found: FoundTracker[] | null; others: InputConfig[] }) {
+function Position({ input: i, info, edit, guard, found, others }: { input: InputConfig; info?: InputInfo; edit: Edit; guard: Edit; found: FoundTracker[] | null; others: InputConfig[] }) {
   const proto = protocolOf(i);
   const pick = (f: FoundTracker) =>
     edit((x) => {
@@ -530,16 +599,7 @@ function Position({ input: i, info, edit, found, others }: { input: InputConfig;
             value={String(i.delay ?? 0)}
             title={tc('camera', 'Delay')}
             options={[...(DELAYS.includes(i.delay ?? 0) ? [] : [i.delay ?? 0]), ...DELAYS].map((d) => ({ value: String(d), label: tn(d, '{n} frame', '{n} frames') }))}
-            onChange={(v) => edit((x) => void (x.delay = Number(v)))}
-          />
-        </label>
-        <label>
-          <span>{t('Mixer')}</span>
-          <Dropdown
-            value={i.mixer == null ? '' : String(i.mixer)}
-            title={t('Delay at the mixer')}
-            options={[{ value: '', label: info?.mixerDelay != null && i.mixer == null ? `${t('Auto')} · ${tn(info.mixerDelay, '{n} frame', '{n} frames')}` : t('Auto') }, ...DELAYS.map((d) => ({ value: String(d), label: tn(d, '{n} frame', '{n} frames') }))]}
-            onChange={(v) => edit((x) => void (v === '' ? delete x.mixer : (x.mixer = Number(v))))}
+            onChange={(v) => guard((x) => void (x.delay = Number(v)))}
           />
         </label>
         <label>
@@ -630,7 +690,7 @@ function deviceText(p?: InputInfo['people']): string | null {
   return `CPU · ${tn(d.threads ?? 1, '{n} core', '{n} cores')}${ms}`;
 }
 
-function CutStep({ input: i, saved, edit, cut, setCut, info, tool, setTool }: { input: InputConfig; saved?: InputConfig; edit: Edit; cut: Cut; setCut: (p: Partial<Cut>) => void; info?: InputInfo; tool: Tool; setTool: (t: Tool) => void }) {
+function CutStep({ input: i, saved, edit, cut, setCut, setMethod, info, tool, setTool }: { input: InputConfig; saved?: InputConfig; edit: Edit; cut: Cut; setCut: (p: Partial<Cut>) => void; setMethod: (m: Cut['method']) => void; info?: InputInfo; tool: Tool; setTool: (t: Tool) => void }) {
   const mode = modeOf(cut);
   const p = info?.people;
   const modes = [
@@ -652,17 +712,19 @@ function CutStep({ input: i, saved, edit, cut, setCut, info, tool, setTool }: { 
   const fetch = p?.fetch;
   const fallback = mode !== 'none' && p?.method === 'auto' && cut.method !== 'auto' && !!p.fallback;
   const device = i.image && mode !== 'none' ? deviceText(p) : null;
+  // The built-in model by default (the finer one when AI is chosen).
+  const model = cut.method === 'auto' ? 'MediaPipe · Apache-2.0' : MODELS[mode];
   return (
     <>
       <div className="tk2-modes">
         {modes.map(([m, label, Icon]) => (
-          <button key={m} type="button" className={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => setCut({ method: METHOD_OF[m] })}>
+          <button key={m} type="button" className={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => cut.method !== METHOD_OF[m] && setMethod(METHOD_OF[m])}>
             <Icon size={17} />
             {label}
           </button>
         ))}
       </div>
-      {MODELS[mode] && <div className="tk2-note">{MODELS[mode]}</div>}
+      {model && <div className="tk2-note">{model}</div>}
       {fetch?.state === 'coming' && <div className="tk2-note warn">{t('Downloading')} · {num(fetch.done * 100, 0)} %</div>}
       {fetch?.state === 'failed' && (
         <div className="tk2-note warn" title={fetch.error}>

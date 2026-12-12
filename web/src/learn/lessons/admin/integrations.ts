@@ -88,8 +88,13 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: '4 Canaux : leurs graphismes suivent cette caméra. Une caméra par canal.', en: '4 Channels: their graphics follow this camera. One camera a channel.' },
+        say: { fr: '4 Canaux : leurs graphismes suivent cette caméra. Une caméra par canal. Les calques fixés au décor sont posés pour une caméra : en changer les décale.', en: '4 Channels: their graphics follow this camera. One camera a channel. Layers fixed to the set are placed for one camera: another moves them wrong.' },
         at: () => shown('.tk2-chips'),
+        done: 'next',
+      },
+      {
+        say: { fr: 'Retard au mélangeur : les images de retard réglées sur le mélangeur pour cette caméra (retardez l’audio d’autant, et pareil pour toutes les caméras coupées entre elles). Appliqué tel quel ; « Trop court » si elle a besoin de plus.', en: 'Delay at the mixer: the frames the mixer delays this camera by (delay the sound as much, the same for every camera cut between). Applied as it is; « Too short » when it needs more.' },
+        at: () => shown('.tk2-mixer'),
         done: 'next',
       },
       {
