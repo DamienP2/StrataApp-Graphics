@@ -4,7 +4,8 @@
 //!
 //! The sources chosen one by one are all read. « All the sources » makes every
 //! source of the Core an input, read only once it is wired in a channel (as
-//! its background or one of its sources), not to read them all for nothing.
+//! its background or one of its sources) or is the picture of a tracked
+//! camera, not to read them all for nothing.
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -38,10 +39,16 @@ fn fnv(s: &str) -> u32 {
 /// The inputs as the Core gives them. True when something changed.
 pub fn follow(cfg: &mut ServerConfig, g: &Given) -> bool {
     let before = cfg.inputs.clone();
+    let pictures = cfg
+        .inputs
+        .iter()
+        .filter(|i| i.enabled && i.kind == InputKind::Tracking && !i.image.is_empty())
+        .map(|i| i.image.clone());
     let wired: HashSet<String> = cfg
         .channels
         .iter()
         .flat_map(|c| c.background.iter().chain(c.sources.iter()).cloned())
+        .chain(pictures)
         .collect();
     let mut seen = HashSet::new();
     cfg.inputs.retain(|i| {
@@ -167,5 +174,24 @@ mod tests {
         // All the sources: an input not wired is not read.
         follow(&mut cfg, &given(&["sdi/a/1", "ndi-in/b"], false));
         assert!(cfg.inputs.iter().all(|i| !i.enabled));
+    }
+
+    #[test]
+    fn the_picture_of_a_tracked_camera_is_read() {
+        let mut cfg: ServerConfig = serde_json::from_value(serde_json::json!({ "name": "t", "channels": [] })).unwrap();
+        follow(&mut cfg, &given(&["sdi/a/1", "ndi-in/b"], false));
+        let image = cfg.inputs[0].id.clone();
+        let mut cam: InputConfig =
+            serde_json::from_value(serde_json::json!({ "name": "Cam", "kind": "tracking" })).unwrap();
+        cam.id = "input-1".into();
+        cam.image = image.clone();
+        cfg.inputs.push(cam);
+        assert!(follow(&mut cfg, &given(&["sdi/a/1", "ndi-in/b"], false)));
+        let on: Vec<&str> = cfg.inputs.iter().filter(|i| i.kind == InputKind::Core && i.enabled).map(|i| i.id.as_str()).collect();
+        assert_eq!(on, [image.as_str()]);
+        // The camera switched off: its picture is no longer read.
+        cfg.inputs.iter_mut().find(|i| i.id == "input-1").unwrap().enabled = false;
+        assert!(follow(&mut cfg, &given(&["sdi/a/1", "ndi-in/b"], false)));
+        assert!(cfg.inputs.iter().filter(|i| i.kind == InputKind::Core).all(|i| !i.enabled));
     }
 }

@@ -78,6 +78,8 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
             key={current.id}
             input={current}
             state={inputState(current, saved, status)}
+            savedCut={cutOf((saved.inputs ?? []).find((x) => x.id === current.id) ?? current)}
+            picture={pictureState(current, cfg, saved, status)}
             edit={(fn) => editInput(current.id, fn)}
             remove={() => remove(current.id)}
             pictures={(cfg.inputs ?? []).filter((x) => x.kind !== 'tracking').map((x) => ({ id: x.id, name: x.name || x.id }))}
@@ -99,6 +101,12 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
 /** "Receiving · 50 Hz". */
 const stateText = (st: InputState) => (st.live && st.info?.fps ? `${st.text} · ${fpsText(st.info.fps)} Hz` : st.text);
 
+/** How the camera's picture comes (the video input it takes). */
+function pictureState(i: InputConfig, cfg: ServerConfig, saved: ServerConfig, status: InputInfo[]): InputState | undefined {
+  const p = (cfg.inputs ?? []).find((x) => x.id === i.image);
+  return p && inputState(p, saved, status);
+}
+
 /** The settings, the defaults where missing (and nothing of older ones). */
 const cutOf = (i: InputConfig): Cut => Object.fromEntries(Object.entries(CUT_DEFAULTS).map(([k, v]) => [k, i.cut?.[k as keyof Cut] ?? v])) as unknown as Cut;
 const same = (a: Cut, b: Cut) => JSON.stringify(a) === JSON.stringify(b);
@@ -111,7 +119,7 @@ interface Tool {
   size: number;
 }
 
-function Camera({ input: i, state, edit, remove, pictures }: { input: InputConfig; state: InputState; edit: Edit; remove: () => void; pictures: { id: string; name: string }[] }) {
+function Camera({ input: i, state, savedCut, picture, edit, remove, pictures }: { input: InputConfig; state: InputState; savedCut: Cut; picture?: InputState; edit: Edit; remove: () => void; pictures: { id: string; name: string }[] }) {
   const [view, setView] = useState<View>('result');
   const [tool, setTool] = useState<Tool>({ erase: false, size: 0.03 });
   const cut = cutOf(i);
@@ -124,11 +132,15 @@ function Camera({ input: i, state, edit, remove, pictures }: { input: InputConfi
       else x.cut = next;
     });
 
-  // Tried at once on the camera (kept once saved).
+  // Tried at once on the camera (kept once saved); not sent while it is what the camera has.
   const key = JSON.stringify(cut);
+  const sent = useRef(same(cut, savedCut) ? key : null);
   useEffect(() => {
-    if (!i.image) return;
-    const h = setTimeout(() => void api('PUT', `/api/inputs/${encodeURIComponent(i.id)}/cut`, JSON.parse(key)).catch(() => {}), 120);
+    if (!i.image || key === sent.current) return;
+    const h = setTimeout(() => {
+      sent.current = key;
+      void api('PUT', `/api/inputs/${encodeURIComponent(i.id)}/cut`, JSON.parse(key)).catch(() => {});
+    }, 120);
     return () => clearTimeout(h);
   }, [i.id, i.image, key]);
 
@@ -185,7 +197,7 @@ function Camera({ input: i, state, edit, remove, pictures }: { input: InputConfi
             </div>
             <div className={`tk-screen ${chosen ? 'tk-paint' : ''}`}>
               {i.image ? (
-                <PeopleImage id={i.id} view={view} />
+                <PeopleImage id={i.id} view={view} waiting={picture && !picture.live ? stateText(picture) : undefined} />
               ) : (
                 <span className="tk-none">
                   <VideoOff size={22} />
@@ -238,7 +250,7 @@ function Camera({ input: i, state, edit, remove, pictures }: { input: InputConfi
 }
 
 /** The camera's picture, or its people (shown or over a band), five times a second (looking keeps them found). */
-function PeopleImage({ id, view }: { id: string; view: View }) {
+function PeopleImage({ id, view, waiting }: { id: string; view: View; waiting?: string }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     const abort = new AbortController();
@@ -268,7 +280,7 @@ function PeopleImage({ id, view }: { id: string; view: View }) {
       if (shown) URL.revokeObjectURL(shown);
     };
   }, [id, view]);
-  return url ? <img src={url} alt="" draggable={false} /> : <span className="tk-none">{t('Waiting for a picture…')}</span>;
+  return url ? <img src={url} alt="" draggable={false} /> : <span className="tk-none">{waiting || t('Waiting for a picture…')}</span>;
 }
 
 /** Points of a stroke closer than this to the last one kept are dropped (a fraction of the width). */
