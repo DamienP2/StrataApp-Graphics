@@ -954,3 +954,16 @@
 .vs-page:has(> .oc-main > .oc-tabs) .save-bar.show {
   bottom: 52px;
 }
+.tk-procinfo.tk-model {
+  color: var(--text-3);
+}
+.tk-plate {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.tk-plate span {
+  font-variant-numeric: tabular-nums;
+}

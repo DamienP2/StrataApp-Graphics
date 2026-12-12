@@ -16,6 +16,14 @@
 //! touched is kept, and followed from picture to picture once out of the
 //! paint; the rest of the paint is an object, its edges laid on the picture's.
 //!
+//! The camera can also find them otherwise (`Cut::method`), on the graphics
+//! card only, with a model fetched the first time (`crate::people_models`),
+//! at the size of its picture: a finer model (`Method::Fine`), or the picture
+//! compared with the empty set taken beforehand (`Method::Plate`,
+//! `crate::people_plate`), the built-in model where the set is not known.
+//! Without the graphics card, the model or (for the set) the tracking, the
+//! built-in model finds them.
+//!
 //! The mixer keys Strata's fill and key over the camera as before; finding
 //! the people takes time, so it delays the camera by `delay` frames, and
 //! each frame shown at T is cut by the people of the camera's picture of
@@ -23,6 +31,7 @@
 //! anchored graphics stay on the delayed picture).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -37,8 +46,10 @@ use tiny_skia::{IntSize, Pixmap};
 use cg_core::tracking::{follow, CameraSample, People as Found};
 
 use crate::auth::{CurrentUser, MaybeUser};
-use crate::inputs::{Cut, Foreground, InputConfig, InputKind, Inputs, Stroke};
-use crate::people_net::{Device, Engine, Processor};
+use crate::inputs::{Cut, Foreground, InputConfig, InputKind, Inputs, Method, Stroke};
+use crate::people_models::{self as models, Fetch};
+use crate::people_net::{Device, Engine, Fine, FineKind, Processor};
+use crate::people_plate::{Plate, PH, PW};
 use crate::state::Shared;
 use crate::tracking::Tracking;
 
@@ -75,6 +86,30 @@ pub struct Status {
     /// What the strokes chose (`Foreground::Chosen`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Item>,
+    /// What finds them now (the built-in model while the one asked for cannot).
+    pub method: Method,
+    /// Why not the one asked for.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fallback: String,
+    /// The model asked for, while it is fetched or could not be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<Fetch>,
+    /// The empty set (`Method::Plate`, or while it is taken).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plate: Option<PlateStatus>,
+}
+
+/// The empty set of a camera, for the page.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlateStatus {
+    /// Its views kept.
+    pub views: usize,
+    /// Taken now.
+    pub capturing: bool,
+    /// How much of what the camera sees now it covers (0 to 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<f32>,
 }
 
 /// A person or an object chosen with the brush, and the strokes that chose it
@@ -96,6 +131,8 @@ pub enum Kind {
 #[derive(Default)]
 pub struct People {
     cams: Mutex<HashMap<String, Arc<Cam>>>,
+    /// The server's data (models fetched, the empty sets).
+    data: PathBuf,
 }
 
 struct Cam {
@@ -123,6 +160,16 @@ struct Cam {
     last: Mutex<Option<Shot>>,
     /// What the strokes chose in the newest picture.
     items: Mutex<Vec<Item>>,
+    /// The empty set (`Method::Plate`).
+    plate: Mutex<Plate>,
+    /// Its views are being taken.
+    capturing: AtomicBool,
+    /// Where the camera looked for its newest picture.
+    sample: Mutex<Option<CameraSample>>,
+    /// How much of that the empty set covers.
+    coverage: Mutex<Option<f32>>,
+    /// What finds them now, and why not the one asked for.
+    using: Mutex<(Method, String)>,
 }
 
 /// A picture with its people, for the page.
@@ -130,11 +177,12 @@ struct Cam {
 struct Shot {
     n: u64,
     picture: Arc<Vec<[f32; 3]>>,
+    /// At the picture's size (`W` × `H`).
     found: Arc<Found>,
 }
 
 impl Cam {
-    fn new(image: &str, cut: Cut) -> Self {
+    fn new(image: &str, cut: Cut, plate: Plate) -> Self {
         Self {
             image: image.to_string(),
             stop: AtomicBool::new(false),
@@ -149,6 +197,11 @@ impl Cam {
             device: Mutex::new(None),
             last: Mutex::new(None),
             items: Mutex::new(Vec::new()),
+            plate: Mutex::new(plate),
+            capturing: AtomicBool::new(false),
+            sample: Mutex::new(None),
+            coverage: Mutex::new(None),
+            using: Mutex::new((Method::Auto, String::new())),
         }
     }
 
@@ -229,6 +282,22 @@ fn instant_of(t: SystemTime) -> Instant {
 }
 
 impl People {
+    pub fn new(data: PathBuf) -> Self {
+        Self {
+            cams: Mutex::default(),
+            data,
+        }
+    }
+
+    /// Where a camera's empty set is kept.
+    fn plate_dir(&self, id: &str) -> PathBuf {
+        let safe: String = id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        self.data.join("people").join(safe).join("plate")
+    }
+
     /// Finds the people of the tracking inputs that have a picture: new
     /// and changed ones start, the others stop.
     pub fn apply(&self, configs: &[InputConfig], inputs: &Arc<Inputs>, tracking: &Arc<Tracking>) {
@@ -252,16 +321,17 @@ impl People {
             if cams.contains_key(id) {
                 continue;
             }
-            let cam = Arc::new(Cam::new(image, cut.clone()));
-            let (c, inputs, tracking, name) = (
+            let cam = Arc::new(Cam::new(image, cut.clone(), Plate::load(self.plate_dir(id))));
+            let (c, inputs, tracking, name, data) = (
                 cam.clone(),
                 inputs.clone(),
                 tracking.clone(),
                 id.to_string(),
+                self.data.clone(),
             );
             let spawned = std::thread::Builder::new()
                 .name(format!("cg-people-{id}"))
-                .spawn(move || run(c, inputs, tracking, name));
+                .spawn(move || run(c, inputs, tracking, name, data));
             if let Err(e) = spawned {
                 cam.say(format!("cannot start: {e}"));
             }
@@ -330,13 +400,31 @@ impl People {
         let c = lock(&self.cams).get(id)?.clone();
         let message = lock(&c.message).clone();
         let device = lock(&c.device).clone();
-        let items = if lock(&c.cut).foreground == Foreground::Chosen {
+        let cut = lock(&c.cut).clone();
+        let items = if cut.foreground == Foreground::Chosen {
             lock(&c.items).clone()
         } else {
             Vec::new()
         };
+        let (method, fallback) = lock(&c.using).clone();
+        let fetch = match cut.method {
+            Method::Auto => None,
+            Method::Fine => models::status(&models::FINE),
+            Method::Plate => models::status(&models::PLATE),
+        }
+        .filter(|f| *f != Fetch::Ready);
+        let capturing = c.capturing.load(Ordering::Relaxed);
+        let plate = (cut.method == Method::Plate || capturing).then(|| PlateStatus {
+            views: lock(&c.plate).len(),
+            capturing,
+            coverage: *lock(&c.coverage),
+        });
         Some(Status {
             items,
+            method,
+            fallback,
+            fetch,
+            plate,
             running: c.wanted(),
             ms: c.took().map(|(mid, _)| (mid * 10.0).round() / 10.0),
             delay: c.delay(),
@@ -356,6 +444,22 @@ impl People {
                 let (n, pic, _) = inputs.latest_at(&cam.image)?;
                 (n, Arc::new(shrink(&pic, W, H)), None)
             }
+            View::Plate => {
+                // The empty set as the camera sees it now, dark where it is not known.
+                let (n, _, _) = inputs.latest_at(&cam.image)?;
+                let sample = (*lock(&cam.sample))?;
+                let (rgb, known) = lock(&cam.plate).render(&sample, W, H);
+                let shown = rgb
+                    .iter()
+                    .zip(&known)
+                    .enumerate()
+                    .map(|(i, (p, k))| {
+                        let off = if (i % W / 12 + i / W / 12).is_multiple_of(2) { 0.16 } else { 0.1 };
+                        p.map(|c| c * k + off * (1.0 - k))
+                    })
+                    .collect();
+                (n, Arc::new(shown), None)
+            }
             _ => {
                 let shot = lock(&cam.last).clone()?;
                 (shot.n, shot.picture, Some(shot.found))
@@ -366,7 +470,7 @@ impl People {
         for (i, p) in rgb.iter().enumerate() {
             let m = found.as_ref().map_or(1.0, |f| f.data[i] as f32 / 255.0);
             let px = match view {
-                View::Image => *p,
+                View::Image | View::Plate => *p,
                 View::Cut => {
                     // The people as they are, the rest darker and tinted.
                     let k = 0.28 + 0.72 * m;
@@ -406,6 +510,27 @@ impl People {
         true
     }
 
+    /// Starts or stops taking the camera's empty set, or forgets it; false
+    /// when its people are not found.
+    pub fn plate(&self, id: &str, act: PlateAct) -> bool {
+        let Some(cam) = lock(&self.cams).get(id).cloned() else {
+            return false;
+        };
+        match act {
+            PlateAct::Start => {
+                cam.ask();
+                cam.capturing.store(true, Ordering::Relaxed);
+            }
+            PlateAct::Stop => cam.capturing.store(false, Ordering::Relaxed),
+            PlateAct::Clear => {
+                cam.capturing.store(false, Ordering::Relaxed);
+                lock(&cam.plate).clear();
+                *lock(&cam.coverage) = None;
+            }
+        }
+        true
+    }
+
     /// Stops every camera (the server stops).
     pub fn stop(&self) {
         for c in lock(&self.cams).values() {
@@ -431,6 +556,17 @@ pub enum View {
     Cut,
     /// The people over a band, as over a graphic behind them.
     Result,
+    /// The empty set as the camera sees it now (`Method::Plate`).
+    Plate,
+}
+
+/// What is done with a camera's empty set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlateAct {
+    Start,
+    Stop,
+    Clear,
 }
 
 /// A lower third band in the bottom left of the picture (RGBA), where a
@@ -462,12 +598,46 @@ struct Rough {
     people: Vec<f32>,
     /// Where the camera looked when it was taken.
     camera: Option<CameraSample>,
+    /// Found by a model fetched on demand, at the picture's size.
+    fine: Option<Finer>,
 }
 
+/// The people found by a model fetched on demand (`Method::Fine`, `Plate`).
+struct Finer {
+    w: usize,
+    h: usize,
+    alpha: Vec<f32>,
+    /// How known the empty set is at each point (`Method::Plate`): the
+    /// built-in model's people where it is not.
+    known: Option<Vec<f32>>,
+}
+
+/// The model fetched on demand a camera runs, and why it could not.
+#[derive(Default)]
+struct FineState {
+    net: Option<(Method, Fine)>,
+    /// It could not be made: tried again a while after.
+    failed: Option<(Method, String, Instant)>,
+    /// Pictures since the coverage of the empty set was last measured.
+    since: u32,
+    /// The size `Method::Fine` takes (`FINE_SIZES`): smaller while it is
+    /// slower than the camera.
+    step: usize,
+    /// Milliseconds its last pictures took.
+    took: VecDeque<f64>,
+}
+
+/// The largest picture the empty set's model is given.
+const FINE_MAX_W: usize = 1920;
+/// The sizes `Method::Fine` finds the people at (multiples of 32), the
+/// largest first.
+const FINE_SIZES: [(usize, usize); 3] = [(960, 544), (768, 448), (512, 288)];
+
 /// One camera's threads, while its people are wanted: one finds them
-/// roughly in each new picture, the other lays their edges on the
-/// picture's meanwhile (two pictures at a time: 50 a second on a processor).
-fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String) {
+/// roughly in each new picture (and finely, when asked), the other lays
+/// their edges on the picture's meanwhile (two pictures at a time: 50 a
+/// second on a processor).
+fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String, data: PathBuf) {
     let (send, edges) = std::sync::mpsc::sync_channel::<Rough>(1);
     let c = cam.clone();
     let spawned = std::thread::Builder::new()
@@ -480,6 +650,7 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String) 
     let mut came: Option<Instant> = None;
     // The model, on what the camera asks for (made again when that changes).
     let mut engine: Option<(Processor, Engine)> = None;
+    let mut fine = FineState::default();
     while !cam.stop.load(Ordering::Relaxed) {
         if !cam.wanted() {
             std::thread::sleep(Duration::from_millis(50));
@@ -526,14 +697,19 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String) 
         came = Some(at);
         let started = Instant::now();
         let picture = shrink(&pic, W, H);
+        let camera = tracking.filmed(&id, at);
+        *lock(&cam.sample) = camera;
+        plate_views(&cam, &pic, camera.as_ref(), &mut fine);
         match rough(net, &picture) {
             Ok(people) => {
+                let finer = finely(&cam, &data, &mut fine, &pic, &picture, camera.as_ref());
                 let r = Rough {
                     came: at,
                     started,
                     picture,
                     people,
-                    camera: tracking.filmed(&id, at),
+                    camera,
+                    fine: finer,
                 };
                 if send.send(r).is_err() {
                     break;
@@ -547,32 +723,209 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String) 
     }
 }
 
+/// The empty set: the picture kept as a view while it is taken, and how
+/// much of what the camera sees it covers (every tenth picture).
+fn plate_views(cam: &Cam, pic: &Pixmap, camera: Option<&CameraSample>, st: &mut FineState) {
+    let capturing = cam.capturing.load(Ordering::Relaxed);
+    if !capturing && lock(&cam.cut).method != Method::Plate {
+        return;
+    }
+    let Some(sample) = camera else {
+        *lock(&cam.coverage) = None;
+        return;
+    };
+    if capturing {
+        lock(&cam.plate).offer(&shrink(pic, PW, PH), sample);
+    }
+    st.since += 1;
+    if capturing || st.since >= 10 || lock(&cam.coverage).is_none() {
+        st.since = 0;
+        let c = lock(&cam.plate).coverage(sample);
+        *lock(&cam.coverage) = Some(c);
+    }
+}
+
+/// The people as the model fetched on demand finds them, when the camera
+/// asks for one and it can (else why not, for the page).
+fn finely(
+    cam: &Cam,
+    data: &std::path::Path,
+    st: &mut FineState,
+    pic: &Pixmap,
+    picture: &[[f32; 3]],
+    camera: Option<&CameraSample>,
+) -> Option<Finer> {
+    let method = lock(&cam.cut).method;
+    let r = if method == Method::Auto {
+        st.net = None;
+        Err(String::new())
+    } else {
+        fine_find(cam, data, st, method, pic, picture, camera)
+    };
+    match r {
+        Ok(f) => {
+            *lock(&cam.using) = (method, String::new());
+            Some(f)
+        }
+        Err(why) => {
+            *lock(&cam.using) = (Method::Auto, why);
+            None
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fine_find(
+    cam: &Cam,
+    data: &std::path::Path,
+    st: &mut FineState,
+    method: Method,
+    pic: &Pixmap,
+    picture: &[[f32; 3]],
+    camera: Option<&CameraSample>,
+) -> Result<Finer, String> {
+    let (model, kind) = match method {
+        Method::Plate => (&models::PLATE, FineKind::Plate),
+        _ => (&models::FINE, FineKind::Image),
+    };
+    // Before the model: the set must be known where the camera looks.
+    let sample = match kind {
+        FineKind::Plate => {
+            let s = camera.ok_or("No tracking")?;
+            if lock(&cam.plate).len() == 0 {
+                return Err("No picture of the empty set".into());
+            }
+            Some(*s)
+        }
+        FineKind::Image => None,
+    };
+    let file = models::get(data, model).map_err(|f| match f {
+        Fetch::Failed { error } => error,
+        _ => "The model is being fetched".to_string(),
+    })?;
+    if st.net.as_ref().is_none_or(|(m, _)| *m != method) {
+        st.net = None;
+        if let Some((m, why, when)) = &st.failed {
+            if *m == method && when.elapsed() < Duration::from_secs(30) {
+                return Err(why.clone());
+            }
+        }
+        match Fine::new(&file, kind) {
+            Ok(f) => {
+                *lock(&cam.device) = Some(f.device.clone());
+                lock(&cam.took).clear();
+                st.failed = None;
+                st.net = Some((method, f));
+            }
+            Err(e) => {
+                st.failed = Some((method, e.clone(), Instant::now()));
+                return Err(e);
+            }
+        }
+    }
+    let Some((_, net)) = st.net.as_mut() else {
+        return Err(String::new());
+    };
+    let (pw, ph) = (pic.width() as usize, pic.height() as usize);
+    let (w, h) = match kind {
+        FineKind::Image => FINE_SIZES[st.step.min(FINE_SIZES.len() - 1)],
+        // At most `FINE_MAX_W` across, an even size.
+        FineKind::Plate if pw > FINE_MAX_W => (FINE_MAX_W, (ph * FINE_MAX_W / pw) & !1),
+        FineKind::Plate => (pw & !1, ph & !1),
+    };
+    if w < 64 || h < 64 {
+        return Err("The picture is too small".into());
+    }
+    let rgb = if (w, h) == (pw, ph) { exact(pic) } else { shrink(pic, w, h) };
+    let (bgr, known) = match sample {
+        Some(s) => {
+            let (set, known) = lock(&cam.plate).render(&s, PW, PH);
+            // Its light brought to the picture's, where nobody was before.
+            let small = shrink_rgb(&set, PW, PH, W, H);
+            let small_known = shrink_gray(&known, PW, PH, W, H);
+            let before: Option<Vec<f32>> = lock(&cam.last)
+                .as_ref()
+                .map(|s| s.found.data.iter().map(|v| *v as f32 / 255.0).collect());
+            let gains = crate::people_plate::light(picture, &small, &small_known, before.as_deref());
+            let set: Vec<[f32; 3]> = set
+                .iter()
+                .map(|p| [0, 1, 2].map(|c| (p[c] * gains[c].0 + gains[c].1).clamp(0.0, 1.0)))
+                .collect();
+            let known = stretch(&known, PW, PH, w, h);
+            if known.iter().all(|k| *k < 0.5) {
+                return Err("The empty set is not known where the camera looks".into());
+            }
+            (Some(planar(&stretch_rgb(&set, PW, PH, w, h))), Some(known))
+        }
+        None => (None, None),
+    };
+    let t0 = Instant::now();
+    let alpha = net.run(planar(&rgb), bgr, w, h).map_err(|e| e.to_string())?;
+    // Slower than the camera: a smaller size from now on.
+    if kind == FineKind::Image {
+        st.took.push_back(t0.elapsed().as_secs_f64() * 1000.0);
+        if st.took.len() >= 20 {
+            let mut t: Vec<f64> = st.took.drain(..).collect();
+            t.sort_by(f64::total_cmp);
+            let period = *lock(&cam.period) * 1000.0;
+            if t[t.len() / 2] > period * 0.8 && st.step + 1 < FINE_SIZES.len() {
+                st.step += 1;
+                tracing::info!("people: finer model at {:?} (slower than the camera)", FINE_SIZES[st.step]);
+            }
+        }
+    }
+    Ok(Finer { w, h, alpha, known })
+}
+
+/// A picture at its size, RGB from 0 to 1.
+fn exact(pic: &Pixmap) -> Vec<[f32; 3]> {
+    pic.data()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0])
+        .collect()
+}
+
+/// RGB points, colour by colour (a model's input).
+fn planar(rgb: &[[f32; 3]]) -> Vec<f32> {
+    let n = rgb.len();
+    let mut x = vec![0f32; 3 * n];
+    for (i, p) in rgb.iter().enumerate() {
+        x[i] = p[0];
+        x[n + i] = p[1];
+        x[2 * n + i] = p[2];
+    }
+    x
+}
+
 /// The second thread: each picture's people, their edges laid, kept for the frames.
 fn refine_all(cam: &Cam, pictures: std::sync::mpsc::Receiver<Rough>) {
-    let mut prev: Option<(Instant, Vec<f32>)> = None;
+    let mut prev: Option<(Instant, Vec<f32>, Option<Vec<f32>>)> = None;
     let mut chosen = Chosen::default();
     for (n, r) in (1u64..).zip(pictures) {
         // Steadied with the picture before only when it came just before.
         let before = prev
             .as_ref()
-            .filter(|(at, _)| r.came.saturating_duration_since(*at) < Duration::from_millis(200))
-            .map(|(_, m)| m.as_slice());
+            .filter(|(at, _, _)| r.came.saturating_duration_since(*at) < Duration::from_millis(200));
         let cut = lock(&cam.cut).clone();
-        let (found, mask) = refine(
+        let out = refine(
             &r.picture,
             &r.people,
-            before,
+            r.fine.as_ref(),
+            before.map(|(_, m, _)| m.as_slice()),
+            before.and_then(|(_, _, f)| f.as_deref()),
             &cut,
             r.camera.as_ref(),
             &mut chosen,
         );
-        prev = Some((r.came, mask));
+        prev = Some((r.came, out.mask, out.fine));
         *lock(&cam.items) = chosen.items.clone();
-        let found = Arc::new(found);
+        let found = Arc::new(out.found);
         *lock(&cam.last) = Some(Shot {
             n,
             picture: Arc::new(r.picture),
-            found: found.clone(),
+            found: out.small.map_or_else(|| found.clone(), Arc::new),
         });
         let mut f = lock(&cam.found);
         f.push_back((r.came, found));
@@ -597,14 +950,17 @@ fn refine_all(cam: &Cam, pictures: std::sync::mpsc::Receiver<Rough>) {
 fn find(net: &mut Engine, pic: &Pixmap, prev: Option<&[f32]>) -> anyhow::Result<(Found, Vec<f32>)> {
     let picture = shrink(pic, W, H);
     let people = rough(net, &picture)?;
-    Ok(refine(
+    let out = refine(
         &picture,
         &people,
+        None,
         prev,
+        None,
         &Cut::default(),
         None,
         &mut Chosen::default(),
-    ))
+    );
+    Ok((out.found, out.mask))
 }
 
 /// How much of a person each point of the model's picture is.
@@ -612,40 +968,29 @@ fn rough(net: &mut Engine, picture: &[[f32; 3]]) -> anyhow::Result<Vec<f32>> {
     // The model's picture: RGB from 0 to 1, colour by colour.
     let small = shrink_rgb(picture, W, H, IN_W, IN_H);
     let n = IN_W * IN_H;
-    let mut x = vec![0f32; 3 * n];
-    for (i, p) in small.iter().enumerate() {
-        x[i] = p[0];
-        x[n + i] = p[1];
-        x[2 * n + i] = p[2];
-    }
-    let people = net.run(x, IN_W, IN_H)?;
+    let people = net.run(planar(&small), IN_W, IN_H)?;
     if people.len() != n {
         anyhow::bail!("the model gave {} points", people.len());
     }
     Ok(people)
 }
 
-/// The people's edges laid on those of the picture, steadied where they
-/// only flicker since `prev` (where an edge moves, as found: no trail), kept
-/// to what was painted when it is chosen (`camera`: where the picture was
-/// taken from), then worked as `cut` says. The mask before that is given
-/// back for the next one.
-fn refine(
-    picture: &[[f32; 3]],
-    people: &[f32],
-    prev: Option<&[f32]>,
-    cut: &Cut,
-    camera: Option<&CameraSample>,
-    chosen: &mut Chosen,
-) -> (Found, Vec<f32>) {
-    let guide: Vec<f32> = picture
-        .iter()
-        .map(|p| 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2])
-        .collect();
-    let rough = stretch(people, IN_W, IN_H, W, H);
-    let mut mask = guided(&guide, &rough, W, H, 4, 1e-3);
-    // Steadied: at 60, half the one before where they differ by less than 0.2.
-    let steady = cut.steady.clamp(0.0, 100.0);
+/// A picture's people, refined.
+struct Refined {
+    /// For the frames: at the picture's size (`W` × `H`), or the fine model's.
+    found: Found,
+    /// At the picture's size, for the page, when `found` is not.
+    small: Option<Found>,
+    /// Before it was worked, for the next picture: at `W` × `H`, and at the
+    /// fine model's size.
+    mask: Vec<f32>,
+    fine: Option<Vec<f32>>,
+}
+
+/// Steadied: at 60, half the one before where they differ by less than 0.2
+/// (where an edge moves, as found: no trail).
+fn steady(mask: &mut [f32], prev: Option<&[f32]>, steady: f32) {
+    let steady = steady.clamp(0.0, 100.0);
     if let Some(prev) = prev.filter(|p| p.len() == mask.len() && steady > 0.0) {
         let (near, k) = (steady / 300.0, (steady / 120.0).min(0.85));
         for (m, p) in mask.iter_mut().zip(prev) {
@@ -654,47 +999,107 @@ fn refine(
             }
         }
     }
+}
+
+fn found_of(m: &[f32], w: usize, h: usize) -> Found {
+    Found {
+        width: w as u32,
+        height: h as u32,
+        data: m
+            .iter()
+            .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect(),
+    }
+}
+
+/// The people's edges laid on those of the picture (or as the fine model
+/// found them), steadied where they only flicker since `prev`, kept to what
+/// was painted when it is chosen (`camera`: where the picture was taken
+/// from), then worked as `cut` says. The masks before that are given back
+/// for the next one.
+#[allow(clippy::too_many_arguments)]
+fn refine(
+    picture: &[[f32; 3]],
+    people: &[f32],
+    fine: Option<&Finer>,
+    prev: Option<&[f32]>,
+    prev_fine: Option<&[f32]>,
+    cut: &Cut,
+    camera: Option<&CameraSample>,
+    chosen: &mut Chosen,
+) -> Refined {
+    let guide: Vec<f32> = picture
+        .iter()
+        .map(|p| 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2])
+        .collect();
+    let rough = stretch(people, IN_W, IN_H, W, H);
+    let built_in = guided(&guide, &rough, W, H, 4, 1e-3);
+    // The fine model's, the built-in one's where the empty set is not known.
+    let fine = fine.map(|f| {
+        let mut a = f.alpha.clone();
+        if let Some(known) = &f.known {
+            let other = stretch(&built_in, W, H, f.w, f.h);
+            for ((a, k), o) in a.iter_mut().zip(known).zip(&other) {
+                *a = *a * k + o * (1.0 - k);
+            }
+        }
+        (a, f.w, f.h)
+    });
+    let mut mask = match &fine {
+        Some((a, w, h)) => shrink_gray(a, *w, *h, W, H),
+        None => built_in,
+    };
+    steady(&mut mask, prev, cut.steady);
     let worked = match cut.foreground {
         Foreground::All => {
             *chosen = Chosen::default();
-            work(&mask, cut)
+            work(&mask, cut, W, H)
         }
-        Foreground::Chosen => work(&chosen.pick(&guide, &mask, &cut.strokes, camera), cut),
+        Foreground::Chosen => work(&chosen.pick(&guide, &mask, &cut.strokes, camera), cut, W, H),
     };
-    let data = worked
-        .iter()
-        .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
-        .collect();
-    (
-        Found {
-            width: W as u32,
-            height: H as u32,
-            data,
+    let small = found_of(&worked, W, H);
+    match fine {
+        // Every person: at the fine model's size.
+        Some((mut a, w, h)) if cut.foreground == Foreground::All => {
+            steady(&mut a, prev_fine, cut.steady);
+            let found = found_of(&work(&a, cut, w, h), w, h);
+            Refined {
+                found,
+                small: Some(small),
+                mask,
+                fine: Some(a),
+            }
+        }
+        _ => Refined {
+            found: small,
+            small: None,
+            mask,
+            fine: None,
         },
-        mask,
-    )
+    }
 }
 
-/// The mask as the camera's settings say: its edge moved, made sharper or
-/// softer.
-fn work(mask: &[f32], cut: &Cut) -> Vec<f32> {
+/// The mask (`w` × `h`) as the camera's settings say: its edge moved, made
+/// sharper or softer.
+fn work(mask: &[f32], cut: &Cut, w: usize, h: usize) -> Vec<f32> {
     let mut m: Vec<f32> = mask.iter().map(|v| v.clamp(0.0, 1.0)).collect();
     // Contour: points of a 1920-wide picture, at this size.
-    let by = cut.contour.clamp(-10.0, 10.0) * W as f32 / 1920.0;
+    let by = cut.contour.clamp(-10.0, 10.0) * w as f32 / 1920.0;
     if by.abs() > 0.01 {
-        m = grown(&m, W, H, by);
+        m = grown(&m, w, h, by);
     }
     let edge = cut.edge.clamp(0.0, 100.0);
     if edge < 40.0 {
         // Sharper: the half way point stays, the slope steepens.
-        let w = 0.08 + 0.92 * edge / 40.0;
+        let s = 0.08 + 0.92 * edge / 40.0;
         for v in &mut m {
-            *v = ((*v - 0.5) / w + 0.5).clamp(0.0, 1.0);
+            *v = ((*v - 0.5) / s + 0.5).clamp(0.0, 1.0);
         }
     } else if edge > 40.0 {
-        let r = ((edge - 40.0) / 60.0 * 4.0).round() as usize;
+        // Softer: as much of the picture whatever its size.
+        let r = ((edge - 40.0) / 60.0 * 4.0 * w as f32 / W as f32).round() as usize;
         if r > 0 {
-            m = boxed(&m, W, H, r);
+            m = boxed(&m, w, h, r);
         }
     }
     m
@@ -1062,22 +1467,20 @@ fn grown(m: &[f32], w: usize, h: usize, by: f32) -> Vec<f32> {
             return m.to_vec();
         }
         let mut rows = vec![0f32; w * h];
+        let mut line = Vec::new();
         for (src, out) in m.chunks_exact(w).zip(rows.chunks_exact_mut(w)) {
-            for (x, o) in out.iter_mut().enumerate() {
-                *o = src[x.saturating_sub(r)..(x + r + 1).min(w)]
-                    .iter()
-                    .copied()
-                    .reduce(pick)
-                    .unwrap_or(0.0);
-            }
+            spread(src, r, &pick, &mut line);
+            out.copy_from_slice(&line);
         }
         let mut out = vec![0f32; w * h];
-        for y in 0..h {
-            for x in 0..w {
-                out[y * w + x] = (y.saturating_sub(r)..(y + r + 1).min(h))
-                    .map(|yy| rows[yy * w + x])
-                    .reduce(pick)
-                    .unwrap_or(0.0);
+        let mut col = vec![0f32; h];
+        for x in 0..w {
+            for (y, c) in col.iter_mut().enumerate() {
+                *c = rows[y * w + x];
+            }
+            spread(&col, r, &pick, &mut line);
+            for (y, v) in line.iter().enumerate() {
+                out[y * w + x] = *v;
             }
         }
         out
@@ -1088,6 +1491,40 @@ fn grown(m: &[f32], w: usize, h: usize, by: f32) -> Vec<f32> {
     }
     let b = around(lo + 1);
     a.iter().zip(&b).map(|(a, b)| a + (b - a) * k).collect()
+}
+
+/// The largest (or smallest, as `pick` says) value within `r` of each point
+/// of a line (fewer at its ends), in blocks of 2r + 1 (van Herk, Gil and
+/// Werman: three comparisons a point whatever `r`).
+fn spread(src: &[f32], r: usize, pick: &dyn Fn(f32, f32) -> f32, out: &mut Vec<f32>) {
+    let n = src.len();
+    let k = 2 * r + 1;
+    // From the start of each block, and from its end.
+    let mut ahead = src.to_vec();
+    let mut back = src.to_vec();
+    for i in 1..n {
+        if i % k != 0 {
+            ahead[i] = pick(ahead[i - 1], src[i]);
+        }
+    }
+    for i in (0..n.saturating_sub(1)).rev() {
+        if (i + 1) % k != 0 {
+            back[i] = pick(back[i + 1], src[i]);
+        }
+    }
+    out.clear();
+    out.extend((0..n).map(|x| {
+        let (a, b) = (x.saturating_sub(r), (x + r).min(n - 1));
+        if a / k != b / k {
+            pick(back[a], ahead[b])
+        } else if a % k == 0 {
+            ahead[b]
+        } else if b % k == k - 1 {
+            back[a]
+        } else {
+            src[a..=b].iter().copied().reduce(pick).unwrap_or(0.0)
+        }
+    }));
 }
 
 /// A picture made smaller (each point the average of those it covers), RGB from 0 to 1.
@@ -1138,6 +1575,20 @@ fn shrink_rgb(src: &[[f32; 3]], sw: usize, sh: usize, w: usize, h: usize) -> Vec
         }
     }
     out
+}
+
+/// Values made smaller (each point the average of those it covers).
+fn shrink_gray(src: &[f32], sw: usize, sh: usize, w: usize, h: usize) -> Vec<f32> {
+    let rgb: Vec<[f32; 3]> = src.iter().map(|v| [*v, 0.0, 0.0]).collect();
+    shrink_rgb(&rgb, sw, sh, w, h).iter().map(|p| p[0]).collect()
+}
+
+/// Colours stretched to `w` × `h` (between the four points around).
+fn stretch_rgb(src: &[[f32; 3]], sw: usize, sh: usize, w: usize, h: usize) -> Vec<[f32; 3]> {
+    let ch: Vec<Vec<f32>> = (0..3)
+        .map(|c| stretch(&src.iter().map(|p| p[c]).collect::<Vec<_>>(), sw, sh, w, h))
+        .collect();
+    (0..w * h).map(|i| [ch[0][i], ch[1][i], ch[2][i]]).collect()
 }
 
 /// Values stretched to `w` × `h` (between the four points around).
@@ -1250,6 +1701,30 @@ pub async fn try_cut(
     } else {
         StatusCode::NOT_FOUND
     }
+}
+
+/// `POST /api/inputs/<id>/plate` `{"act": "start" | "stop" | "clear"}`: the
+/// camera's empty set taken (swept with nobody in front) or forgotten, 404
+/// when its people are not found.
+pub async fn plate(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<PlateBody>,
+) -> StatusCode {
+    if !me.is_admin() {
+        return StatusCode::FORBIDDEN;
+    }
+    let people = s.people.clone();
+    match tokio::task::spawn_blocking(move || people.plate(&id, body.act)).await {
+        Ok(true) => StatusCode::NO_CONTENT,
+        _ => StatusCode::NOT_FOUND,
+    }
+}
+
+#[derive(Deserialize)]
+pub struct PlateBody {
+    act: PlateAct,
 }
 
 #[derive(Deserialize)]
@@ -1376,7 +1851,7 @@ mod tests {
 
     #[test]
     fn a_frame_takes_the_people_of_its_picture() {
-        let cam = Cam::new("sdi-1", Cut::default());
+        let cam = Cam::new("sdi-1", Cut::default(), Plate::default());
         *lock(&cam.period) = 0.02;
         cam.delay.store(4, Ordering::Relaxed);
         let t0 = Instant::now();
@@ -1397,7 +1872,7 @@ mod tests {
 
     #[test]
     fn the_delay_counts_the_picture_finding_and_drawing_ahead() {
-        let cam = Cam::new("sdi-1", Cut::default());
+        let cam = Cam::new("sdi-1", Cut::default(), Plate::default());
         *lock(&cam.period) = 0.02;
         // Drawn two frames ahead, 12 ms a picture: 1 + ceil((40 + 12) / 20) = 4.
         *lock(&cam.lead) = 0.04;
@@ -1578,21 +2053,84 @@ mod tests {
             strokes: vec![stroke(&[[0.25, 0.5]], 0.03)],
             ..Cut::default()
         };
-        let (found, _) = refine(&picture, &people, None, &cut, None, &mut Chosen::default());
-        let (plain, _) = refine(
-            &picture,
-            &people,
-            None,
-            &Cut::default(),
-            None,
-            &mut Chosen::default(),
-        );
+        let found = refine(&picture, &people, None, None, None, &cut, None, &mut Chosen::default()).found;
+        let plain = refine(&picture, &people, None, None, None, &Cut::default(), None, &mut Chosen::default()).found;
         assert_eq!(found, plain);
         let mask = people_in(&[(100, 60, 150, 270), (380, 60, 430, 270)]);
-        assert_eq!(work(&mask, &cut), work(&mask, &Cut::default()));
+        assert_eq!(work(&mask, &cut, W, H), work(&mask, &Cut::default(), W, H));
         // Chosen: only the one painted.
         let mut chosen = Chosen::default();
         let out = chosen.pick(&vec![0.5; W * H], &mask, &cut.strokes, None);
         assert!(out[150 * W + 125] > 0.99 && out[150 * W + 405] < 0.01);
+    }
+
+    #[test]
+    fn the_spread_takes_the_largest_value_around() {
+        let src: Vec<f32> = (0..37).map(|i| ((i * 29) % 17) as f32).collect();
+        let mut out = Vec::new();
+        for r in [1, 2, 3, 5, 40] {
+            spread(&src, r, &f32::max, &mut out);
+            for x in 0..src.len() {
+                let slow = src[x.saturating_sub(r)..(x + r + 1).min(src.len())]
+                    .iter()
+                    .copied()
+                    .fold(f32::MIN, f32::max);
+                assert_eq!(out[x], slow, "r {r}, x {x}");
+            }
+            spread(&src, r, &f32::min, &mut out);
+            for x in 0..src.len() {
+                let slow = src[x.saturating_sub(r)..(x + r + 1).min(src.len())]
+                    .iter()
+                    .copied()
+                    .fold(f32::MAX, f32::min);
+                assert_eq!(out[x], slow, "r {r}, x {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_fine_model_gives_the_frames_its_size_and_the_page_the_picture_s() {
+        let picture = vec![[0.5f32; 3]; W * H];
+        let people = vec![0f32; IN_W * IN_H];
+        let (w, h) = (1920, 1080);
+        // Someone on the left half, known everywhere but the right quarter.
+        let alpha: Vec<f32> = (0..w * h).map(|i| if i % w < w / 2 { 1.0 } else { 0.0 }).collect();
+        let known: Vec<f32> = (0..w * h).map(|i| if i % w < w * 3 / 4 { 1.0 } else { 0.0 }).collect();
+        let fine = Finer { w, h, alpha, known: Some(known) };
+        let out = refine(&picture, &people, Some(&fine), None, None, &Cut::default(), None, &mut Chosen::default());
+        assert_eq!((out.found.width, out.found.height), (1920, 1080));
+        let small = out.small.unwrap();
+        assert_eq!((small.width, small.height), (W as u32, H as u32));
+        assert!(out.found.at(0.25, 0.5) > 250.0);
+        assert!(out.found.at(0.6, 0.5) < 5.0);
+        // Not known: the built-in model's (nobody in this grey picture).
+        assert!(out.found.at(0.9, 0.5) < 5.0);
+        // Chosen: at the picture's size.
+        let cut = Cut {
+            foreground: Foreground::Chosen,
+            ..Cut::default()
+        };
+        let out = refine(&picture, &people, Some(&fine), None, None, &cut, None, &mut Chosen::default());
+        assert_eq!((out.found.width, out.found.height), (W as u32, H as u32));
+    }
+
+    #[test]
+    fn a_contour_grows_the_mask_at_any_size() {
+        let (w, h) = (1920, 1080);
+        let m: Vec<f32> = (0..w * h).map(|i| if i % w < 960 { 1.0 } else { 0.0 }).collect();
+        let cut = Cut {
+            contour: 4.0,
+            ..Cut::default()
+        };
+        let g = work(&m, &cut, w, h);
+        assert_eq!(g[500 * w + 963], 1.0);
+        assert_eq!(g[500 * w + 965], 0.0);
+    }
+
+    #[test]
+    fn the_method_is_kept_with_the_settings() {
+        let cut: Cut = serde_json::from_str(r#"{"method":"plate"}"#).unwrap();
+        assert_eq!(cut.method, Method::Plate);
+        assert_eq!(Cut::default().method, Method::Auto);
     }
 }

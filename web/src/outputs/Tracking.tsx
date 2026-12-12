@@ -111,7 +111,7 @@ function pictureState(i: InputConfig, cfg: ServerConfig, saved: ServerConfig, st
 const cutOf = (i: InputConfig): Cut => Object.fromEntries(Object.entries(CUT_DEFAULTS).map(([k, v]) => [k, i.cut?.[k as keyof Cut] ?? v])) as unknown as Cut;
 const same = (a: Cut, b: Cut) => JSON.stringify(a) === JSON.stringify(b);
 
-type View = 'image' | 'cut' | 'result';
+type View = 'image' | 'cut' | 'result' | 'plate';
 
 /** The brush or the eraser, and its width (a fraction of the picture's). */
 interface Tool {
@@ -187,6 +187,7 @@ function Camera({ input: i, state, savedCut, picture, edit, remove, pictures }: 
                     ['image', tc('trkview', 'Picture')],
                     ['cut', tc('trkview', 'Cut out')],
                     ['result', tc('trkview', 'Result')],
+                    ...(cut.method === 'plate' ? ([['plate', tc('trkview', 'Empty set')]] as const) : []),
                   ] as const
                 ).map(([v, label]) => (
                   <button key={v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>
@@ -485,6 +486,7 @@ function CutCard({ input: i, cut, setCut, edit, info, pictures, tool, setTool }:
   return (
     <section className="tk-card tk-cut">
       <h3>{t('Cut out')}</h3>
+      <Method input={i} cut={cut} setCut={setCut} people={info?.people} />
       <Group label={t('Compute')}>
         <div className="seg vs-seg">
           {(['auto', 'gpu', 'cpu'] as const).map((p) => (
@@ -518,6 +520,66 @@ function CutCard({ input: i, cut, setCut, edit, info, pictures, tool, setTool }:
       {slider('shift', tc('cut', 'Shift'), -3, 3, (v) => signed(v, tc('frames', 'fr.')), t('Before'), t('After'))}
       <Foreground cut={cut} setCut={setCut} items={info?.people?.items ?? []} tool={tool} setTool={setTool} />
     </section>
+  );
+}
+
+/** The models besides the built-in one: their name and licence, shown beside the choice. */
+const METHODS = [
+  { id: 'auto', label: () => t('Automatic') },
+  { id: 'fine', label: () => t('Fine AI'), model: 'MODNet · Apache-2.0' },
+  { id: 'plate', label: () => tc('method', 'Empty set'), title: () => t('Empty set'), model: 'BGMv2 · MIT' },
+] as const;
+
+/** What finds the people: the built-in model, a finer one, or the picture against the empty set (taken by sweeping the camera over it). */
+function Method({ input: i, cut, setCut, people: p }: { input: InputConfig; cut: Cut; setCut: (p: Partial<Cut>) => void; people?: InputInfo['people'] }) {
+  const m = METHODS.find((x) => x.id === cut.method) ?? METHODS[0];
+  const plate = p?.plate;
+  const act = (a: 'start' | 'stop' | 'clear') => void api('POST', `/api/inputs/${encodeURIComponent(i.id)}/plate`, { act: a }).catch(() => {});
+  const fetch = p?.fetch;
+  const fallback = cut.method !== 'auto' && p?.method === 'auto';
+  return (
+    <>
+      <Group label={tc('cut', 'Method')}>
+        <div className="seg vs-seg">
+          {METHODS.map((x) => (
+            <button key={x.id} type="button" className={cut.method === x.id ? 'on' : ''} title={'title' in x ? x.title() : undefined} onClick={() => setCut({ method: x.id })}>
+              {x.label()}
+            </button>
+          ))}
+        </div>
+      </Group>
+      {'model' in m && <div className="tk-procinfo tk-model">{m.model}</div>}
+      {fetch?.state === 'coming' && <div className="tk-procinfo slow">{t('Downloading')} · {num(fetch.done * 100, 0)} %</div>}
+      {fetch?.state === 'failed' && (
+        <div className="tk-procinfo slow" title={fetch.error}>
+          <i />
+          {t('Download failed')}
+        </div>
+      )}
+      {fallback && !fetch && !!p?.fallback && (
+        <div className="tk-procinfo slow" title={t(p.fallback)}>
+          <i />
+          {t('Automatic')} · {t(p.fallback)}
+        </div>
+      )}
+      {cut.method === 'plate' && i.image && (
+        <Group label={tc('cut', 'Empty set')}>
+          <div className="tk-plate">
+            <button type="button" className="btn" onClick={() => act(plate?.capturing ? 'stop' : 'start')}>
+              {plate?.capturing ? t('Stop') : t('Capture')}
+            </button>
+            <span>
+              {plate?.coverage != null ? `${num(plate.coverage * 100, 0)} %` : '–'} · {tn(plate?.views ?? 0, '{n} view', '{n} views')}
+            </span>
+            {!!plate?.views && (
+              <button type="button" className="icon-btn ghost" title={t('Clear')} onClick={() => act('clear')}>
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
+        </Group>
+      )}
+    </>
   );
 }
 

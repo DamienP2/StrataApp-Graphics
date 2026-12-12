@@ -49,6 +49,7 @@ pub fn router() -> Router<Shared> {
         .route("/api/inputs/{id}/live.mjpeg", get(crate::inputs::mjpeg))
         .route("/api/inputs/{id}/people.jpg", get(crate::people::preview))
         .route("/api/inputs/{id}/cut", put(crate::people::try_cut))
+        .route("/api/inputs/{id}/plate", post(crate::people::plate))
         .route("/api/keys", get(list_keys).post(create_key))
         .route("/api/keys/{id}", axum::routing::delete(delete_key))
         .route("/api/openapi.json", get(openapi))

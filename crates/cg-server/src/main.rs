@@ -25,7 +25,9 @@ mod media;
 mod mos;
 mod paths;
 mod people;
+mod people_models;
 mod people_net;
+mod people_plate;
 mod perf;
 mod prefs;
 mod premiere;
@@ -178,7 +180,7 @@ pub async fn serve(
     // Live inputs keep running across engine restarts.
     let inputs = Arc::new(inputs::Inputs::default());
     let tracking = Arc::new(tracking::Tracking::default());
-    let people = Arc::new(people::People::default());
+    let people = Arc::new(people::People::new(data_dir.clone()));
     let perf = Arc::new(perf::Perf::default());
     // Each iteration is one engine "cycle"; settings changes end the cycle
     // and the loop rebuilds everything with the new configuration.

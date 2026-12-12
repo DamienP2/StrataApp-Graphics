@@ -90,6 +90,8 @@ pub struct InputConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Cut {
+    /// What finds the people.
+    pub method: Method,
     /// The graphics card or the processor.
     pub processor: crate::people_net::Processor,
     /// The edge moved out (+) or in (−), points of a 1920-wide picture (−10 to 10).
@@ -105,6 +107,19 @@ pub struct Cut {
     pub foreground: Foreground,
     /// What was painted (`Foreground::Chosen`), in order.
     pub strokes: Vec<Stroke>,
+}
+
+/// What finds a tracked camera's people (`crate::people`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Method {
+    /// The model built in (MediaPipe), on the graphics card or the processor.
+    #[default]
+    Auto,
+    /// A finer model, fetched on demand, on the graphics card (`people_models::FINE`).
+    Fine,
+    /// The picture compared with the empty set (`people_models::PLATE`, `people_plate`).
+    Plate,
 }
 
 /// What a tracked camera's graphics behind the people are cut by.
@@ -136,6 +151,7 @@ pub struct Stroke {
 impl Default for Cut {
     fn default() -> Self {
         Self {
+            method: Method::Auto,
             processor: Default::default(),
             contour: 0.0,
             edge: 40.0,

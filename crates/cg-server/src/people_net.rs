@@ -295,9 +295,144 @@ fn gpu(model: &[u8]) -> Result<(ort::session::Session, String), String> {
     Err(why)
 }
 
+/// The models fetched on demand (`crate::people_models`): on the graphics
+/// card only (the processor is too slow for them: the camera keeps the built-in one).
+pub struct Fine {
+    session: ort::session::Session,
+    kind: FineKind,
+    pub device: Device,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FineKind {
+    /// The picture alone (MODNet: sides multiples of 32).
+    Image,
+    /// The picture and the empty set (Background Matting V2).
+    Plate,
+}
+
+impl Fine {
+    pub fn new(file: &std::path::Path, kind: FineKind) -> Result<Self, String> {
+        let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+        let (session, provider) = match gpu(&bytes) {
+            Ok(s) => s,
+            // The tests run them on the processor.
+            Err(e) if cfg!(test) => cpu_session(&bytes).map_err(|_| e)?,
+            Err(e) => return Err(e),
+        };
+        Ok(Self {
+            session,
+            kind,
+            device: Device {
+                kind: "gpu",
+                provider,
+                ..Device::default()
+            },
+        })
+    }
+
+    /// How much of a person each point of `src` (1 × 3 × h × w, RGB from 0
+    /// to 1) is, `bgr` the empty set the same way (`FineKind::Plate`).
+    pub fn run(&mut self, mut src: Vec<f32>, bgr: Option<Vec<f32>>, w: usize, h: usize) -> anyhow::Result<Vec<f32>> {
+        let e = |e: ort::Error| anyhow::anyhow!("{e}");
+        let t = |x: Vec<f32>| ort::value::Tensor::from_array(([1usize, 3, h, w], x));
+        let out = match self.kind {
+            FineKind::Plate => {
+                let bgr = bgr.ok_or_else(|| anyhow::anyhow!("no picture of the set"))?;
+                let o = self
+                    .session
+                    .run(ort::inputs!["src" => t(src).map_err(e)?, "bgr" => t(bgr).map_err(e)?])
+                    .map_err(e)?;
+                o["pha"].try_extract_tensor::<f32>().map_err(e)?.1.to_vec()
+            }
+            FineKind::Image => {
+                // From −1 to 1.
+                for v in &mut src {
+                    *v = *v * 2.0 - 1.0;
+                }
+                let o = self.session.run(ort::inputs![t(src).map_err(e)?]).map_err(e)?;
+                o[0].try_extract_tensor::<f32>().map_err(e)?.1.to_vec()
+            }
+        };
+        if out.len() != w * h {
+            anyhow::bail!("the model gave {} points", out.len());
+        }
+        Ok(out)
+    }
+}
+
+/// ONNX Runtime on the processor (tests).
+fn cpu_session(model: &[u8]) -> Result<(ort::session::Session, String), String> {
+    runtime()?;
+    ort::session::Session::builder()
+        .and_then(|mut b| b.commit_from_memory(model))
+        .map(|s| (s, "CPU".to_string()))
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The models fetched on demand, on a picture of the test set of
+    /// `STRATA_TEST_PEOPLE` (`frame.png`, `plate.png`, `gt.png`, the models),
+    /// with ONNX Runtime from `STRATA_ONNXRUNTIME`: skipped without them.
+    #[test]
+    fn the_fine_models_find_the_people() {
+        let Some(dir) = std::env::var_os("STRATA_TEST_PEOPLE").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let rgb = |f: &str| {
+            let img = image::open(dir.join(f)).unwrap().to_rgb8();
+            let (w, h) = (img.width() as usize, img.height() as usize);
+            let n = w * h;
+            let mut x = vec![0f32; 3 * n];
+            for (i, p) in img.pixels().enumerate() {
+                for c in 0..3 {
+                    x[c * n + i] = p.0[c] as f32 / 255.0;
+                }
+            }
+            (x, w, h)
+        };
+        let (src, w, h) = rgb("frame.png");
+        let (bgr, _, _) = rgb("plate.png");
+        let gt: Vec<f32> = image::open(dir.join("gt.png"))
+            .unwrap()
+            .to_luma8()
+            .pixels()
+            .map(|p| p.0[0] as f32 / 255.0)
+            .collect();
+        let iou = |a: &[f32]| {
+            let i = a.iter().zip(&gt).filter(|(a, g)| **a > 0.5 && **g > 0.5).count();
+            let u = a.iter().zip(&gt).filter(|(a, g)| **a > 0.5 || **g > 0.5).count();
+            i as f64 / u as f64
+        };
+        let mut plate = Fine::new(&dir.join("bgmv2_mobilenetv2_hd.onnx"), FineKind::Plate).unwrap();
+        let a = plate.run(src.clone(), Some(bgr), w, h).unwrap();
+        assert!(iou(&a) > 0.97, "plate: {}", iou(&a));
+        // MODNet, at its size.
+        let (mw, mh) = (960, 544);
+        let small = image::open(dir.join("frame.png"))
+            .unwrap()
+            .resize_exact(mw as u32, mh as u32, image::imageops::FilterType::Triangle)
+            .to_rgb8();
+        let n = mw * mh;
+        let mut x = vec![0f32; 3 * n];
+        for (i, p) in small.pixels().enumerate() {
+            for c in 0..3 {
+                x[c * n + i] = p.0[c] as f32 / 255.0;
+            }
+        }
+        let mut image = Fine::new(&dir.join("modnet_photographic_portrait_matting.onnx"), FineKind::Image).unwrap();
+        let a = image.run(x, None, mw, mh).unwrap();
+        let gt_small = image::open(dir.join("gt.png"))
+            .unwrap()
+            .resize_exact(mw as u32, mh as u32, image::imageops::FilterType::Triangle)
+            .to_luma8();
+        let i = a.iter().zip(gt_small.pixels()).filter(|(a, g)| **a > 0.5 && g.0[0] > 127).count();
+        let u = a.iter().zip(gt_small.pixels()).filter(|(a, g)| **a > 0.5 || g.0[0] > 127).count();
+        assert!(i as f64 / u as f64 > 0.95, "image: {}", i as f64 / u as f64);
+    }
 
     #[test]
     fn the_loader_says_why() {

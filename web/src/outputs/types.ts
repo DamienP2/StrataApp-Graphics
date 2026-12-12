@@ -96,6 +96,8 @@ export interface InputConfig {
 
 /** How a tracked camera's people are cut out. */
 export interface Cut {
+  /** What finds the people: the built-in model, a finer one fetched on demand, the picture against the empty set. */
+  method: 'auto' | 'fine' | 'plate';
   processor: 'auto' | 'gpu' | 'cpu';
   /** Points of a 1920-wide picture, −10 to 10. */
   contour: number;
@@ -122,7 +124,7 @@ export interface Stroke {
   anchor?: Track;
 }
 
-export const CUT_DEFAULTS: Cut = { processor: 'auto', contour: 0, edge: 40, steady: 60, shift: 0, foreground: 'all', strokes: [] };
+export const CUT_DEFAULTS: Cut = { method: 'auto', processor: 'auto', contour: 0, edge: 40, steady: 60, shift: 0, foreground: 'all', strokes: [] };
 
 /** `GET /api/inputs`. */
 export interface InputInfo {
@@ -148,6 +150,13 @@ export interface InputInfo {
     device?: { kind: 'gpu' | 'cpu'; provider?: string; threads?: number; noGpu?: string };
     /** What the strokes chose: a person or an object, and its strokes (their places). */
     items?: { kind: 'person' | 'object'; strokes: number[] }[];
+    /** What finds them now (the built-in model while the one asked for cannot), and why not that one. */
+    method?: Cut['method'];
+    fallback?: string;
+    /** The model asked for, while it is fetched or could not be. */
+    fetch?: { state: 'coming'; done: number } | { state: 'failed'; error: string };
+    /** The empty set: its views, taken now, how much of what the camera sees it covers. */
+    plate?: { views: number; capturing: boolean; coverage?: number };
   };
 }
 
