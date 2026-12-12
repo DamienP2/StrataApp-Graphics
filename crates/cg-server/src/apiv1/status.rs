@@ -132,6 +132,8 @@ pub struct Health {
     pub dropped: u64,
     pub late_max_us: u64,
     pub skipped: u64,
+    /// What goes wrong with the camera its graphics follow (`crate::camwatch`).
+    pub camera: Vec<crate::camwatch::Cause>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -325,6 +327,11 @@ fn health(s: &Shared, channel: &str) -> Health {
         .collect();
     let fps = s.perf.fps(channel, "main").map(|f| f.round());
     let c = s.perf.counts(channel);
+    let camera = s
+        .channel(channel)
+        .and_then(|ch| ch.config.load().camera.clone())
+        .and_then(|cam| crate::camwatch::all(s).remove(&cam))
+        .unwrap_or_default();
     Health {
         ok: errors.is_empty(),
         fps,
@@ -335,6 +342,7 @@ fn health(s: &Shared, channel: &str) -> Health {
         dropped: c.dropped,
         late_max_us: c.late_max_us,
         skipped: c.skipped,
+        camera,
     }
 }
 

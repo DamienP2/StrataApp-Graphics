@@ -729,6 +729,10 @@ pub struct Layer {
     /// fixed to the set or not ([`Layer::is_behind`]); top-level layers only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
+    /// Behind the people while they cannot be found (the camera's picture
+    /// lost, its cut out failing): hidden, or drawn whole in front of them.
+    #[serde(default, skip_serializing_if = "Uncut::is_hide")]
+    pub uncut: Uncut,
     /// A widget built with the Builder: this folder holds the elements
     /// generated from its definition ([`crate::built`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1037,11 +1041,28 @@ pub struct Span {
     pub to: f64,
 }
 
+/// What a layer behind the people does while they cannot be found.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Uncut {
+    /// Not drawn (nobody seen through it).
+    #[default]
+    Hide,
+    /// Drawn whole, in front of them.
+    Front,
+}
+
+impl Uncut {
+    fn is_hide(&self) -> bool {
+        *self == Self::Hide
+    }
+}
+
 impl Layer {
     /// Passes behind the people (a top-level layer): said so, or fixed to
     /// the set behind them (older versions, `Track::behind`).
     pub fn is_behind(&self) -> bool {
-        self.parent.is_none() && (self.behind || self.anchor.is_some_and(|a| a.behind))
+        self.parent.is_none() && (self.behind || self.anchor.as_ref().is_some_and(|a| a.behind))
     }
 
     /// Shown at `frame` of its template: visible, and within its span.

@@ -128,7 +128,7 @@ impl Distortion {
 }
 
 /// A layer anchored to the scene: the camera as it was when it was anchored.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
     pub pan: f64,
@@ -151,6 +151,10 @@ pub struct Track {
     /// Cut where the camera sees people: it passes behind them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
+    /// The tracking input it was anchored with (said in the Designer: an
+    /// anchor holds for that camera only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<String>,
 }
 
 /// The people a camera sees, found in its picture: how much of a person
@@ -354,6 +358,7 @@ mod tests {
             distance: 0.0,
             distortion: None,
             behind: false,
+            camera: None,
         }
     }
 

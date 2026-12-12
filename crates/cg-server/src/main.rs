@@ -7,6 +7,7 @@ mod archive;
 mod asrun;
 mod auth;
 mod cameras;
+mod camwatch;
 mod colors;
 mod config;
 mod core;
@@ -198,6 +199,12 @@ pub async fn serve(
         if let Err(e) = cameras::migrate(&mut config, &mut library, &data_dir) {
             tracing::warn!("cameras of the templates not moved to the channels: {e}");
         }
+        // The delays at the mixer of older settings: set to what was applied.
+        if cameras::set_mixer(&mut config) {
+            if let Err(e) = config.save(&data_dir) {
+                tracing::warn!("delays at the mixer not saved: {e}");
+            }
+        }
         let mut channels = BTreeMap::new();
         for c in &config.channels {
             // None: no project, on purpose; a deleted one unloads.
@@ -275,6 +282,8 @@ pub async fn serve(
             tokio::spawn(datasources::run(shared.clone())),
             // The cameras' values in their data sources.
             tokio::spawn(tracking::to_data(shared.clone())),
+            // What goes wrong with the cameras the channels follow, in the log.
+            tokio::spawn(camwatch::watch(shared.clone())),
             tokio::spawn(social::run::run(shared.clone())),
             tokio::spawn(social::moderation::run(shared.clone())),
             // OSC and TCP control (Bitfocus Buttons…), when enabled.

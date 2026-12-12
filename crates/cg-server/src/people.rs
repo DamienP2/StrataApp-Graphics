@@ -7,8 +7,9 @@
 //! card or the processor (`crate::people_net`), its edges then laid on those
 //! of the picture (guided filter at 480 × 270), steadied where they only
 //! flicker, then worked as the camera's `Cut` says (contour, edge). It works while a
-//! project of a channel has a graphic behind the people on that camera, or
-//! while its preview is looked at.
+//! channel following that camera plays a project with a graphic behind the
+//! people (on air or not: its pace measured, its people there when it is
+//! taken), or while its preview is looked at.
 //!
 //! What passes in front can also be chosen with a brush (`Foreground::Chosen`):
 //! the strokes stay on the set as the camera moves (each is re-projected
@@ -25,10 +26,15 @@
 //! built-in model finds them.
 //!
 //! The mixer keys Strata's fill and key over the camera as before; finding
-//! the people takes time, so it delays the camera by `delay` frames, and
-//! each frame shown at T is cut by the people of the camera's picture of
-//! `delay` frames before T. The camera's tracking is late as much (the
-//! anchored graphics stay on the delayed picture).
+//! the people takes time, so it delays the camera by the frames it is set
+//! to (`InputConfig::mixer`), and each frame shown at T is cut by the people
+//! of the camera's picture of that many frames before T, whatever finds
+//! them: nobody cut out (`Method::None`) is no people at the same delay. The
+//! camera's tracking is late as much (the anchored graphics stay on the
+//! delayed picture). The frames it needs (`Status::need`) are measured and
+//! only shown. People no longer found (the picture lost, the cut out
+//! failing): the last ones stand in for `HELD`, then the layers behind them
+//! do as each says (`Layer::uncut`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -62,6 +68,8 @@ const W: usize = 480;
 const H: usize = 270;
 /// Pictures of people kept (the frames take the one of their time).
 const KEPT: usize = 16;
+/// How long the last people found stand in once no newer come.
+const HELD: Duration = Duration::from_millis(500);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -76,8 +84,9 @@ pub struct Status {
     /// Milliseconds a picture takes (the middle of the last ones).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ms: Option<f64>,
-    /// Frames the mixer delays the camera by.
-    pub delay: u32,
+    /// Frames needed at the mixer (the picture coming in, its people
+    /// found, the frames drawn ahead), as measured: shown only.
+    pub need: u32,
     /// What finds them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<Device>,
@@ -127,10 +136,22 @@ pub enum Kind {
     Object,
 }
 
+/// The people of a frame, as a camera's are found.
+#[derive(Debug, Clone)]
+pub enum Seen {
+    Found(Arc<Found>),
+    /// Nobody is cut out (`Method::None`): the layers behind them drawn whole.
+    Nobody,
+    /// They cannot be found now (`HELD` without new ones).
+    Lost,
+}
+
 /// The cameras whose people are found.
 #[derive(Default)]
 pub struct People {
     cams: Mutex<HashMap<String, Arc<Cam>>>,
+    /// The cameras with a picture, off ones too (theirs lost while off).
+    set: Mutex<BTreeSet<String>>,
     /// The server's data (models fetched, the empty sets).
     data: PathBuf,
 }
@@ -149,8 +170,10 @@ struct Cam {
     period: Mutex<f64>,
     /// How far ahead of their time frames are drawn, s (the most seen).
     lead: Mutex<f64>,
-    /// Frames the mixer delays the camera by (it only grows: the mixer is set once).
-    delay: AtomicU32,
+    /// Frames the mixer delays the camera by, as set there (`InputConfig::mixer`).
+    mixer: AtomicU32,
+    /// Frames needed, as measured (the most seen for the method): shown only.
+    need: AtomicU32,
     message: Mutex<String>,
     /// How they are cut out (changed while running).
     cut: Mutex<Cut>,
@@ -202,7 +225,8 @@ impl Cam {
             took: Mutex::new(VecDeque::new()),
             period: Mutex::new(1.0 / 50.0),
             lead: Mutex::new(0.0),
-            delay: AtomicU32::new(0),
+            mixer: AtomicU32::new(0),
+            need: AtomicU32::new(0),
             message: Mutex::new(String::new()),
             cut: Mutex::new(cut),
             device: Mutex::new(None),
@@ -221,11 +245,12 @@ impl Cam {
         *lock(&self.message) = m.into();
     }
 
-    /// How they are cut out from now on (another method: its own delay, measured again).
+    /// How they are cut out from now on (another method: what it needs
+    /// measured again; the delay stays as set).
     fn set_cut(&self, cut: Cut) {
         let mut was = lock(&self.cut);
         if was.method != cut.method {
-            self.delay.store(0, Ordering::Relaxed);
+            self.need.store(0, Ordering::Relaxed);
             lock(&self.took).clear();
         }
         *was = cut;
@@ -253,43 +278,52 @@ impl Cam {
 
     /// The frames needed: the picture coming in (one frame), found, then
     /// drawn as far ahead as the outputs draw.
-    fn update_delay(&self) {
+    fn update_need(&self) {
         let period = *lock(&self.period);
         // Before any was measured: as long as the method takes, about.
-        let guess = match lock(&self.cut).method {
-            Method::None => 0.0,
-            Method::Auto => 0.8,
-            Method::Fine => 1.5,
-            Method::Plate => 2.0,
-        };
+        let guess = guess(lock(&self.cut).method);
         let took = self.took().map_or(period * guess, |(_, slow)| slow / 1000.0);
         let lead = *lock(&self.lead);
         let need = 1 + ((lead + took) / period).ceil().max(1.0) as u32;
-        self.delay.fetch_max(need, Ordering::Relaxed);
+        self.need.fetch_max(need, Ordering::Relaxed);
     }
 
-    fn delay(&self) -> u32 {
-        let d = self.delay.load(Ordering::Relaxed);
-        if d == 0 {
-            self.update_delay();
+    /// Frames needed at the mixer (none when nobody is cut out).
+    fn need(&self) -> u32 {
+        if lock(&self.cut).method == Method::None {
+            return 0;
         }
-        self.delay.load(Ordering::Relaxed)
+        if self.need.load(Ordering::Relaxed) == 0 {
+            self.update_need();
+        }
+        self.need.load(Ordering::Relaxed)
     }
 
-    /// The people of the picture `delay` frames before a frame shown at `at`.
-    fn for_frame(&self, at: Instant) -> Option<Arc<Found>> {
+    /// The people of the picture taken as many frames before a frame shown
+    /// at `at` as the mixer delays the camera by (whatever finds them).
+    fn for_frame(&self, at: Instant) -> Seen {
+        let (method, shift) = {
+            let c = lock(&self.cut);
+            // The shift asked for: later pictures (+) or earlier ones (−).
+            (c.method, c.shift.clamp(-3, 3))
+        };
+        if method == Method::None {
+            return Seen::Nobody;
+        }
         let period = *lock(&self.period);
-        // The shift asked for: later pictures (+) or earlier ones (−).
-        let shift = lock(&self.cut).shift.clamp(-3, 3);
-        let frames = (self.delay().max(1) as i32 - 1 - shift).max(0);
+        let frames = (self.mixer.load(Ordering::Relaxed).max(1) as i32 - 1 - shift).max(0);
         let back = Duration::from_secs_f64(period * frames as f64);
         // Its picture came a frame after it was taken.
-        let want = at.checked_sub(back)?;
+        let Some(want) = at.checked_sub(back) else {
+            return Seen::Lost;
+        };
         let found = lock(&self.found);
-        let newest = found.back()?;
-        // Nothing new for a second: the camera stopped, nobody is cut.
-        if newest.0 + Duration::from_secs(1) < want {
-            return None;
+        let Some(newest) = found.back() else {
+            return Seen::Lost;
+        };
+        // Nothing new for a while: the picture or the cut out stopped.
+        if newest.0 + HELD < want {
+            return Seen::Lost;
         }
         let half = Duration::from_secs_f64(period / 2.0);
         found
@@ -297,7 +331,26 @@ impl Cam {
             .rev()
             .find(|(t, _)| *t <= want + half)
             .or(found.front())
-            .map(|(_, f)| f.clone())
+            .map_or(Seen::Lost, |(_, f)| Seen::Found(f.clone()))
+    }
+
+    /// Wanted, cut out, and nothing found for a while (the picture or the cut out stopped).
+    fn lost(&self) -> bool {
+        self.wanted()
+            && lock(&self.cut).method != Method::None
+            && !lock(&self.found)
+                .back()
+                .is_some_and(|(t, _)| t.elapsed() < HELD + Duration::from_millis(500))
+    }
+}
+
+/// Frames a picture takes to be cut out by `method`, about (before it is measured).
+pub fn guess(method: Method) -> f64 {
+    match method {
+        Method::None => 0.0,
+        Method::Auto => 0.8,
+        Method::Fine => 1.5,
+        Method::Plate => 2.0,
     }
 }
 
@@ -314,6 +367,7 @@ impl People {
     pub fn new(data: PathBuf) -> Self {
         Self {
             cams: Mutex::default(),
+            set: Mutex::default(),
             data,
         }
     }
@@ -330,27 +384,36 @@ impl People {
     /// Finds the people of the tracking inputs that have a picture: new
     /// and changed ones start, the others stop.
     pub fn apply(&self, configs: &[InputConfig], inputs: &Arc<Inputs>, tracking: &Arc<Tracking>) {
-        let wanted: BTreeMap<&str, (&str, &Cut)> = configs
+        *lock(&self.set) = configs
+            .iter()
+            .filter(|c| c.kind == InputKind::Tracking && !c.image.is_empty())
+            .map(|c| c.id.clone())
+            .collect();
+        let wanted: BTreeMap<&str, (&str, &Cut, u32)> = configs
             .iter()
             .filter(|c| c.enabled && c.kind == InputKind::Tracking && !c.image.is_empty())
-            .map(|c| (c.id.as_str(), (c.image.as_str(), &c.cut)))
+            .map(|c| (c.id.as_str(), (c.image.as_str(), &c.cut, c.mixer.unwrap_or(0))))
             .collect();
         let mut cams = lock(&self.cams);
         cams.retain(|id, cam| {
             let keep = wanted
                 .get(id.as_str())
-                .filter(|(image, _)| *image == cam.image);
+                .filter(|(image, _, _)| *image == cam.image);
             match keep {
-                Some((_, cut)) => cam.set_cut((*cut).clone()),
+                Some((_, cut, mixer)) => {
+                    cam.set_cut((*cut).clone());
+                    cam.mixer.store(*mixer, Ordering::Relaxed);
+                }
                 None => cam.stop.store(true, Ordering::Relaxed),
             }
             keep.is_some()
         });
-        for (id, (image, cut)) in wanted {
+        for (id, (image, cut, mixer)) in wanted {
             if cams.contains_key(id) {
                 continue;
             }
             let cam = Arc::new(Cam::new(image, cut.clone(), Plate::load(self.plate_dir(id))));
+            cam.mixer.store(mixer, Ordering::Relaxed);
             let (c, inputs, tracking, name, data) = (
                 cam.clone(),
                 inputs.clone(),
@@ -369,17 +432,20 @@ impl People {
     }
 
     /// The people the cameras of a project's graphics behind the people
-    /// see, for a frame shown at `shown`.
+    /// see, for a frame shown at `shown`, and the cameras whose people
+    /// cannot be found now (their picture lost, their cut out failing, off).
     pub fn for_project(
         &self,
         p: &cg_core::Project,
         camera: Option<&str>,
         shown: SystemTime,
-    ) -> BTreeMap<String, Arc<Found>> {
+    ) -> (BTreeMap<String, Arc<Found>>, BTreeSet<String>) {
         let cams = lock(&self.cams);
+        let set = lock(&self.set);
         let mut out = BTreeMap::new();
-        if cams.is_empty() {
-            return out;
+        let mut lost = BTreeSet::new();
+        if set.is_empty() {
+            return (out, lost);
         }
         let lead = shown
             .duration_since(SystemTime::now())
@@ -387,46 +453,54 @@ impl People {
         let at = instant_of(shown);
         for t in &p.templates {
             // The channel's camera, else the one the template chose (older versions).
-            let Some((id, cam)) = camera.or(t.camera.as_deref()).and_then(|id| cams.get_key_value(id)) else {
+            let Some(id) = camera.or(t.camera.as_deref()) else {
                 continue;
             };
-            {
+            let cam = cams.get(id);
+            if let Some(cam) = cam {
                 let mut l = lock(&cam.lead);
                 if lead > *l {
                     *l = lead;
                     drop(l);
-                    cam.update_delay();
+                    cam.update_need();
                 }
             }
             // Behind the people, fixed to the set or not: the picture alone is enough.
             let behind = t.layers.iter().any(|l| l.is_behind());
-            if !behind || out.contains_key(id) {
+            if !behind || out.contains_key(id) || lost.contains(id) {
                 continue;
             }
-            cam.ask();
-            if let Some(f) = cam.for_frame(at) {
-                out.insert(id.clone(), f);
+            match cam {
+                Some(cam) => {
+                    cam.ask();
+                    match cam.for_frame(at) {
+                        Seen::Found(f) => {
+                            out.insert(id.to_string(), f);
+                        }
+                        Seen::Nobody => {}
+                        Seen::Lost => {
+                            lost.insert(id.to_string());
+                        }
+                    }
+                }
+                // Its picture set, the camera off.
+                None if set.contains(id) => {
+                    lost.insert(id.to_string());
+                }
+                None => {}
             }
         }
-        out
+        (out, lost)
     }
 
-    /// How late the tracking of each camera with a picture is, on top of its own delay.
-    pub fn delays(&self) -> Vec<(String, Duration)> {
-        lock(&self.cams)
-            .iter()
-            .map(|(id, c)| {
-                // Nobody cut out: the picture is not held for them.
-                if lock(&c.cut).method == Method::None {
-                    return (id.clone(), Duration::ZERO);
-                }
-                let period = *lock(&c.period);
-                (
-                    id.clone(),
-                    Duration::from_secs_f64(period * c.delay() as f64),
-                )
-            })
-            .collect()
+    /// Frames camera `id` needs at the mixer for its people (0: none cut out).
+    pub fn need(&self, id: &str) -> Option<u32> {
+        Some(lock(&self.cams).get(id)?.need())
+    }
+
+    /// Camera `id`'s people should be found and are not (`None`: not found at all).
+    pub fn lost(&self, id: &str) -> Option<bool> {
+        Some(lock(&self.cams).get(id)?.lost())
     }
 
     pub fn status(&self, id: &str) -> Option<Status> {
@@ -460,7 +534,7 @@ impl People {
             plate,
             running: c.wanted(),
             ms: c.took().map(|(mid, _)| (mid * 10.0).round() / 10.0),
-            delay: if cut.method == Method::None { 0 } else { c.delay() },
+            need: c.need(),
             device,
             message,
         })
@@ -795,7 +869,7 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String, 
         came = Some(at);
         let started = Instant::now();
         let picture = shrink(&pic, W, H);
-        let camera = tracking.filmed(&id, at);
+        let camera = tracking.filmed(&id, at, *lock(&cam.period));
         *lock(&cam.sample) = camera;
         plate_views(&cam, &pic, at, camera.as_ref(), &mut fine);
         match rough(net, &picture) {
@@ -1069,7 +1143,7 @@ fn refine_all(cam: &Cam, pictures: std::sync::mpsc::Receiver<Rough>) {
             took.pop_front();
         }
         drop(took);
-        cam.update_delay();
+        cam.update_need();
         cam.say("");
     }
 }
@@ -2012,12 +2086,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_frame_takes_the_people_of_its_picture() {
-        let cam = Cam::new("sdi-1", Cut::default(), Plate::default());
+    /// The people found in ten pictures, 20 ms apart from `t0` (each holds its number).
+    fn ten_pictures(cam: &Cam, t0: Instant) {
         *lock(&cam.period) = 0.02;
-        cam.delay.store(4, Ordering::Relaxed);
-        let t0 = Instant::now();
         for i in 0..10u8 {
             let f = Found {
                 width: 1,
@@ -2026,27 +2097,90 @@ mod tests {
             };
             lock(&cam.found).push_back((t0 + Duration::from_millis(20 * i as u64), Arc::new(f)));
         }
-        // Shown at picture 9's time: the picture of 4 frames before, come a frame later (6).
-        let f = cam.for_frame(t0 + Duration::from_millis(180)).unwrap();
-        assert_eq!(f.data[0], 6);
-        // Long after the last picture: nobody.
-        assert!(cam.for_frame(t0 + Duration::from_secs(5)).is_none());
+    }
+
+    fn picture(s: Seen) -> Option<u8> {
+        match s {
+            Seen::Found(f) => Some(f.data[0]),
+            _ => None,
+        }
     }
 
     #[test]
-    fn the_delay_counts_the_picture_finding_and_drawing_ahead() {
+    fn a_frame_takes_the_people_of_its_picture() {
+        let cam = Cam::new("sdi-1", Cut::default(), Plate::default());
+        cam.mixer.store(4, Ordering::Relaxed);
+        let t0 = Instant::now();
+        ten_pictures(&cam, t0);
+        // Shown at picture 9's time: the picture of 4 frames before, come a frame later (6).
+        assert_eq!(picture(cam.for_frame(t0 + Duration::from_millis(180))), Some(6));
+        // The last ones stand in a little while, then they are lost.
+        assert_eq!(picture(cam.for_frame(t0 + Duration::from_millis(180 + 400))), Some(9));
+        assert!(matches!(cam.for_frame(t0 + Duration::from_secs(5)), Seen::Lost));
+        // Nothing found yet: lost.
+        let none = Cam::new("sdi-1", Cut::default(), Plate::default());
+        assert!(matches!(none.for_frame(t0), Seen::Lost));
+    }
+
+    #[test]
+    fn the_delay_set_is_kept_whatever_finds_the_people() {
+        let cam = Cam::new("sdi-1", Cut::default(), Plate::default());
+        cam.mixer.store(4, Ordering::Relaxed);
+        let t0 = Instant::now();
+        ten_pictures(&cam, t0);
+        let at = t0 + Duration::from_millis(180);
+        assert_eq!(picture(cam.for_frame(at)), Some(6));
+        // Another method, measured again: the same picture (the mixer is set once).
+        lock(&cam.took).extend([30.0; 20]);
+        cam.update_need();
+        for method in [Method::Fine, Method::Plate, Method::Auto] {
+            cam.set_cut(Cut { method, ..Cut::default() });
+            assert_eq!(picture(cam.for_frame(at)), Some(6), "{method:?}");
+            assert_eq!(cam.mixer.load(Ordering::Relaxed), 4);
+        }
+        // Nobody cut out: no people, at the same delay (nothing to wait for).
+        cam.set_cut(Cut { method: Method::None, ..Cut::default() });
+        assert!(matches!(cam.for_frame(at), Seen::Nobody));
+        assert_eq!(cam.need(), 0);
+        cam.set_cut(Cut::default());
+        assert_eq!(picture(cam.for_frame(at)), Some(6));
+    }
+
+    #[test]
+    fn the_need_counts_the_picture_finding_and_drawing_ahead() {
         let cam = Cam::new("sdi-1", Cut::default(), Plate::default());
         *lock(&cam.period) = 0.02;
         // Drawn two frames ahead, 12 ms a picture: 1 + ceil((40 + 12) / 20) = 4.
         *lock(&cam.lead) = 0.04;
         lock(&cam.took).extend([12.0; 20]);
-        cam.update_delay();
-        assert_eq!(cam.delay(), 4);
-        // Faster afterwards: the mixer keeps its setting.
+        cam.update_need();
+        assert_eq!(cam.need(), 4);
+        // Faster afterwards: the most seen.
         lock(&cam.took).clear();
         lock(&cam.took).extend([2.0; 20]);
-        cam.update_delay();
-        assert_eq!(cam.delay(), 4);
+        cam.update_need();
+        assert_eq!(cam.need(), 4);
+        // Shown only: the frames are taken as the mixer is set.
+        assert_eq!(cam.mixer.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn an_off_camera_with_a_picture_has_its_people_lost() {
+        let people = People::new(std::env::temp_dir());
+        let mut p = cg_core::sample::demo_project();
+        let mut t = cg_core::Template::blank("Band", "lower", 25.0);
+        let mut l = p.templates[0].layers[0].clone();
+        l.parent = None;
+        l.behind = true;
+        t.layers = vec![l];
+        p.templates = vec![t];
+        *lock(&people.set) = ["am7".to_string()].into();
+        let (found, lost) = people.for_project(&p, Some("am7"), SystemTime::now());
+        assert!(found.is_empty());
+        assert!(lost.contains("am7"));
+        // A camera with no picture: nothing to find, nothing lost.
+        let (_, lost) = people.for_project(&p, Some("fr7"), SystemTime::now());
+        assert!(lost.is_empty());
     }
 
     fn stroke(points: &[[f32; 2]], size: f32) -> Stroke {
@@ -2098,6 +2232,7 @@ mod tests {
             distance: 0.0,
             distortion: None,
             behind: false,
+            camera: None,
         };
         let s = Stroke {
             anchor: Some(anchor),
@@ -2321,17 +2456,17 @@ mod tests {
     }
 
     #[test]
-    fn another_method_measures_its_delay_again() {
+    fn another_method_measures_its_need_again() {
         let cam = Cam::new("pic", Cut::default(), Plate::default());
         *lock(&cam.period) = 0.02;
-        cam.update_delay();
-        let auto = cam.delay();
+        cam.update_need();
+        let auto = cam.need();
         cam.set_cut(Cut { method: Method::Plate, ..Cut::default() });
         // Taken longer by the empty set's model, before it is measured.
-        assert!(cam.delay() > auto, "{} {auto}", cam.delay());
-        // The same method: kept (the mixer is set once).
-        let plate = cam.delay();
+        assert!(cam.need() > auto, "{} {auto}", cam.need());
+        // The same method: kept.
+        let plate = cam.need();
         cam.set_cut(Cut { method: Method::Plate, edge: 10.0, ..Cut::default() });
-        assert_eq!(cam.delay(), plate);
+        assert_eq!(cam.need(), plate);
     }
 }

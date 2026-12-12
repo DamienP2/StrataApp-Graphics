@@ -12,7 +12,8 @@
 //!   one (ffmpeg behind, a network hiccup) holds back neither the renderer nor
 //!   the other outputs. Frames are shared, never copied.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -339,11 +340,42 @@ impl Picture {
     }
 }
 
-/// Keys a picture's graphics over the newest picture of a live source as
-/// each frame goes out, on a thread of its own (the clock never waits): the
-/// video is not delayed by the frames rendered ahead, only by the keying.
+/// The pictures of a live source as they came, to key the graphics over
+/// the one of a while ago: the channel's camera is delayed as much as at
+/// the mixer (`InputConfig::mixer`), its graphics being those of then.
+#[derive(Default)]
+struct DelayLine {
+    kept: VecDeque<(Instant, Arc<tiny_skia::Pixmap>)>,
+}
+
+impl DelayLine {
+    /// The source's newest picture, `now`.
+    fn push(&mut self, now: Instant, pic: Arc<tiny_skia::Pixmap>) {
+        if self.kept.back().is_some_and(|(_, p)| Arc::ptr_eq(p, &pic)) {
+            return;
+        }
+        self.kept.push_back((now, pic));
+    }
+
+    /// The picture that was the newest `held` before `now` (the oldest
+    /// while none is that old); the older ones dropped.
+    fn at(&mut self, now: Instant, held: Duration) -> Option<Arc<tiny_skia::Pixmap>> {
+        let due = now.checked_sub(held).unwrap_or(now);
+        if let Some(i) = self.kept.iter().rposition(|(t, _)| *t <= due) {
+            self.kept.drain(..i);
+        }
+        self.kept.front().map(|(_, p)| p.clone())
+    }
+}
+
+/// Keys a picture's graphics over a live source as each frame goes out, on
+/// a thread of its own (the clock never waits): the video is not delayed by
+/// the frames rendered ahead, only by the keying, and by the delay its
+/// camera has at the mixer (`held`).
 struct Mixer {
     frames: mpsc::SyncSender<(Arc<Frame>, SystemTime)>,
+    /// How long the source is held, µs (the channel's camera's delay at the mixer).
+    held: Arc<AtomicU64>,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -355,6 +387,8 @@ impl Mixer {
         outputs: Vec<OutputThread>,
     ) -> Self {
         let (frames, rx) = mpsc::sync_channel::<(Arc<Frame>, SystemTime)>(2);
+        let held = Arc::new(AtomicU64::new(0));
+        let hold = held.clone();
         let thread = std::thread::Builder::new()
             .name(name)
             .spawn(move || {
@@ -364,8 +398,20 @@ impl Mixer {
                 let mut last: Option<(Arc<Frame>, Arc<tiny_skia::Pixmap>, Arc<Frame>)> = None;
                 // A source of another size, fitted to the picture (once per source picture).
                 let mut fitted: Option<(Arc<tiny_skia::Pixmap>, Arc<tiny_skia::Pixmap>)> = None;
+                let mut line = DelayLine::default();
                 while let Ok((frame, at)) = rx.recv() {
-                    let video = inputs.picture(&source).map(|live| {
+                    let now = Instant::now();
+                    let video = match inputs.picture(&source) {
+                        Some(p) => {
+                            line.push(now, p);
+                            line.at(now, Duration::from_micros(hold.load(Ordering::Relaxed)))
+                        }
+                        None => {
+                            line = DelayLine::default();
+                            None
+                        }
+                    };
+                    let video = video.map(|live| {
                         if (live.width(), live.height()) == (frame.width, frame.height) {
                             return live;
                         }
@@ -406,7 +452,7 @@ impl Mixer {
                 }
             })
             .expect("spawn mixer thread");
-        Self { frames, thread }
+        Self { frames, held, thread }
     }
 
     /// Hands over a frame to go out (dropped when the keying is behind:
@@ -834,19 +880,22 @@ fn clock(
             p.dispatch(n, at);
         }
         let (project, snapshot) = rt.block_on(advance(state, ch, &mut saved_at, &mut behind));
-        // The cameras whose people are found are delayed at the mixer: their tracking too.
-        for (id, late) in state.people.delays() {
-            state.tracking.set_extra(&id, late);
-        }
         // The camera the channel's graphics follow.
         let camera = ch.config.load().camera.clone();
+        // Its picture under the graphics keyed here: delayed as at the mixer.
+        let held = camera.as_deref().map_or(0, |c| mixer_frames(&state.config.load().inputs, c));
+        for p in &pictures {
+            if let Some(m) = &p.mixer {
+                m.held.store((period * held).as_micros() as u64, Ordering::Relaxed);
+            }
+        }
         for p in &pictures {
             // Shown `ahead` ticks from now.
             let shown = at + period * p.ahead as u32;
             // Where the cameras its graphics follow look then (late by their delay).
             let cameras = project
                 .as_ref()
-                .map(|pr| state.tracking.for_project(pr, camera.as_deref(), shown))
+                .map(|pr| state.tracking.for_project(pr, camera.as_deref(), shown, period))
                 .unwrap_or_default();
             let shown_ms = shown
                 .duration_since(std::time::UNIX_EPOCH)
@@ -859,8 +908,9 @@ fn clock(
             };
             shown_state.cameras = cameras;
             shown_state.camera = camera.clone();
-            // The people those cameras see then (graphics behind them).
-            shown_state.people = project
+            // The people those cameras see then (graphics behind them), and
+            // those that cannot be found now.
+            (shown_state.people, shown_state.people_lost) = project
                 .as_ref()
                 .map(|pr| state.people.for_project(pr, camera.as_deref(), shown))
                 .unwrap_or_default();
@@ -870,6 +920,11 @@ fn clock(
     for p in pictures {
         p.close();
     }
+}
+
+/// Video frames camera `id` is delayed at the mixer, as set (`InputConfig::mixer`).
+fn mixer_frames(inputs: &[crate::inputs::InputConfig], id: &str) -> u32 {
+    inputs.iter().find(|i| i.id == id).and_then(|i| i.mixer).unwrap_or(0)
 }
 
 /// A tick of the clock: when its frame is shown, how late it came, how
@@ -1221,6 +1276,36 @@ pub(crate) async fn advance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The picture keyed under the graphics is the camera's of as many
+    /// frames ago as the mixer delays it (the graphics are of then).
+    #[test]
+    fn the_keyed_picture_is_delayed_as_at_the_mixer() {
+        let t0 = Instant::now();
+        let pics: Vec<Arc<tiny_skia::Pixmap>> = (0..10).map(|_| Arc::new(tiny_skia::Pixmap::new(1, 1).unwrap())).collect();
+        let mut line = DelayLine::default();
+        let frame = Duration::from_millis(20);
+        let mut got = Vec::new();
+        for (i, p) in pics.iter().enumerate() {
+            let now = t0 + frame * i as u32;
+            line.push(now, p.clone());
+            // The same picture twice: kept once.
+            line.push(now, p.clone());
+            got.push(line.at(now, frame * 4).unwrap());
+        }
+        // Four frames late, the first held until then.
+        for (i, g) in got.iter().enumerate() {
+            assert!(Arc::ptr_eq(g, &pics[i.saturating_sub(4)]), "frame {i}");
+        }
+        // Only what is still to come out is kept.
+        assert_eq!(line.kept.len(), 5);
+        // No delay: the newest.
+        assert!(Arc::ptr_eq(&line.at(t0 + frame * 9, Duration::ZERO).unwrap(), &pics[9]));
+        // The delay of the channel's camera, as set; none without one.
+        let inputs: Vec<crate::inputs::InputConfig> = vec![serde_json::from_value(serde_json::json!({"id": "fr7", "name": "FR7", "kind": "tracking", "mixer": 5})).unwrap()];
+        assert_eq!(mixer_frames(&inputs, "fr7"), 5);
+        assert_eq!(mixer_frames(&inputs, "am7"), 0);
+    }
 
     struct Slow(Arc<Mutex<Vec<u64>>>);
 

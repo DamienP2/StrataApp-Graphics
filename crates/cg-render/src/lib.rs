@@ -432,6 +432,9 @@ struct Ctx<'a> {
     camera: Option<(cg_core::tracking::CameraSample, f64, f64)>,
     /// The people that camera sees (the layers anchored behind them are cut).
     people: Option<&'a cg_core::tracking::People>,
+    /// They should be found and cannot be now: the layers behind them do as
+    /// each says (`Layer::uncut`).
+    people_lost: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -450,6 +453,7 @@ impl<'a> Ctx<'a> {
             item_key: self.item_key,
             camera: self.camera,
             people: self.people,
+            people_lost: self.people_lost,
         }
     }
 
@@ -1008,6 +1012,11 @@ impl Renderer {
                         .or(t.camera.as_ref())
                         .and_then(|c| state.people.get(c))
                         .map(|p| &**p),
+                    people_lost: state
+                        .camera
+                        .as_ref()
+                        .or(t.camera.as_ref())
+                        .is_some_and(|c| state.people_lost.contains(c)),
                 }
             }};
         }
@@ -1433,6 +1442,7 @@ impl Renderer {
             },
             camera: None,
             people: None,
+            people_lost: false,
         };
         // As on air: only what is inside the template's zone.
         let zone_mask = project
@@ -1609,6 +1619,12 @@ impl Renderer {
             let mask = match ctx.people {
                 Some(people) if layer.is_behind() && !planning => {
                     held = self.behind_people(pm, people, mask);
+                    Some(&held)
+                }
+                // They cannot be found now: hidden (cut everywhere), or
+                // whole in front of them, as it says.
+                None if ctx.people_lost && layer.is_behind() && layer.uncut == cg_core::Uncut::Hide && !planning => {
+                    held = Mask::new(pm.width(), pm.height()).expect("valid size");
                     Some(&held)
                 }
                 _ => mask,
@@ -1845,7 +1861,7 @@ impl Renderer {
     ) -> (cache::Motion, Option<cache::Motion>) {
         use cache::Motion;
         // It (or a group it is in) repeats a movement: drawn again on each frame.
-        if loops(ctx.template, r.layer, ctx.camera.is_some(), ctx.people.is_some()) {
+        if loops(ctx.template, r.layer, ctx.camera.is_some(), ctx.people.is_some() || ctx.people_lost) {
             return (Motion::Moving, None);
         }
         if cg_core::wid::widget_id(&r.layer.kind).is_some() {

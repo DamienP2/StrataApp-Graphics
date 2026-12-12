@@ -1548,6 +1548,7 @@ mod tests {
         Layer {
             anchor: None,
             behind: false,
+            uncut: Default::default(),
             widget: None,
             lit: None,
             list: None,

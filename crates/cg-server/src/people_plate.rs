@@ -64,6 +64,7 @@ fn track_of(c: &CameraSample) -> Track {
         distance: 0.0,
         distortion: c.distortion,
         behind: false,
+        camera: None,
     }
 }
 
@@ -205,7 +206,7 @@ impl Plate {
                     .map(|p| p.0.map(|c| c as f32 / 255.0))
                     .collect();
                 Some(View {
-                    track: v.track,
+                    track: v.track.clone(),
                     file: v.file,
                     rgb,
                 })
@@ -231,7 +232,7 @@ impl Plate {
                 .iter()
                 .map(|v| SavedView {
                     file: v.file.clone(),
-                    track: v.track,
+                    track: v.track.clone(),
                 })
                 .collect(),
         };
@@ -268,9 +269,9 @@ impl Plate {
     /// Where the views were taken, as a grid around them (and around where
     /// the camera looks now, `now`).
     pub fn cover(&self, now: Option<&CameraSample>) -> Cover {
-        let seen: Vec<(Track, (f64, f64))> = self.views.iter().map(|v| (v.track, half_view(&v.track))).collect();
+        let seen: Vec<(Track, (f64, f64))> = self.views.iter().map(|v| (v.track.clone(), half_view(&v.track))).collect();
         let here = now.map(track_of);
-        let mut span = seen.iter().chain(here.as_ref().map(|t| (*t, half_view(t))).iter()).fold(
+        let mut span = seen.iter().chain(here.as_ref().map(|t| (t.clone(), half_view(t))).iter()).fold(
             None::<(f64, f64, f64, f64)>,
             |acc, (t, (hx, hy))| {
                 let b = (t.pan - hx, t.pan + hx, t.tilt - hy, t.tilt + hy);

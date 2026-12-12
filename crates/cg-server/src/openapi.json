@@ -6686,6 +6686,14 @@
        "skipped": {
         "type": "integer",
         "description": "Ticks the channel clock skipped to catch up"
+       },
+       "camera": {
+        "type": "array",
+        "description": "What goes wrong with the camera its graphics follow: its tracking lost (graphics held where it was last seen), its picture lost, the delay set at the mixer too short, its people cut out otherwise than asked or not at all",
+        "items": {
+         "type": "string",
+         "enum": ["tracking", "picture", "delay", "cut"]
+        }
        }
       }
      }

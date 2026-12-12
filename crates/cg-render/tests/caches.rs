@@ -371,3 +371,58 @@ fn a_layer_on_the_screen_goes_behind_the_people_without_tracking() {
     let f = Renderer::new(assets()).render_channel_at(&front, &frames[0].0, OUT, "UTC", ms);
     assert_eq!(f.data[((OUT.height / 2 * OUT.width + 40) * 4 + 3) as usize], 255);
 }
+
+/// The people cannot be found (the picture lost, the cut out failing): a
+/// layer behind them is hidden, or drawn whole in front of them as it
+/// says; never cut by nothing in between.
+#[test]
+fn a_layer_behind_the_people_does_as_it_says_when_they_are_lost() {
+    let t: cg_core::Template = serde_json::from_value(serde_json::json!({
+        "id": "band", "name": "Band", "duration": 10.0, "zone": "", "fields": [],
+        "markers": [],
+        "layers": [{
+            "id": "panel", "name": "Panel", "type": "rect", "behind": true,
+            "props": {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0, "fill": [0.2, 0.4, 0.9, 1.0]}
+        }]
+    }))
+    .unwrap();
+    let mut p = sample::demo_project();
+    p.templates.push(t);
+    let p = Arc::new(p);
+    let mut st = ChannelState::default();
+    take_in(&mut st, &p, "band", None, Some("full-screen"));
+    for _ in 0..12 {
+        st.tick(1.0);
+    }
+    st.camera = Some("am7".into());
+    let (w, h) = (32u32, 18u32);
+    let data: Vec<u8> = (0..w * h).map(|i| if i % w < w / 2 { 255 } else { 0 }).collect();
+    // Found, lost, found again.
+    let mut frames = Vec::new();
+    let mut ms = 1_800_000_000_000.0;
+    for i in 0..6 {
+        let mut s = st.clone();
+        if (2..4).contains(&i) {
+            s.people_lost.insert("am7".into());
+        } else {
+            s.people.insert("am7".into(), Arc::new(cg_core::tracking::People { width: w, height: h, data: data.clone() }));
+        }
+        frames.push((s, ms));
+        ms += 20.0;
+    }
+    same_everywhere(&p, &frames);
+    let alpha = |p: &Project, st: &ChannelState, x: u32| {
+        let f = Renderer::new(assets()).render_channel_at(p, st, OUT, "UTC", ms);
+        f.data[((OUT.height / 2 * OUT.width + x) * 4 + 3) as usize]
+    };
+    assert_eq!(alpha(&p, &frames[0].0, OUT.width - 40), 255, "found: drawn where nobody is");
+    // Lost: hidden by default.
+    assert_eq!(alpha(&p, &frames[2].0, OUT.width - 40), 0, "lost: hidden");
+    assert_eq!(alpha(&p, &frames[2].0, 40), 0);
+    // Lost, in front as it says: whole.
+    let mut front = (*p).clone();
+    front.templates.last_mut().unwrap().layers[0].uncut = cg_core::Uncut::Front;
+    assert_eq!(alpha(&front, &frames[2].0, 40), 255, "lost: whole in front");
+    // Not lost, no people sent (no picture for this camera): whole, as before.
+    assert_eq!(alpha(&p, &st, 40), 255);
+}

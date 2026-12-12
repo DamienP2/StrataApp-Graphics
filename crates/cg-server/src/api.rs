@@ -2608,8 +2608,9 @@ async fn channel_preview(
     if let Some(p) = &project {
         let now = std::time::SystemTime::now();
         let camera = ch.config.load().camera.clone();
-        state.cameras = s.tracking.for_project(p, camera.as_deref(), now);
-        state.people = s.people.for_project(p, camera.as_deref(), now);
+        let frame = ch.config.load().frame_rate.frame_duration();
+        state.cameras = s.tracking.for_project(p, camera.as_deref(), now, frame);
+        (state.people, state.people_lost) = s.people.for_project(p, camera.as_deref(), now);
         state.camera = camera;
     }
     let wanted = q.rendition.as_deref().unwrap_or("main");
@@ -2926,6 +2927,8 @@ async fn put_system_config(
     // The video inputs are the sources the Core gives (its Access tab), whatever the page sent.
     crate::access::apply_known(&mut cfg);
     cfg.normalize();
+    // A camera just added: the delay at the mixer it would need at first, set.
+    crate::cameras::set_mixer(&mut cfg);
     cfg.validate().map_err(bad)?;
     // The projects on air are not settings (they change at once): kept as
     // they are now, « no project » included.

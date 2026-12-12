@@ -1253,6 +1253,11 @@ pub struct ChannelState {
     /// input (set by the server for the renderer, never sent).
     #[serde(skip)]
     pub people: std::collections::BTreeMap<String, std::sync::Arc<crate::tracking::People>>,
+    /// The cameras whose people should be found and cannot be now (their
+    /// picture lost, their cut out failing): the layers behind them do as
+    /// each says (`Layer::uncut`). Set by the server, never sent.
+    #[serde(skip)]
+    pub people_lost: std::collections::BTreeSet<String>,
     /// The channel's camera (its tracking input): the one its graphics
     /// follow, else the one a template of an older version chose
     /// (`Template::camera`). Set by the server for the renderer, never sent.

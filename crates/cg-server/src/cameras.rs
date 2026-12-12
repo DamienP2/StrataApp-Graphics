@@ -11,11 +11,52 @@
 //!
 //! A template of an older version brought in later still follows its own
 //! camera on a channel that has none (`cg_render`, `crate::tracking`).
+//!
+//! The delay at the mixer was computed by older versions when not set
+//! (`InputConfig::mixer`): it is now applied as it is set, and set once to
+//! what was applied (`set_mixer`).
 
 use std::collections::BTreeSet;
 
-use crate::config::ServerConfig;
+use crate::config::{ChannelConfig, ServerConfig};
+use crate::inputs::{InputConfig, InputKind, Method};
 use crate::library::Library;
+
+/// The delay at the mixer older versions applied to a camera whose delay was
+/// not set: the frames the graphics drawn ahead need (a quarter of a frame
+/// to spare), its people found as long as its method takes at first.
+pub fn applied_mixer(c: &InputConfig, channels: &[ChannelConfig]) -> u32 {
+    let ahead = channels
+        .iter()
+        .filter(|ch| ch.camera.as_deref() == Some(c.id.as_str()))
+        .map(|ch| ch.render_ahead.clamp(1, 4))
+        .max()
+        .unwrap_or(2) as f64;
+    let tracking = ((ahead + 0.25).ceil() as u32).saturating_sub(c.delay);
+    let people = if c.image.is_empty() || c.cut.method == Method::None {
+        0
+    } else {
+        1 + (ahead + crate::people::guess(c.cut.method)).ceil().max(1.0) as u32
+    };
+    tracking.max(people)
+}
+
+/// The tracked cameras without a delay at the mixer take the one applied
+/// until now (older settings, a camera just added); whether any did.
+pub fn set_mixer(cfg: &mut ServerConfig) -> bool {
+    let mut changed = false;
+    for i in 0..cfg.inputs.len() {
+        let c = &cfg.inputs[i];
+        if c.kind != InputKind::Tracking || c.mixer.is_some() {
+            continue;
+        }
+        let n = applied_mixer(c, &cfg.channels);
+        tracing::info!(camera = c.name, frames = n, "delay at the mixer set to the one applied");
+        cfg.inputs[i].mixer = Some(n);
+        changed = true;
+    }
+    changed
+}
 
 /// The camera most of `cams` chose (the first one on a tie).
 fn most(cams: &[String]) -> Option<&String> {
@@ -159,6 +200,42 @@ mod tests {
         );
         // Nothing chosen: nothing moves.
         assert!(plan(&channels, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_delay_at_the_mixer_applied_becomes_the_one_set() {
+        let mut cfg = ServerConfig::default();
+        let cam = |id: &str, extra: serde_json::Value| -> InputConfig {
+            let mut v = serde_json::json!({"id": id, "name": id, "kind": "tracking"});
+            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(v).unwrap()
+        };
+        cfg.inputs = vec![
+            // Tracking only, drawn two frames ahead: 3.
+            cam("fr7", serde_json::json!({})),
+            // Its own delay counts.
+            cam("late", serde_json::json!({"delay": 2})),
+            // Its people found (the built-in model at first): 1 + ceil(2 + 0.8) = 4.
+            cam("am7", serde_json::json!({"image": "sdi-1"})),
+            // The empty set's model, three frames ahead: 1 + ceil(3 + 2) = 6.
+            cam("plate", serde_json::json!({"image": "sdi-2", "cut": {"method": "plate"}})),
+            // Nobody cut out: tracking only.
+            cam("none", serde_json::json!({"image": "sdi-3", "cut": {"method": "none"}})),
+            // Set already: kept.
+            cam("set", serde_json::json!({"mixer": 7})),
+        ];
+        cfg.channels = vec![serde_json::from_value(serde_json::json!({
+            "id": "news", "name": "News", "width": 1920, "height": 1080,
+            "frameRate": {"num": 50, "den": 1}, "camera": "plate", "renderAhead": 3
+        }))
+        .unwrap()];
+        assert!(set_mixer(&mut cfg));
+        let got: Vec<Option<u32>> = cfg.inputs.iter().map(|i| i.mixer).collect();
+        assert_eq!(got, vec![Some(3), Some(1), Some(4), Some(6), Some(3), Some(7)]);
+        // Saved as set: nothing more to do, read back the same.
+        assert!(!set_mixer(&mut cfg));
+        let again: ServerConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
+        assert_eq!(again.inputs[3].mixer, Some(6));
     }
 
     #[test]

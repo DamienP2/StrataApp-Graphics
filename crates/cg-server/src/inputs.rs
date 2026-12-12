@@ -67,7 +67,7 @@ pub struct InputConfig {
     /// Tracking: the camera's source number (its samples only).
     #[serde(default = "default_source")]
     pub source: u8,
-    /// Tracking: frames the samples are held, to meet the video.
+    /// Tracking: video frames the samples are held, to meet the video.
     #[serde(default)]
     pub delay: u32,
     /// Tracking: the sensor's width, mm (0: as the camera sends it, else full frame).
@@ -94,8 +94,9 @@ pub struct InputConfig {
     /// Tracking, FreeD: the zoom as the lens counts it, as a focal length.
     #[serde(default, skip_serializing_if = "Zoom::is_default")]
     pub zoom: Zoom,
-    /// Tracking: frames the camera's picture is delayed at the mixer, as set
-    /// there (none: as computed, see `crate::tracking`).
+    /// Tracking: video frames the camera's picture is delayed at the mixer,
+    /// as set there: applied as it is to its tracking and its people (none:
+    /// older settings, set once from what was applied, `crate::cameras`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixer: Option<u32>,
     /// Tracking: its head driven over VISCA over IP (the sweep of the empty set).
@@ -316,9 +317,20 @@ pub struct InputStatus {
     /// A tracked camera with a picture: the people found in it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub people: Option<crate::people::Status>,
-    /// A tracked camera: frames its picture is to be delayed at the mixer.
+    /// A tracked camera: video frames its picture is delayed at the mixer
+    /// (as set, `InputConfig::mixer`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mixer_delay: Option<u32>,
+    /// A tracked camera: video frames it needs there (its graphics drawn
+    /// ahead of their time, its people found), shown only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mixer_need: Option<u32>,
+    /// A tracked camera a channel follows: what goes wrong (`crate::camwatch`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alerts: Vec<crate::camwatch::Cause>,
+    /// A tracked camera: the channels following it with graphics on air.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub on_air: Vec<String>,
     /// A FreeD camera: its zoom as the lens counts it (the calibration).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_zoom: Option<u32>,
@@ -529,8 +541,8 @@ impl Inputs {
                     fps: *l.rate.lock().unwrap_or_else(|p| p.into_inner()),
                     interlaced: l.interlaced.load(Ordering::Relaxed),
                     people: None,
-                    mixer_delay: None,
                     raw_zoom: None,
+                    ..Default::default()
                 }
             })
             .collect()
@@ -634,8 +646,16 @@ pub async fn list(
     require(me.is_some() || s.config.load().public_outputs)?;
     let mut status = s.inputs.status();
     status.extend(s.tracking.status());
+    let mut alerts = crate::camwatch::all(&s);
+    let on_air = crate::camwatch::on_air(&s).await;
     for st in &mut status {
         st.people = s.people.status(&st.id);
+        // Needed at the mixer: for the graphics drawn ahead, for its people found.
+        if let Some(p) = &st.people {
+            st.mixer_need = Some(st.mixer_need.unwrap_or(0).max(p.need));
+        }
+        st.alerts = alerts.remove(&st.id).unwrap_or_default();
+        st.on_air = on_air.get(&st.id).cloned().unwrap_or_default();
     }
     Ok(Json(
         s.config
@@ -651,6 +671,7 @@ pub async fn list(
                     .cloned()
                     .unwrap_or_else(|| InputStatus {
                         id: c.id.clone(),
+                        on_air: on_air.get(&c.id).cloned().unwrap_or_default(),
                         message: if c.enabled {
                             "Not started (save the settings)".into()
                         } else {

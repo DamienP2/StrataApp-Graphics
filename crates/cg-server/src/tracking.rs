@@ -16,9 +16,17 @@
 //! on too (and the first OpenTrackIO groups joined): what is heard there is
 //! listed (`Tracking::discover`). A camera's samples are kept for two seconds, stamped on a steady clock
 //! locked to their arrivals (the network delivers them unevenly). A frame
-//! takes where the camera looked `delay` frames before the frame is shown,
-//! to meet the video it is keyed over: between the two samples around that
-//! time, or on from the last at the same pace for a few samples.
+//! takes where the camera looked `delay` + `mixer` video frames before the
+//! frame is shown, to meet the video it is keyed over: between the two
+//! samples around that time, or on from the last at the same pace for a few
+//! samples, then held.
+//!
+//! The delay at the mixer (`InputConfig::mixer`) is what the mixer was set
+//! to: applied as it is, whatever finds the people and however long it
+//! takes. What the camera needs (`Tracking::need`) is only shown, and said
+//! when the delay set is shorter. A camera that stops sending, is switched
+//! off or started again keeps its graphics where they were last seen
+//! (`Inner::frozen`): they never jump.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
@@ -135,6 +143,9 @@ struct Inner {
     discover_until: Mutex<Option<Instant>>,
     /// The network card of the Tracking role (multicast joined on it).
     iface: Mutex<Option<Ipv4Addr>>,
+    /// Where each camera no longer received (off, started again) was last
+    /// seen: its graphics stay there.
+    frozen: Mutex<HashMap<String, CameraSample>>,
 }
 
 struct Listener {
@@ -152,6 +163,7 @@ impl Default for Tracking {
                 heard: Default::default(),
                 discover_until: Default::default(),
                 iface: Default::default(),
+                frozen: Default::default(),
             }),
         }
     }
@@ -165,16 +177,14 @@ struct Receiver {
 /// One camera: what was received from it.
 struct Cam {
     id: String,
-    /// Its settings (what it is told apart by, its optics, its delays).
-    config: InputConfig,
-    /// Frames late (at the camera's rate).
-    delay: u32,
-    /// Late on top of that, µs: the camera delayed at the mixer while its
-    /// people are found (`crate::people`).
-    extra: AtomicU64,
+    /// Its settings (what it is told apart by, its optics, its delays;
+    /// the optics and delays changed while it runs).
+    config: Mutex<InputConfig>,
     /// How far ahead of their time the channels draw its graphics, µs (the
     /// most seen): its samples must be there by then, not guessed.
     lead: AtomicU64,
+    /// A video frame of the channels showing it, µs (0: none yet, a sample's).
+    frame: AtomicU64,
     /// The time between two samples as they come, s (the middle of the last ones).
     seen: Mutex<Option<f64>>,
     samples: Mutex<VecDeque<(Instant, CameraSample)>>,
@@ -225,10 +235,9 @@ impl Cam {
     fn new(c: &InputConfig) -> Self {
         Self {
             id: c.id.clone(),
-            config: c.clone(),
-            delay: c.delay,
-            extra: AtomicU64::new(0),
+            config: Mutex::new(c.clone()),
             lead: AtomicU64::new(0),
+            frame: AtomicU64::new(0),
             seen: Mutex::new(None),
             samples: Default::default(),
             pace: Default::default(),
@@ -263,29 +272,37 @@ impl Cam {
         }
     }
 
-    /// Frames the camera's picture is delayed at the mixer on top of its own
-    /// `delay`: while its people are found, and so that the graphics drawn
-    /// ahead of their time find its samples there (with a quarter of a
-    /// frame to spare).
-    fn mixer(&self) -> u32 {
-        // As set at the mixer.
-        if let Some(m) = self.config.mixer {
-            return m;
-        }
-        let period = self.period();
-        let people = (self.extra.load(Ordering::Relaxed) as f64 / 1e6 / period).round() as u32;
-        let lead = self.lead.load(Ordering::Relaxed) as f64 / 1e6;
-        let ahead = if lead > 0.0 {
-            ((lead / period + 0.25).ceil() as u32).saturating_sub(self.delay)
-        } else {
-            0
-        };
-        people.max(ahead)
+    /// Video frames its samples are held to meet its picture as it comes in.
+    fn delay(&self) -> u32 {
+        lock(&self.config).delay
     }
 
-    /// The delay, as a duration.
+    /// Video frames its picture is delayed at the mixer, as set there.
+    fn mixer(&self) -> u32 {
+        lock(&self.config).mixer.unwrap_or(0)
+    }
+
+    /// Seconds a video frame lasts: the channels' (a sample's before any showed it).
+    fn frame(&self) -> f64 {
+        match self.frame.load(Ordering::Relaxed) {
+            0 => self.period(),
+            us => us as f64 / 1e6,
+        }
+    }
+
+    /// Video frames at the mixer the graphics drawn ahead of their time need
+    /// to find its samples there, not guessed (a quarter of a frame to spare).
+    fn ahead(&self) -> u32 {
+        let lead = self.lead.load(Ordering::Relaxed) as f64 / 1e6;
+        if lead <= 0.0 {
+            return 0;
+        }
+        ((lead / self.frame() + 0.25).ceil() as u32).saturating_sub(self.delay())
+    }
+
+    /// The delay, as a duration: its own and the mixer's, in video frames.
     fn late(&self) -> Duration {
-        Duration::from_secs_f64((self.delay + self.mixer()) as f64 * self.period())
+        Duration::from_secs_f64((self.delay() + self.mixer()) as f64 * self.frame())
     }
 
     /// Where the camera looked `delay` frames before `t`: between the two
@@ -296,9 +313,9 @@ impl Cam {
     }
 
     /// Where the camera looked when the picture coming at `t` was taken
-    /// (its samples are held `delay` frames to meet it).
-    fn filmed(&self, t: Instant) -> Option<CameraSample> {
-        let held = Duration::from_secs_f64(self.delay as f64 * self.period());
+    /// (its samples are held `delay` frames of `frame` s to meet it).
+    fn filmed(&self, t: Instant, frame: f64) -> Option<CameraSample> {
+        let held = Duration::from_secs_f64(self.delay() as f64 * frame);
         self.around(t.checked_sub(held)?)
     }
 
@@ -342,11 +359,15 @@ impl Cam {
     fn take(&self, mut s: CameraSample, rate: Option<f64>, shown: &tokio::sync::watch::Sender<Shown>) {
         // The input's settings: a sensor mode the camera does not say, the
         // optical centre when it does not send it.
-        if self.config.sensor > 0.0 {
-            s.sensor = self.config.sensor;
+        let (sensor, pupil) = {
+            let c = lock(&self.config);
+            (c.sensor, c.pupil)
+        };
+        if sensor > 0.0 {
+            s.sensor = sensor;
         }
         if !s.pupil_sent {
-            s.pupil = self.config.pupil;
+            s.pupil = pupil;
         }
         if let Some(r) = rate {
             *lock(&self.rate) = Some(r);
@@ -397,7 +418,8 @@ impl Cam {
     /// A FreeD message.
     fn take_freed(&self, d: &freed::D1, shown: &tokio::sync::watch::Sender<Shown>) {
         *lock(&self.raw_zoom) = Some(d.zoom);
-        let mut s = freed::sample(d, &self.config.zoom);
+        let zoom = lock(&self.config).zoom;
+        let mut s = freed::sample(d, &zoom);
         s.sensor = freed::SENSOR_MM;
         self.take(s, None, shown);
     }
@@ -413,12 +435,19 @@ fn port_of(c: &InputConfig) -> u16 {
 }
 
 /// The same reception: what is received, how (its picture and how its
-/// people are cut out are `crate::people`'s, changed while it runs).
+/// people are cut out are `crate::people`'s; its delays and optics are
+/// changed while it runs, its samples kept).
 fn same_reception(a: &InputConfig, b: &InputConfig) -> bool {
     let plain = |c: &InputConfig| InputConfig {
+        name: String::new(),
         image: String::new(),
         cut: Default::default(),
         visca: Default::default(),
+        delay: 0,
+        mixer: None,
+        sensor: 0.0,
+        pupil: 0.0,
+        zoom: Default::default(),
         ..c.clone()
     };
     plain(a) == plain(b)
@@ -650,20 +679,41 @@ impl Tracking {
             .iter()
             .filter(|c| c.enabled && c.kind == InputKind::Tracking && !c.id.is_empty())
             .collect();
+        // The cameras still set (off ones too): theirs stay where they were last seen.
+        let set: BTreeSet<&str> = inputs
+            .iter()
+            .filter(|c| c.kind == InputKind::Tracking)
+            .map(|c| c.id.as_str())
+            .collect();
         {
             let mut running = lock(&self.inner.running);
-            running.retain(|id, r| configs.iter().any(|c| &c.id == id && same_reception(c, &r.config)));
+            let mut frozen = lock(&self.inner.frozen);
+            let now = Instant::now();
+            running.retain(|id, r| match configs.iter().find(|c| &c.id == id && same_reception(c, &r.config)) {
+                Some(c) => {
+                    // Its delays and optics from now on, its samples kept.
+                    r.config = (*c).clone();
+                    *lock(&r.cam.config) = (*c).clone();
+                    true
+                }
+                None => {
+                    if let Some(s) = r.cam.at(now) {
+                        frozen.insert(id.clone(), s);
+                    }
+                    false
+                }
+            });
+            frozen.retain(|id, _| set.contains(id.as_str()));
             for c in configs {
                 running.entry(c.id.clone()).or_insert_with(|| Receiver {
                     config: c.clone(),
                     cam: Arc::new(Cam::new(c)),
                 });
             }
-            // The cameras no longer received are no longer shown.
-            let ids: Vec<String> = running.keys().cloned().collect();
+            // The cameras no longer set are no longer shown (an off one: its last samples, still).
             self.inner.shown.send_if_modified(|m| {
                 let before = m.len();
-                Arc::make_mut(m).retain(|id, _| ids.contains(id));
+                Arc::make_mut(m).retain(|id, _| set.contains(id.as_str()));
                 m.len() != before
             });
         }
@@ -726,13 +776,10 @@ impl Tracking {
         out
     }
 
-    /// Camera `id` is late `late` more (its picture delayed at the mixer).
-    pub fn set_extra(&self, id: &str, late: Duration) {
-        if let Some(r) = lock(&self.inner.running).get(id) {
-            r.cam
-                .extra
-                .store(late.as_micros() as u64, Ordering::Relaxed);
-        }
+    /// Video frames camera `id` needs at the mixer for the graphics drawn
+    /// ahead of their time (its people found take theirs, `crate::people`).
+    pub fn ahead(&self, id: &str) -> Option<u32> {
+        Some(lock(&self.inner.running).get(id)?.cam.ahead())
     }
 
     /// Where camera `id` looks for graphics shown now (late by its delay).
@@ -741,11 +788,11 @@ impl Tracking {
         lock(&self.inner.running).get(id)?.cam.at(Instant::now())
     }
 
-    /// Where camera `id` looked when its picture coming at `t` was taken
-    /// (none while it sends nothing).
-    pub fn filmed(&self, id: &str, t: Instant) -> Option<CameraSample> {
+    /// Where camera `id` looked when its picture coming at `t` was taken,
+    /// its frames `frame` s long (none while it sends nothing).
+    pub fn filmed(&self, id: &str, t: Instant, frame: f64) -> Option<CameraSample> {
         let cam = lock(&self.inner.running).get(id)?.cam.clone();
-        cam.live().then(|| cam.filmed(t)).flatten()
+        cam.live().then(|| cam.filmed(t, frame)).flatten()
     }
 
     /// Camera `id`'s newest sample, and when it came (the sweep of the
@@ -757,19 +804,22 @@ impl Tracking {
     }
 
     /// The cameras a channel's graphics follow, for a frame shown at
-    /// `shown`: the channel's (`camera`), else the ones the templates of
-    /// older versions chose (`Template::camera`).
+    /// `shown` (its frames `frame` long): the channel's (`camera`), else the
+    /// ones the templates of older versions chose (`Template::camera`).
+    /// One no longer received, or not yet again: where it was last seen.
     pub fn for_project(
         &self,
         p: &cg_core::Project,
         camera: Option<&str>,
         shown: SystemTime,
+        frame: Duration,
     ) -> BTreeMap<String, CameraSample> {
         let at = instant_of(shown);
         let lead = shown
             .duration_since(SystemTime::now())
             .map_or(0, |d| d.as_micros() as u64);
         let running = lock(&self.inner.running);
+        let frozen = lock(&self.inner.frozen);
         let mut out = BTreeMap::new();
         let ids: Vec<&str> = match camera {
             Some(c) => vec![c],
@@ -779,11 +829,13 @@ impl Tracking {
             if out.contains_key(id) {
                 continue;
             }
-            if let Some(r) = running.get(id) {
+            let seen = running.get(id).and_then(|r| {
                 r.cam.lead.fetch_max(lead, Ordering::Relaxed);
-                if let Some(s) = r.cam.at(at) {
-                    out.insert(id.to_string(), s);
-                }
+                r.cam.frame.store(frame.as_micros() as u64, Ordering::Relaxed);
+                r.cam.at(at)
+            });
+            if let Some(s) = seen.or_else(|| frozen.get(id).copied()) {
+                out.insert(id.to_string(), s);
             }
         }
         out
@@ -813,6 +865,7 @@ impl Tracking {
                 frames: r.cam.received.load(Ordering::Relaxed),
                 fps: r.cam.live().then(|| 1.0 / r.cam.period()),
                 mixer_delay: Some(r.cam.mixer()),
+                mixer_need: Some(r.cam.ahead()),
                 raw_zoom: *lock(&r.cam.raw_zoom),
                 ..Default::default()
             })
@@ -1214,6 +1267,7 @@ pub async fn discover(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inputs::Method;
 
     /// An OpenTrackIO packet of one segment.
     fn packet(encoding: u8, payload: &[u8]) -> Vec<u8> {
@@ -1388,20 +1442,19 @@ mod tests {
     }
 
     #[test]
-    fn graphics_drawn_ahead_wait_for_their_samples() {
-        // Drawn two frames ahead: three frames late at the mixer (a quarter to spare).
+    fn graphics_drawn_ahead_need_their_samples() {
+        // Drawn two frames ahead: three frames needed at the mixer (a quarter to spare).
         let c = cam(0);
         c.lead.store(40_000, Ordering::Relaxed);
-        assert_eq!(c.mixer(), 3);
+        assert_eq!(c.ahead(), 3);
         // The camera's own delay counts.
         let d = cam(2);
         d.lead.store(40_000, Ordering::Relaxed);
-        assert_eq!(d.mixer(), 1);
-        // Its people found take longer: their delay.
-        d.extra.store(100_000, Ordering::Relaxed);
-        assert_eq!(d.mixer(), 5);
-        // Nothing drawn ahead: no delay.
-        assert_eq!(cam(0).mixer(), 0);
+        assert_eq!(d.ahead(), 1);
+        // Nothing drawn ahead: nothing needed.
+        assert_eq!(cam(0).ahead(), 0);
+        // Needed, not applied: the delay is as set.
+        assert_eq!((c.mixer(), c.late()), (0, Duration::ZERO));
     }
 
     #[test]
@@ -1584,11 +1637,103 @@ mod tests {
     }
 
     #[test]
-    fn the_mixer_delay_set_there_is_kept() {
-        let mut c = cam(0);
-        c.lead.store(40_000, Ordering::Relaxed);
-        assert_eq!(c.mixer(), 3);
-        c.config.mixer = Some(5);
-        assert_eq!(c.mixer(), 5);
+    fn the_mixer_delay_set_there_is_applied_in_video_frames() {
+        let c = cam(1);
+        lock(&c.config).mixer = Some(4);
+        // Needing more: as set all the same.
+        c.lead.store(200_000, Ordering::Relaxed);
+        assert_eq!(c.mixer(), 4);
+        assert_eq!(c.late(), Duration::from_millis(100));
+        // Samples at 100 a second, video at 50: video frames.
+        *lock(&c.rate) = Some(100.0);
+        c.frame.store(20_000, Ordering::Relaxed);
+        assert_eq!(c.late(), Duration::from_millis(100));
+        assert_eq!(c.ahead(), 10);
+    }
+
+    /// A tracking input on a free port, with its picture, delays and cut out.
+    fn input(port: u16, mixer: u32) -> InputConfig {
+        InputConfig {
+            id: "fr7".into(),
+            kind: InputKind::Tracking,
+            port,
+            multicast: false,
+            source: 1,
+            delay: 1,
+            mixer: Some(mixer),
+            image: "sdi-1".into(),
+            ..serde_json::from_str(r#"{"name":"FR7"}"#).unwrap()
+        }
+    }
+
+    /// Samples given to camera `id` (as received, 20 ms apart, the last one now).
+    fn give(t: &Tracking, id: &str, pans: &[f64]) {
+        let cam = lock(&t.inner.running).get(id).unwrap().cam.clone();
+        *lock(&cam.rate) = Some(50.0);
+        let now = Instant::now();
+        let mut kept = lock(&cam.samples);
+        kept.clear();
+        for (i, p) in pans.iter().enumerate() {
+            kept.push_back((now - Duration::from_millis(20 * (pans.len() - 1 - i) as u64), pan(*p)));
+        }
+    }
+
+    fn late_of(t: &Tracking, id: &str) -> Duration {
+        lock(&t.inner.running).get(id).unwrap().cam.late()
+    }
+
+    #[test]
+    fn cutting_out_otherwise_or_not_at_all_keeps_the_delay_and_the_samples() {
+        let t = Tracking::default();
+        let mut c = input(free_port(), 4);
+        t.apply(std::slice::from_ref(&c), None);
+        give(&t, "fr7", &[1.0, 2.0, 3.0]);
+        let before = late_of(&t, "fr7");
+        assert_eq!(before, Duration::from_millis(100));
+        for method in [Method::None, Method::Plate, Method::Fine, Method::Auto] {
+            c.cut.method = method;
+            t.apply(std::slice::from_ref(&c), None);
+            assert_eq!(late_of(&t, "fr7"), before, "{method:?}");
+            assert!(t.newest("fr7").is_some(), "samples kept ({method:?})");
+        }
+        // Its delays changed: applied, the samples kept (nothing jumps).
+        c.mixer = Some(6);
+        c.sensor = 24.9;
+        t.apply(std::slice::from_ref(&c), None);
+        assert_eq!(late_of(&t, "fr7"), Duration::from_millis(140));
+        assert!(t.newest("fr7").is_some());
+        t.apply(&[], None);
+    }
+
+    #[test]
+    fn graphics_stay_where_a_camera_was_last_seen() {
+        let p = cg_core::sample::demo_project();
+        let frame = Duration::from_millis(20);
+        let t = Tracking::default();
+        let mut c = input(free_port(), 0);
+        c.delay = 0;
+        t.apply(std::slice::from_ref(&c), None);
+        give(&t, "fr7", &[10.0, 12.0]);
+        let shown = |t: &Tracking| t.for_project(&p, Some("fr7"), SystemTime::now(), frame).get("fr7").map(|s| s.pan);
+        let seen = shown(&t).unwrap();
+        // Where it is now (on from its last sample for the time the test took).
+        assert!((seen - 12.0).abs() < 0.5, "{seen}");
+        // It stops sending: on a few samples at the same pace, then held there.
+        let cam = lock(&t.inner.running).get("fr7").unwrap().cam.clone();
+        let later = cam.at(Instant::now() + Duration::from_secs(3)).unwrap().pan;
+        assert!((later - 18.0).abs() < 1e-6, "{later}");
+        // Switched off: where it was last seen, not where the layers were drawn.
+        c.enabled = false;
+        t.apply(std::slice::from_ref(&c), None);
+        assert!((shown(&t).unwrap() - seen).abs() < 0.5);
+        // On again (received anew): there until its samples come.
+        c.enabled = true;
+        t.apply(std::slice::from_ref(&c), None);
+        assert!((shown(&t).unwrap() - seen).abs() < 0.5);
+        give(&t, "fr7", &[30.0, 31.0]);
+        assert!((shown(&t).unwrap() - 31.0).abs() < 0.5);
+        // Removed from the settings: forgotten.
+        t.apply(&[], None);
+        assert!(shown(&t).is_none());
     }
 }

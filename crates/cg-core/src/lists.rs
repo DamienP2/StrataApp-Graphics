@@ -673,6 +673,7 @@ fn roll_group(g: &Layer, id: &str, motion: Option<Motion>) -> Layer {
         motion,
         anchor: None,
         behind: false,
+        uncut: Default::default(),
         widget: None,
         lit: None,
         list: None,
