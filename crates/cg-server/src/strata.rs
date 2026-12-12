@@ -153,9 +153,6 @@ fn doc(
                 "title": w(fr, "Graphics", "Habillage"),
                 "icon": "layers",
                 "fields": [
-                    { "key": "publicOutputs", "type": "switch",
-                      "label": w(fr, "HTML5 pages without signing in", "Pages HTML5 sans connexion"),
-                      "value": cfg.public_outputs },
                     { "key": "timezone", "type": "text",
                       "label": w(fr, "Time zone of the clocks", "Fuseau des horloges"),
                       "placeholder": w(fr, "The server's", "Celui du serveur"),
@@ -289,7 +286,6 @@ async fn put_settings(
     for (k, v) in &b.values {
         let text = || v.as_str().unwrap_or("").trim().to_string();
         match k.as_str() {
-            "publicOutputs" => cfg.public_outputs = v.as_bool().unwrap_or(cfg.public_outputs),
             "timezone" => cfg.timezone = text(),
             "mos.projectId" => cfg.mos.project_id = text(),
             "rooms" => {
