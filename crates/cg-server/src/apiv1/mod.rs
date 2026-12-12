@@ -13,6 +13,7 @@
 //! log), as the actor of the request: the API key, or "OSC <ip>" /
 //! "TCP <ip>".
 
+pub mod ctl;
 mod osc;
 mod status;
 mod tcp;
@@ -25,8 +26,9 @@ use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -36,7 +38,7 @@ use tokio::sync::broadcast;
 
 use crate::antenna::{Actor, ActorKind};
 use crate::api::{bad, not_found, ApiResult};
-use crate::auth::{self, CurrentUser, User};
+use crate::auth::{self, User};
 use crate::state::{Event, Shared};
 
 pub use status::{channel_status, Status};
@@ -57,12 +59,41 @@ pub fn router() -> Router<Shared> {
 /// Starts the OSC and TCP listeners enabled in the settings; returns when
 /// the engine cycle ends.
 pub async fn serve(s: Shared) {
-    // Stopped with this task (dropping the set aborts them): their ports
+    // Stopped with this task (dropping the sets aborts them): their ports
     // are free for the next cycle.
-    let mut listeners = tokio::task::JoinSet::new();
-    listeners.spawn(osc::serve(s.clone()));
-    listeners.spawn(tcp::serve(s.clone()));
-    crate::state::until_true(s.closing.subscribe()).await;
+    let mut background = tokio::task::JoinSet::new();
+    background.spawn(ctl::feedback(s.clone()));
+    let mut core = ctl::subscribe();
+    loop {
+        let own = s.config.load().control.clone();
+        let (osc_on, tcp_on) = (ctl::listener(&own, "osc"), ctl::listener(&own, "tcp"));
+        ctl::set_error("osc", None);
+        ctl::set_error("tcp", None);
+        let mut listeners = tokio::task::JoinSet::new();
+        if let Some(p) = osc_on.clone() {
+            listeners.spawn(osc::serve(s.clone(), p));
+        }
+        if let Some(p) = tcp_on.clone() {
+            listeners.spawn(tcp::serve(s.clone(), p));
+        }
+        // Until the Core changes what they listen to (they start again),
+        // or the cycle ends.
+        loop {
+            tokio::select! {
+                r = core.changed() => {
+                    if r.is_err() {
+                        crate::state::until_true(s.closing.subscribe()).await;
+                        return;
+                    }
+                    if ctl::listener(&own, "osc") != osc_on || ctl::listener(&own, "tcp") != tcp_on {
+                        break;
+                    }
+                }
+                _ = crate::state::until_true(s.closing.subscribe()) => return,
+            }
+        }
+        drop(listeners);
+    }
 }
 
 // ------------------------------------------------------------- memory ----
@@ -80,17 +111,23 @@ struct Hub {
     cues: Mutex<HashMap<String, Cue>>,
     /// Something only this API knows changed (a cue): the status again.
     poke: broadcast::Sender<()>,
-    /// Feedback WebSockets and TCP connections open now.
-    sockets: AtomicUsize,
+    /// Feedback WebSockets open now.
+    ws: AtomicUsize,
+    /// TCP connections open now.
+    tcp: AtomicUsize,
     /// OSC senders, last heard.
     osc_peers: Mutex<HashMap<IpAddr, Instant>>,
+    /// HTTP callers (automations), last heard.
+    http_peers: Mutex<HashMap<IpAddr, Instant>>,
 }
 
 static HUB: LazyLock<Hub> = LazyLock::new(|| Hub {
     cues: Default::default(),
     poke: broadcast::channel(16).0,
-    sockets: AtomicUsize::new(0),
+    ws: AtomicUsize::new(0),
+    tcp: AtomicUsize::new(0),
     osc_peers: Default::default(),
+    http_peers: Default::default(),
 });
 
 pub fn cue_of(channel: &str) -> Cue {
@@ -110,43 +147,122 @@ fn set_cue(channel: &str, f: impl FnOnce(&mut Cue)) {
 /// Control surfaces connected: feedback sockets, TCP connections, and OSC
 /// senders heard in the last minute.
 pub fn surfaces() -> usize {
-    let osc = HUB
-        .osc_peers
+    HUB.ws.load(Ordering::Relaxed) + HUB.tcp.load(Ordering::Relaxed) + recent(&HUB.osc_peers)
+}
+
+/// Senders heard in the last minute.
+fn recent(peers: &Mutex<HashMap<IpAddr, Instant>>) -> usize {
+    peers
         .lock()
         .map(|mut p| {
             p.retain(|_, at| at.elapsed() < Duration::from_secs(60));
             p.len()
         })
-        .unwrap_or(0);
-    HUB.sockets.load(Ordering::Relaxed) + osc
+        .unwrap_or(0)
 }
 
-/// Counts a connected surface while it lives.
-struct Connected;
+/// The clients of each protocol, for the Core (`/strata/api/state`).
+pub fn clients() -> serde_json::Value {
+    serde_json::json!({
+        "http": recent(&HUB.http_peers),
+        "ws": HUB.ws.load(Ordering::Relaxed),
+        "osc": recent(&HUB.osc_peers),
+        "tcp": HUB.tcp.load(Ordering::Relaxed),
+    })
+}
+
+/// Counts a connected surface while it lives (a feedback WebSocket, a TCP
+/// connection).
+struct Connected(&'static AtomicUsize);
 
 impl Connected {
-    fn new() -> Self {
-        HUB.sockets.fetch_add(1, Ordering::Relaxed);
+    fn new(tcp: bool) -> Self {
+        let n = if tcp { &HUB.tcp } else { &HUB.ws };
+        n.fetch_add(1, Ordering::Relaxed);
         let _ = HUB.poke.send(());
-        Connected
+        ctl::poke_core();
+        Connected(n)
     }
 }
 
 impl Drop for Connected {
     fn drop(&mut self) {
-        HUB.sockets.fetch_sub(1, Ordering::Relaxed);
+        self.0.fetch_sub(1, Ordering::Relaxed);
         let _ = HUB.poke.send(());
+        ctl::poke_core();
     }
 }
 
-fn heard_osc(ip: IpAddr) {
-    let new = HUB
-        .osc_peers
+fn heard(peers: &Mutex<HashMap<IpAddr, Instant>>, ip: IpAddr) {
+    let new = peers
         .lock()
         .map(|mut p| p.insert(ip, Instant::now()).is_none())
         .unwrap_or(false);
     if new {
         let _ = HUB.poke.send(());
+        ctl::poke_core();
+    }
+}
+
+fn heard_osc(ip: IpAddr) {
+    heard(&HUB.osc_peers, ip)
+}
+
+/// Who calls the control API over HTTP or its WebSocket: a person the Core
+/// sends (Graphics' own pages), else an automation, as the Core sets the
+/// API (on, allowed addresses, its key; Graphics' own API keys work too).
+/// With an older Core: Graphics' API keys, as before.
+pub struct Caller(pub User, pub Actor);
+
+impl FromRequestParts<Shared> for Caller {
+    type Rejection = Fail;
+
+    async fn from_request_parts(parts: &mut Parts, s: &Shared) -> Result<Self, Fail> {
+        let person = User::from_headers(&parts.headers);
+        let Some(c) = ctl::from_core().filter(|_| person.is_none()) else {
+            return auth::Acting::from_request_parts(parts, s)
+                .await
+                .map(|auth::Acting(u, a)| Caller(u, a));
+        };
+        let ws = parts
+            .headers
+            .get(header::UPGRADE)
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
+        let proto = if ws { "ws" } else { "http" };
+        let p = c.proto(proto);
+        if !p.enabled {
+            return Err((StatusCode::FORBIDDEN, "the API is off".into()));
+        }
+        let ip = ctl::client_ip(&parts.headers).unwrap_or(IpAddr::from([127, 0, 0, 1]));
+        if !allowed(ip, &p.allow) {
+            return Err((StatusCode::FORBIDDEN, "not an allowed address".into()));
+        }
+        if !ws {
+            heard(&HUB.http_peers, ip);
+        }
+        match auth::bearer(parts) {
+            Some(t) if ctl::is_core_key(&t) => Ok(Caller(
+                auth::automation("core-key", "API"),
+                Actor {
+                    kind: ActorKind::Api,
+                    id: "core-key".into(),
+                    name: "API".into(),
+                },
+            )),
+            Some(t) => s
+                .auth
+                .actor_for_token(&t)
+                .map(|(u, a)| Caller(u, a))
+                .ok_or((StatusCode::UNAUTHORIZED, "wrong key".into())),
+            None if p.key => Err((StatusCode::UNAUTHORIZED, "the key is missing".into())),
+            None => {
+                let name = proto.to_ascii_uppercase();
+                Ok(Caller(
+                    auth::automation(&format!("{proto}:{ip}"), &format!("{name} {ip}")),
+                    surface_actor(&name, ip),
+                ))
+            }
+        }
     }
 }
 
@@ -997,7 +1113,7 @@ fn segments(rest: &str) -> Vec<String> {
 
 async fn channel_post(
     State(s): State<Shared>,
-    auth::Acting(me, actor): auth::Acting,
+    Caller(me, actor): Caller,
     station: crate::stations::OnStation,
     Path((channel, rest)): Path<(String, String)>,
     Query(q): Query<BTreeMap<String, String>>,
@@ -1022,7 +1138,7 @@ async fn channel_post(
 
 async fn channel_get(
     State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
+    Caller(me, _): Caller,
     Path((channel, rest)): Path<(String, String)>,
 ) -> ApiResult<Json<status::ChannelStatus>> {
     let channel = channel_id(&s, &channel, |id| me.sees_channel(id))?;
@@ -1036,7 +1152,7 @@ async fn channel_get(
     Ok(Json(channel_status(&s, ch, Some(&me)).await))
 }
 
-async fn all_status(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Json<Status> {
+async fn all_status(State(s): State<Shared>, Caller(me, _): Caller) -> Json<Status> {
     Json(status::status(&s, Some(&me), None).await)
 }
 
@@ -1049,7 +1165,7 @@ struct FeedbackQuery {
 /// The status on connect, then again each time it changes.
 async fn feedback(
     State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
+    Caller(me, _): Caller,
     Query(q): Query<FeedbackQuery>,
     ws: WebSocketUpgrade,
 ) -> Response {
@@ -1064,7 +1180,7 @@ async fn feedback(
 }
 
 async fn feedback_session(s: Shared, mut socket: WebSocket, me: User, only: Option<String>) {
-    let _connected = Connected::new();
+    let _connected = Connected::new(false);
     let mut w = Watcher::new(&s, Some(me), only);
     loop {
         tokio::select! {

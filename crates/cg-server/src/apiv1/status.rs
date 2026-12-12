@@ -29,6 +29,8 @@ pub struct Status {
 pub struct Control {
     pub osc: Listener,
     pub tcp: Listener,
+    /// Set in Strata Core (Graphics › Control, API), not here.
+    pub managed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -390,19 +392,24 @@ pub async fn status(s: &Shared, user: Option<&User>, only: Option<&str>) -> Stat
         channels.push(channel_status(s, ch, user).await);
     }
     let c = &s.config.load().control;
+    let core = super::ctl::from_core();
+    let listener = |which: &str, own: u16| {
+        let on = super::ctl::listener(c, which);
+        let port = match (&on, &core) {
+            (Some(p), _) => p.port,
+            (None, Some(core)) => core.proto(which).port,
+            (None, None) => own,
+        };
+        Listener { enabled: on.is_some(), port }
+    };
     Status {
         kind: "status",
         server_time: crate::state::now_ms(),
         surfaces: super::surfaces(),
         control: Control {
-            osc: Listener {
-                enabled: c.osc_enabled,
-                port: c.osc_port,
-            },
-            tcp: Listener {
-                enabled: c.tcp_enabled,
-                port: c.tcp_port,
-            },
+            osc: listener("osc", c.osc_port),
+            tcp: listener("tcp", c.tcp_port),
+            managed: core.is_some(),
         },
         channels,
     }

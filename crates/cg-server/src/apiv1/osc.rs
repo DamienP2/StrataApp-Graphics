@@ -164,19 +164,68 @@ pub fn words(addr: &str) -> Option<Vec<String>> {
     )
 }
 
-pub async fn serve(s: Shared) {
-    let cfg = s.config.load().control.clone();
-    if !cfg.osc_enabled {
-        return;
+/// An OSC message: its address and arguments (strings, numbers, booleans).
+pub fn encode(addr: &str, args: &[Arg]) -> Vec<u8> {
+    fn pad(out: &mut Vec<u8>, s: &str) {
+        out.extend_from_slice(s.as_bytes());
+        out.push(0);
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
     }
-    let sock = match UdpSocket::bind(("0.0.0.0", cfg.osc_port)).await {
+    let mut out = Vec::new();
+    pad(&mut out, addr);
+    let mut tags = String::from(",");
+    let mut data = Vec::new();
+    for a in args {
+        match a {
+            Arg::Int(i) => {
+                tags.push('i');
+                data.extend_from_slice(&i.to_be_bytes());
+            }
+            Arg::Float(f) => {
+                tags.push('f');
+                data.extend_from_slice(&f.to_bits().to_be_bytes());
+            }
+            Arg::Str(s) => {
+                tags.push('s');
+                pad(&mut data, s);
+            }
+            Arg::Bool(b) => tags.push(if *b { 'T' } else { 'F' }),
+            Arg::Long(i) => {
+                tags.push('h');
+                data.extend_from_slice(&i.to_be_bytes());
+            }
+            Arg::Double(f) => {
+                tags.push('d');
+                data.extend_from_slice(&f.to_bits().to_be_bytes());
+            }
+            Arg::Blob(b) => {
+                tags.push('b');
+                data.extend_from_slice(&(b.len() as u32).to_be_bytes());
+                data.extend_from_slice(b);
+                while !data.len().is_multiple_of(4) {
+                    data.push(0);
+                }
+            }
+            Arg::Nil => tags.push('N'),
+        }
+    }
+    pad(&mut out, &tags);
+    out.extend(data);
+    out
+}
+
+pub async fn serve(s: Shared, cfg: super::ctl::Proto) {
+    let sock = match UdpSocket::bind(("0.0.0.0", cfg.port)).await {
         Ok(sock) => sock,
         Err(e) => {
-            tracing::error!(port = cfg.osc_port, "OSC: cannot listen: {e}");
+            tracing::error!(port = cfg.port, "OSC: cannot listen: {e}");
+            super::ctl::set_error("osc", Some(format!("port {}: {e}", cfg.port)));
             return;
         }
     };
-    tracing::info!(port = cfg.osc_port, "OSC control listening");
+    tracing::info!(port = cfg.port, "OSC control listening");
     let mut buf = vec![0u8; 65_536];
     loop {
         let Ok((n, from)) = sock.recv_from(&mut buf).await else {
@@ -225,34 +274,6 @@ mod tests {
         }
     }
 
-    fn encode(addr: &str, args: &[Arg]) -> Vec<u8> {
-        let mut out = Vec::new();
-        pad(&mut out, addr);
-        let mut tags = String::from(",");
-        let mut data = Vec::new();
-        for a in args {
-            match a {
-                Arg::Int(i) => {
-                    tags.push('i');
-                    data.extend_from_slice(&i.to_be_bytes());
-                }
-                Arg::Float(f) => {
-                    tags.push('f');
-                    data.extend_from_slice(&f.to_bits().to_be_bytes());
-                }
-                Arg::Str(s) => {
-                    tags.push('s');
-                    pad(&mut data, s);
-                }
-                Arg::Bool(b) => tags.push(if *b { 'T' } else { 'F' }),
-                _ => unreachable!(),
-            }
-        }
-        pad(&mut out, &tags);
-        out.extend(data);
-        out
-    }
-
     #[test]
     fn apiv1_osc_messages() {
         let p = encode(
@@ -296,6 +317,13 @@ mod tests {
         pad(&mut bare, "/strata/main/undo");
         assert_eq!(parse(&bare).unwrap()[0].args, vec![]);
         assert!(words("/other/main/next").is_none());
+    }
+
+    #[test]
+    fn apiv1_osc_encode_round_trip() {
+        let args = vec![Arg::Str("Bandeau".into()), Arg::Int(3), Arg::Bool(false), Arg::Double(0.5), Arg::Blob(vec![1, 2, 3])];
+        let m = parse(&encode("/strata/state/main/onair", &args)).unwrap();
+        assert_eq!((m[0].addr.as_str(), &m[0].args), ("/strata/state/main/onair", &args));
     }
 
     #[test]

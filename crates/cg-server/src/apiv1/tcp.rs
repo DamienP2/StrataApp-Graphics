@@ -84,19 +84,18 @@ fn path_words(words: Vec<String>) -> Vec<String> {
     }
 }
 
-pub async fn serve(s: Shared) {
-    let cfg = s.config.load().control.clone();
-    if !cfg.tcp_enabled {
-        return;
-    }
-    let listener = match TcpListener::bind(("0.0.0.0", cfg.tcp_port)).await {
+pub async fn serve(s: Shared, cfg: super::ctl::Proto) {
+    let listener = match TcpListener::bind(("0.0.0.0", cfg.port)).await {
         Ok(l) => l,
         Err(e) => {
-            tracing::error!(port = cfg.tcp_port, "TCP control: cannot listen: {e}");
+            tracing::error!(port = cfg.port, "TCP control: cannot listen: {e}");
+            super::ctl::set_error("tcp", Some(format!("port {}: {e}", cfg.port)));
             return;
         }
     };
-    tracing::info!(port = cfg.tcp_port, "TCP control listening");
+    tracing::info!(port = cfg.port, "TCP control listening");
+    // The connections end with the listener (turned off, another port).
+    let mut sessions = tokio::task::JoinSet::new();
     let open = Arc::new(AtomicUsize::new(0));
     loop {
         let Ok((sock, peer)) = listener.accept().await else {
@@ -109,7 +108,8 @@ pub async fn serve(s: Shared) {
         }
         open.fetch_add(1, Ordering::Relaxed);
         let (s, open) = (s.clone(), open.clone());
-        tokio::spawn(async move {
+        while sessions.try_join_next().is_some() {}
+        sessions.spawn(async move {
             let closing = crate::state::until_true(s.closing.subscribe());
             tokio::select! {
                 _ = session(&s, sock, ip) => {}
@@ -192,7 +192,7 @@ fn from_a_browser(line: &str) -> bool {
 }
 
 async fn session(s: &Shared, sock: TcpStream, ip: IpAddr) {
-    let _connected = Connected::new();
+    let _connected = Connected::new(true);
     let (rd, mut wr) = sock.into_split();
     // Lines are read on their own (reading a line cannot be cut short by
     // a status to send).

@@ -25,7 +25,8 @@ interface V1Channel {
 }
 interface V1Status {
   surfaces: number;
-  control: { osc: { enabled: boolean; port: number }; tcp: { enabled: boolean; port: number } };
+  /** `managed`: set in Strata Core (Graphics › Control, API). */
+  control: { osc: { enabled: boolean; port: number }; tcp: { enabled: boolean; port: number }; managed?: boolean };
   channels: V1Channel[];
 }
 interface Control {
@@ -335,7 +336,7 @@ export function ApiButtons({ keys, onCreateKey, head }: { keys: ApiKey[]; onCrea
           <pre className="btn1-pre">{connectionJson}</pre>
         </Panel>
 
-        {admin && <ControlSettings onSaved={() => setTimeout(() => void load(), 3000)} />}
+        {admin && !status?.control.managed && <ControlSettings onSaved={() => setTimeout(() => void load(), 3000)} />}
       </div>
     </div>
   );

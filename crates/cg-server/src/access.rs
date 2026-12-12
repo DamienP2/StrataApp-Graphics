@@ -87,6 +87,8 @@ fn ask() -> Result<Given, String> {
     let list = core.sources()?;
     let app = crate::core::app_id();
     let rt = core.get(&format!("/api/apps/{}/runtime", crate::core::segment(&app)))?;
+    // The control surfaces and the API, as the Core sets them.
+    crate::apiv1::ctl::set_from_runtime(&rt);
     let chosen = rt["appSources"].as_array().is_some_and(|a| !a.is_empty());
     let sources = list
         .sources

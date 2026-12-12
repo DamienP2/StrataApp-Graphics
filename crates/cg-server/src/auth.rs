@@ -511,6 +511,40 @@ pub fn token_from(parts: &Parts) -> Option<String> {
         .filter(|t| t.starts_with(API_KEY_PREFIX))
 }
 
+/// The key an automation sends, whatever it is (`?key=` or
+/// `Authorization: Bearer`): one of Graphics or the one of the Core.
+pub fn bearer(parts: &Parts) -> Option<String> {
+    if let Some(q) = parts.uri.query() {
+        if let Some(k) = q.split('&').find_map(|kv| kv.strip_prefix("key=")) {
+            return Some(k.to_string());
+        }
+    }
+    parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+/// An automation that drives the channels (the Core's API key, a surface
+/// let in without a key): an Operator.
+pub fn automation(id: &str, name: &str) -> User {
+    User {
+        id: format!("api:{id}"),
+        username: name.to_string(),
+        display_name: name.to_string(),
+        role: Role::Operator,
+        projects: None,
+        channels: None,
+        disabled: false,
+        lang: String::new(),
+        theme: String::new(),
+        access: true,
+    }
+}
+
 /// The person (as the Core says) or the automation (its API key).
 fn who(parts: &Parts, s: &crate::state::Shared) -> Option<(User, crate::antenna::Actor)> {
     if let Some(u) = User::from_headers(&parts.headers).or_else(User::dev) {

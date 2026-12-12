@@ -32,6 +32,7 @@ pub fn routes() -> Router<Shared> {
         .route("/strata/mos/objects", get(mos_objects))
         .route("/strata/mos/channels", get(mos_channels))
         .route("/strata/mos/key", get(mos_key))
+        .route("/strata/api/state", get(api_state))
         .route("/api/core/sources", get(core_sources))
         .route("/api/core/destinations", get(core_destinations))
 }
@@ -78,6 +79,12 @@ async fn access(headers: HeaderMap) -> Json<Value> {
 async fn mos_objects(State(s): State<Shared>) -> Json<Value> {
     let projects: Vec<_> = s.library.read().await.list().cloned().collect();
     Json(crate::mos::objects(&projects))
+}
+
+/// The live state of the control API, for Graphics › Control, API in the
+/// Core: clients, listeners, variables.
+async fn api_state(State(s): State<Shared>) -> Json<Value> {
+    Json(crate::apiv1::ctl::state(&s).await)
 }
 
 /// The channels, for the control rooms of the newsroom (the Core lists them
@@ -135,7 +142,7 @@ fn doc(
         .collect();
     let mut targets = vec![json!({ "value": "", "label": w(fr, "Automatic", "Automatique") })];
     targets.extend(projects.iter().map(|(id, name)| json!({ "value": id, "label": name })));
-    json!({ "sections": [
+    let mut d = json!({ "sections": [
         {
             "id": "sorties",
             "name": w(fr, "Output streams", "Flux de sorties"),
@@ -215,7 +222,15 @@ fn doc(
                 ],
             }],
         },
-    ]})
+    ]});
+    // A Core that sets the control surfaces and the API shows them in its
+    // own tabs (Control, API).
+    if crate::apiv1::ctl::from_core().is_some() {
+        if let Some(l) = d["sections"].as_array_mut() {
+            l.retain(|x| x["id"] != "control");
+        }
+    }
+    d
 }
 
 async fn channels_of(s: &Shared) -> Vec<(String, String)> {

@@ -48,3 +48,252 @@ name = "Administrer"
 
 [scopes]
 app_sources = true
+
+# Contrôle et API, montrés par le Core (Réglages › Graphics › Contrôle, API) :
+# il garde les réglages et les donne (`control` du runtime), Graphics écoute.
+[control]
+osc = 9000
+tcp = 9001
+
+[api]
+http = "/api/v1"
+events = "/api/v1/feedback"
+state = "/strata/api/state"
+
+[[api.commands]]
+id = "take"
+group = "Antenne"
+name = "Prendre"
+description = "Passe à l’antenne un graphique du conducteur (ou un modèle)."
+http = "POST /{channel}/take/{graphic}"
+osc = "/strata/{channel}/take/{graphic}"
+tcp = "{channel} take {graphic}"
+response = '{"ok": true, "channel": "main", "done": "take Bandeau titre"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "graphic", name = "Graphique", description = "id, nom ou position dans le conducteur (1 = le premier), ou un modèle", example = "1" },
+]
+
+[[api.commands]]
+id = "next"
+group = "Antenne"
+name = "Suivant"
+description = "Prend le graphique suivant de la playlist, comme NEXT dans l’opérateur."
+http = "POST /{channel}/next"
+osc = "/strata/{channel}/next"
+tcp = "{channel} next"
+response = '{"ok": true, "channel": "main", "done": "take Météo"}'
+params = [{ id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" }]
+
+[[api.commands]]
+id = "cue"
+group = "Antenne"
+name = "Préparer"
+description = "Choisit ce que prend le prochain Suivant."
+http = "POST /{channel}/cue/{graphic}"
+osc = "/strata/{channel}/cue/{graphic}"
+tcp = "{channel} cue {graphic}"
+response = '{"ok": true, "channel": "main", "done": "cue Météo"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "graphic", name = "Graphique", description = "id, nom ou position dans le conducteur", example = "2" },
+]
+
+[[api.commands]]
+id = "continue"
+group = "Antenne"
+name = "Continuer"
+description = "Fait repartir le graphique arrêté sur une pause."
+http = "POST /{channel}/continue/{zone}"
+osc = "/strata/{channel}/continue/{zone}"
+tcp = "{channel} continue {zone}"
+response = '{"ok": true, "channel": "main", "done": "continue lower"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "zone", name = "Zone", description = "id, nom ou couche de la zone", example = "lower" },
+]
+
+[[api.commands]]
+id = "out"
+group = "Antenne"
+name = "Sortir"
+description = "Sort le graphique d’une zone, avec son animation de sortie."
+http = "POST /{channel}/out/{zone}"
+osc = "/strata/{channel}/out/{zone}"
+tcp = "{channel} out {zone}"
+response = '{"ok": true, "channel": "main", "done": "out lower"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "zone", name = "Zone", description = "id, nom ou couche de la zone ; all : toutes", example = "all" },
+]
+
+[[api.commands]]
+id = "clear"
+group = "Antenne"
+name = "Effacer"
+description = "Retire tout de suite, sans animation de sortie."
+http = "POST /{channel}/clear/{zone}"
+osc = "/strata/{channel}/clear/{zone}"
+tcp = "{channel} clear {zone}"
+response = '{"ok": true, "channel": "main", "done": "clear all"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "zone", name = "Zone", description = "id, nom ou couche de la zone ; all : toutes", example = "all" },
+]
+
+[[api.commands]]
+id = "undo"
+group = "Antenne"
+name = "Annuler"
+description = "Annule la dernière action d’antenne du canal."
+http = "POST /{channel}/undo"
+osc = "/strata/{channel}/undo"
+tcp = "{channel} undo"
+response = '{"ok": true, "channel": "main", "done": "undo"}'
+params = [{ id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" }]
+
+[[api.commands]]
+id = "value"
+group = "Données"
+name = "Changer un champ"
+description = "Change un champ du graphique à l’antenne dans une zone."
+http = "POST /{channel}/value/{zone}/{field}"
+osc = "/strata/{channel}/value/{zone}/{field} \"{value}\""
+tcp = "{channel} value {zone} {field} \"{value}\""
+body = '{"value": "{value}"}'
+response = '{"ok": true, "channel": "main", "done": "value lower name"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "zone", name = "Zone", description = "id, nom ou couche de la zone", example = "lower" },
+  { id = "field", name = "Champ", description = "la clé du champ", example = "name" },
+  { id = "value", name = "Valeur", description = "le nouveau texte", example = "Marie Curie" },
+]
+
+[[api.commands]]
+id = "update"
+group = "Données"
+name = "Mettre à jour"
+description = "Change des valeurs du graphique à l’antenne (des paires clé valeur)."
+http = "POST /{channel}/update/{zone}"
+osc = "/strata/{channel}/update/{zone} {field} \"{value}\""
+tcp = "{channel} update {zone} {field}=\"{value}\""
+body = '{"data": {"{field}": "{value}"}}'
+response = '{"ok": true, "channel": "main", "done": "update lower"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "zone", name = "Zone", description = "id, nom ou couche de la zone", example = "lower" },
+  { id = "field", name = "Champ", description = "la clé d’un champ (plusieurs paires possibles)", example = "name" },
+  { id = "value", name = "Valeur", description = "sa valeur", example = "Marie Curie" },
+]
+
+[[api.commands]]
+id = "row"
+group = "Données"
+name = "Ligne de données"
+description = "Passe à une autre ligne d’une source de données du graphique à l’antenne."
+http = "POST /{channel}/row/{zone}/{step}"
+osc = "/strata/{channel}/row/{zone}/{step}"
+tcp = "{channel} row {zone} {step}"
+response = '{"ok": true, "channel": "main", "done": "row lower scores 3"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "zone", name = "Zone", description = "id, nom ou couche de la zone", example = "lower" },
+  { id = "step", name = "Ligne", description = "next, prev, first, last ou un numéro (1 = la première)", example = "next" },
+]
+
+[[api.commands]]
+id = "trigger"
+group = "Animation"
+name = "Déclencheur"
+description = "Lance un déclencheur du projet chargé."
+http = "POST /{channel}/trigger/{name}"
+osc = "/strata/{channel}/trigger/{name}"
+tcp = "{channel} trigger {name}"
+response = '{"ok": true, "channel": "main", "done": "trigger but"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "name", name = "Nom", description = "le nom du déclencheur", example = "but" },
+]
+
+[[api.commands]]
+id = "widget"
+group = "Animation"
+name = "Widget"
+description = "Pilote un widget du graphique à l’antenne (chrono, compte à rebours…)."
+http = "POST /{channel}/widget/{zone}/{widget}/{op}"
+osc = "/strata/{channel}/widget/{zone}/{widget}/{op}"
+tcp = "{channel} widget {zone} {widget} {op}"
+response = '{"ok": true, "channel": "main", "done": "widget lower clock start"}'
+params = [
+  { id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" },
+  { id = "zone", name = "Zone", description = "id, nom ou couche de la zone", example = "lower" },
+  { id = "widget", name = "Widget", description = "id ou nom du widget", example = "clock" },
+  { id = "op", name = "Action", description = "start, pause, toggle, reset, restart ou une action du widget", example = "start" },
+]
+
+[[api.commands]]
+id = "status"
+group = "État"
+name = "Lire l’état"
+description = "Chaque canal : graphiques et leur tally, zones, comptes à rebours, verrous, santé."
+http = "GET /status"
+tcp = "status"
+response = '{"type": "status", "surfaces": 2, "channels": [{"id": "main", "name": "Principal", "next": {"id": "i2", "name": "Météo"}, "zones": [{"id": "lower", "onAir": true, "item": {"id": "i1", "name": "Bandeau titre"}}]}]}'
+
+[[api.commands]]
+id = "channel-status"
+group = "État"
+name = "État d’un canal"
+description = "Le même état, pour un canal."
+http = "GET /{channel}/status"
+tcp = "status {channel}"
+response = '{"id": "main", "name": "Principal", "next": {"id": "i2", "name": "Météo"}, "zones": [{"id": "lower", "onAir": true}]}'
+params = [{ id = "channel", name = "Canal", description = "id ou nom du canal", choices = "channel", example = "main" }]
+
+[[api.commands]]
+id = "feedback"
+group = "État"
+name = "Retours en direct"
+description = "L’état à la connexion, puis à chaque changement."
+http = "WS /feedback"
+tcp = "watch"
+response = '{"type": "status", "serverTime": 1765000000000, "channels": [{"id": "main", "zones": [{"id": "lower", "onAir": true}]}]}'
+
+[[api.vars]]
+id = "{channel}_project"
+name = "Projet chargé"
+osc = "/strata/state/{channel}/project"
+
+[[api.vars]]
+id = "{channel}_next"
+name = "Graphique suivant"
+osc = "/strata/state/{channel}/next"
+
+[[api.vars]]
+id = "{channel}_onair"
+name = "À l’antenne"
+description = "Les graphiques à l’antenne, toutes zones"
+osc = "/strata/state/{channel}/onair"
+
+[[api.vars]]
+id = "{channel}_live"
+name = "Quelque chose à l’antenne"
+description = "1 ou 0"
+osc = "/strata/state/{channel}/live"
+
+[[api.vars]]
+id = "{channel}_ok"
+name = "Sorties en marche"
+description = "1 ou 0"
+osc = "/strata/state/{channel}/ok"
+
+[[api.vars]]
+id = "{channel}_{zone}_onair"
+name = "À l’antenne dans la zone"
+osc = "/strata/state/{channel}/{zone}/onair"
+
+[[api.vars]]
+id = "{channel}_{zone}_countdown"
+name = "Compte à rebours de la zone"
+description = "secondes"
+osc = "/strata/state/{channel}/{zone}/countdown"
