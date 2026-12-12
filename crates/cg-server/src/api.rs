@@ -53,6 +53,7 @@ pub fn router() -> Router<Shared> {
             "/api/inputs/{id}/plate",
             get(crate::people::plate_cover).post(crate::people::plate),
         )
+        .route("/api/inputs/{id}/sweep", post(crate::sweep::sweep))
         .route("/api/tracking/discover", get(crate::tracking::discover))
         .route("/api/keys", get(list_keys).post(create_key))
         .route("/api/keys/{id}", axum::routing::delete(delete_key))

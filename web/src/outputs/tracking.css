@@ -374,6 +374,74 @@
   background: var(--accent-soft);
   color: var(--text);
 }
+.tk2-sweep-row {
+  flex-wrap: wrap;
+}
+.tk2-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+.tk2-progress i {
+  display: block;
+  height: 100%;
+  background: var(--pvw);
+  transition: width 0.3s;
+}
+.tk2-range {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.tk2-range .num-field {
+  gap: 4px;
+}
+.tk2-range .num-field .scrub {
+  min-width: 0;
+  flex: none;
+  font-size: var(--fs-11);
+  color: var(--text-3);
+}
+.tk2-range .num-field input {
+  min-width: 0;
+}
+.tk2-range .num-field .suffix {
+  width: auto;
+}
+.tk2-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+.tk2-log li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tk2-log span {
+  width: 40px;
+  flex: none;
+  text-align: right;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.tk2-log small {
+  margin-left: auto;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.tk2-log li.warn {
+  color: var(--warn, var(--text));
+}
 .tk2-rows > label.tk2-zoom {
   grid-template-columns: 84px minmax(0, 1fr) 64px;
 }

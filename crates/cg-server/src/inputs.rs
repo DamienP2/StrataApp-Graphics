@@ -98,6 +98,45 @@ pub struct InputConfig {
     /// there (none: as computed, see `crate::tracking`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixer: Option<u32>,
+    /// Tracking: its head driven over VISCA over IP (the sweep of the empty set).
+    #[serde(default, skip_serializing_if = "Visca::is_default")]
+    pub visca: Visca,
+}
+
+/// A head driven over VISCA over IP (`crate::visca`, `crate::sweep`):
+/// nothing is driven unless `on`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Visca {
+    pub on: bool,
+    /// Its address ("" = the one its tracking comes from, `InputConfig::from`).
+    pub address: String,
+    pub port: u16,
+    pub model: crate::visca::Model,
+    /// The sweep: degrees each way in pan and tilt, the tightest zoom (times the widest).
+    pub pan: f64,
+    pub tilt: f64,
+    pub zoom: f64,
+}
+
+impl Default for Visca {
+    fn default() -> Self {
+        Self {
+            on: false,
+            address: String::new(),
+            port: crate::visca::PORT,
+            model: crate::visca::Model::Auto,
+            pan: 45.0,
+            tilt: 15.0,
+            zoom: 3.0,
+        }
+    }
+}
+
+impl Visca {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// What a tracked camera sends (`crate::tracking`).
@@ -897,6 +936,7 @@ mod tests {
             from: String::new(),
             zoom: Zoom::default(),
             mixer: None,
+            visca: Visca::default(),
         }
     }
 

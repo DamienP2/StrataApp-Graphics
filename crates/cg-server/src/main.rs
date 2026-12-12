@@ -44,11 +44,13 @@ mod space;
 mod state;
 mod dests;
 mod strata;
+mod sweep;
 mod stations;
 mod thumbs;
 mod timecode;
 mod tpllib;
 mod tracking;
+mod visca;
 mod web;
 mod webimages;
 mod webproxy;
@@ -183,6 +185,7 @@ pub async fn serve(
     let inputs = Arc::new(inputs::Inputs::default());
     let tracking = Arc::new(tracking::Tracking::default());
     let people = Arc::new(people::People::new(data_dir.clone()));
+    let sweeps = Arc::new(sweep::Sweeps::default());
     let perf = Arc::new(perf::Perf::default());
     // Each iteration is one engine "cycle"; settings changes end the cycle
     // and the loop rebuilds everything with the new configuration.
@@ -237,6 +240,7 @@ pub async fn serve(
             inputs: inputs.clone(),
             tracking: tracking.clone(),
             people: people.clone(),
+            sweeps: sweeps.clone(),
             perf: perf.clone(),
             config: arc_swap::ArcSwap::from_pointee(config),
             started_at,
@@ -366,6 +370,8 @@ pub async fn serve(
     // The destinations of the Core stop sending our flows.
     let _ = tokio::task::spawn_blocking(dests::give_back_all).await;
     inputs.stop();
+    // The heads swept: back where they were.
+    sweeps.stop_all();
     tracking.stop();
     tracing::info!("stopped");
     Ok(())

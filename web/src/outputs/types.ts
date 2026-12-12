@@ -100,7 +100,24 @@ export interface InputConfig {
   zoom?: Partial<ZoomCal>;
   /** Tracking: frames its picture is delayed at the mixer, as set there (computed when missing). */
   mixer?: number;
+  /** Tracking: its head driven over VISCA over IP (the sweep of the empty set); off when missing. */
+  visca?: Partial<ViscaCfg>;
 }
+
+/** A head driven over VISCA over IP (crates/cg-server/src/inputs.rs `Visca`). */
+export interface ViscaCfg {
+  on: boolean;
+  /** "" = the address its tracking comes from. */
+  address: string;
+  port: number;
+  model: 'auto' | 'am7' | 'fr7';
+  /** The sweep: degrees each way, the tightest zoom (times the widest). */
+  pan: number;
+  tilt: number;
+  zoom: number;
+}
+
+export const VISCA_DEFAULTS: ViscaCfg = { on: false, address: '', port: 52381, model: 'auto', pan: 45, tilt: 15, zoom: 3 };
 
 export type TrackProtocol = 'opentrackio' | 'freed';
 
@@ -144,6 +161,18 @@ export interface PlateCover {
   capturing: boolean;
   views: number;
   coverage?: number;
+  /** The last sweep by the head. */
+  sweep?: Sweep;
+}
+
+/** A sweep of the empty set by the head (crates/cg-server/src/sweep.rs `Status`). */
+export interface Sweep {
+  phase: 'running' | 'returning' | 'done' | 'stopped' | 'failed';
+  done: number;
+  total: number;
+  kept: number;
+  error?: string;
+  log: { at: number; what: string; pan?: number; tilt?: number; zoom?: number }[];
 }
 
 /** How a tracked camera's people are cut out. */

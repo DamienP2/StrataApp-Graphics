@@ -83,7 +83,7 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: '3 Découpe : IA, ou Plateau (balayez le plateau vide).', en: '3 Cut out: AI, or Plate (sweep the empty set).' },
+        say: { fr: '3 Découpe : IA, ou Plateau (balayez le plateau vide, à la main ou par la tourelle en VISCA).', en: '3 Cut out: AI, or Plate (sweep the empty set, by hand or by the head over VISCA).' },
         at: () => shown('.tk2-modes'),
         done: 'next',
       },

@@ -418,6 +418,7 @@ fn same_reception(a: &InputConfig, b: &InputConfig) -> bool {
     let plain = |c: &InputConfig| InputConfig {
         image: String::new(),
         cut: Default::default(),
+        visca: Default::default(),
         ..c.clone()
     };
     plain(a) == plain(b)
@@ -745,6 +746,14 @@ impl Tracking {
     pub fn filmed(&self, id: &str, t: Instant) -> Option<CameraSample> {
         let cam = lock(&self.inner.running).get(id)?.cam.clone();
         cam.live().then(|| cam.filmed(t)).flatten()
+    }
+
+    /// Camera `id`'s newest sample, and when it came (the sweep of the
+    /// empty set: is it still, does it come).
+    pub fn newest(&self, id: &str) -> Option<(Instant, CameraSample)> {
+        let cam = lock(&self.inner.running).get(id)?.cam.clone();
+        let s = lock(&cam.samples).back().copied();
+        s
     }
 
     /// The cameras a channel's graphics follow, for a frame shown at

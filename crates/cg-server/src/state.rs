@@ -400,6 +400,8 @@ pub struct AppState {
     pub tracking: Arc<crate::tracking::Tracking>,
     /// The people the tracked cameras see (kept across engine restarts).
     pub people: Arc<crate::people::People>,
+    /// The sweeps of the empty set by the heads (VISCA over IP).
+    pub sweeps: Arc<crate::sweep::Sweeps>,
     /// Load of the machine, the channels, outputs and inputs (kept across engine restarts).
     pub perf: Arc<crate::perf::Perf>,
     /// The settings (those applied while the engine runs replace it).

@@ -1,4 +1,4 @@
-import { Ban, Box, Brush, ChevronDown, ChevronRight, Crosshair, Eraser, Plus, RotateCcw, ScanLine, Sparkles, Trash2, User, VideoOff, X } from 'lucide-react';
+import { Ban, Box, Brush, ChevronDown, ChevronRight, Crosshair, Eraser, Move3d, Plus, RotateCcw, ScanLine, Sparkles, Square, Trash2, User, VideoOff, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../store';
 import { t, tc, tn } from '../i18n';
@@ -7,7 +7,7 @@ import { NumberField } from '../ui/fields';
 import { anchorFrom, follow, useCameras } from '../engine/tracking';
 import { useLiveFrame } from '../engine/liveInputs';
 import { num } from '../perf/format';
-import { CUT_DEFAULTS, TRACK_PORTS, ZOOM_DEFAULTS, type Cut, type FoundTracker, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Stroke, type TrackProtocol, type ZoomCal } from './types';
+import { CUT_DEFAULTS, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type Cut, type FoundTracker, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Stroke, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
 import { OnSwitch } from './OnSwitch';
 import { inputState, useInputStatus, type Tone } from './Inputs';
 import './tracking.css';
@@ -29,6 +29,9 @@ const same = (a: Cut, b: Cut) => JSON.stringify(a) === JSON.stringify(b);
 const protocolOf = (i: InputConfig): TrackProtocol => i.protocol ?? 'opentrackio';
 const portOf = (i: InputConfig) => i.port || TRACK_PORTS[protocolOf(i)];
 const PROTOCOLS: Record<TrackProtocol, string> = { opentrackio: 'OpenTrackIO', freed: 'FreeD' };
+/** The head driven over VISCA over IP, the defaults where missing. */
+const viscaOf = (i?: InputConfig): ViscaCfg => ({ ...VISCA_DEFAULTS, ...i?.visca });
+const HEADS: Record<ViscaCfg['model'], string> = { auto: '', am7: 'BRC-AM7', fr7: 'ILME-FR7' };
 
 /** Three ways to cut the people out: none, the AI (the finer model, else the built-in one), the empty set. */
 type Mode = 'none' | 'ai' | 'plate';
@@ -141,6 +144,7 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
           info={status.find((x) => x.id === current.id)}
           lights={lightsOf(current, cfg, saved, status)}
           savedCut={cutOf((saved.inputs ?? []).find((x) => x.id === current.id) ?? current)}
+          savedInput={(saved.inputs ?? []).find((x) => x.id === current.id)}
           edit={(fn) => editInput(current.id, fn)}
           editAll={edit}
           remove={() => remove(current.id)}
@@ -189,6 +193,7 @@ function Camera({
   info,
   lights,
   savedCut,
+  savedInput,
   edit,
   editAll,
   remove,
@@ -201,6 +206,7 @@ function Camera({
   info?: InputInfo;
   lights: Lights;
   savedCut: Cut;
+  savedInput?: InputConfig;
   edit: Edit;
   editAll: (fn: (c: ServerConfig) => void) => void;
   remove: () => void;
@@ -307,7 +313,7 @@ function Camera({
           <Position input={i} info={info} edit={edit} found={found} others={others} />
         </Step>
         <Step n={3} title={tc('trkview', 'Cut out')}>
-          <CutStep input={i} cut={cut} setCut={setCut} info={info} tool={tool} setTool={setTool} />
+          <CutStep input={i} saved={savedInput} edit={edit} cut={cut} setCut={setCut} info={info} tool={tool} setTool={setTool} />
         </Step>
         <Step n={4} title={t('Channels')}>
           <div className="tk2-chips">
@@ -516,6 +522,7 @@ function Position({ input: i, info, edit, found, others }: { input: InputConfig;
           <NumberField value={i.source ?? 1} min={0} max={255} onChange={(v) => manual((x) => void (x.source = Math.max(0, Math.min(255, Math.round(v) || 0))))} />
         </label>
       </Fold>
+      <Head input={i} edit={edit} />
       <Fold label={t('Refine')}>
         <label>
           <span>{tc('camera', 'Delay')}</span>
@@ -559,6 +566,46 @@ function Position({ input: i, info, edit, found, others }: { input: InputConfig;
   );
 }
 
+/** The head driven over VISCA over IP (the automatic sweep): off unless switched on; its address the tracking's. */
+function Head({ input: i, edit }: { input: InputConfig; edit: Edit }) {
+  const v = viscaOf(i);
+  const set = (patch: Partial<ViscaCfg>) =>
+    edit((x) => {
+      const next = { ...viscaOf(x), ...patch };
+      if (JSON.stringify(next) === JSON.stringify(VISCA_DEFAULTS)) delete x.visca;
+      else x.visca = next;
+    });
+  return (
+    <Fold label={t('Head control')} open={v.on}>
+      <label>
+        <span>VISCA</span>
+        <OnSwitch on={v.on} onChange={(on) => set({ on, address: on && !v.address ? (i.from ?? '') : v.address })} />
+      </label>
+      {v.on && (
+        <>
+          <label>
+            <span>{t('Address')}</span>
+            <input value={v.address} placeholder={i.from} spellCheck={false} onChange={(e) => set({ address: e.target.value.trim() })} />
+          </label>
+          <label>
+            <span>{t('Port')}</span>
+            <NumberField value={v.port} min={1} max={65535} onChange={(p) => set({ port: Math.max(1, Math.min(65535, Math.round(p) || VISCA_DEFAULTS.port)) })} />
+          </label>
+          <label>
+            <span>{t('Model')}</span>
+            <Dropdown
+              value={v.model}
+              title={t('Model')}
+              options={(Object.keys(HEADS) as ViscaCfg['model'][]).map((m) => ({ value: m, label: HEADS[m] || t('Auto') }))}
+              onChange={(m) => set({ model: m as ViscaCfg['model'] })}
+            />
+          </label>
+        </>
+      )}
+    </Fold>
+  );
+}
+
 /** One end of a FreeD zoom: its focal length, and the raw zoom there (taken from the camera as it is now). */
 function ZoomEnd({ label, raw, mm, now, set }: { label: string; raw: number; mm: number; now?: number; set: (raw: number, mm: number) => void }) {
   return (
@@ -583,7 +630,7 @@ function deviceText(p?: InputInfo['people']): string | null {
   return `CPU · ${tn(d.threads ?? 1, '{n} core', '{n} cores')}${ms}`;
 }
 
-function CutStep({ input: i, cut, setCut, info, tool, setTool }: { input: InputConfig; cut: Cut; setCut: (p: Partial<Cut>) => void; info?: InputInfo; tool: Tool; setTool: (t: Tool) => void }) {
+function CutStep({ input: i, saved, edit, cut, setCut, info, tool, setTool }: { input: InputConfig; saved?: InputConfig; edit: Edit; cut: Cut; setCut: (p: Partial<Cut>) => void; info?: InputInfo; tool: Tool; setTool: (t: Tool) => void }) {
   const mode = modeOf(cut);
   const p = info?.people;
   const modes = [
@@ -627,7 +674,7 @@ function CutStep({ input: i, cut, setCut, info, tool, setTool }: { input: InputC
           {t('Automatic')} · {t(p!.fallback!)}
         </div>
       )}
-      {mode === 'plate' && i.image && <Plate id={i.id} />}
+      {mode === 'plate' && i.image && <Plate input={i} saved={saved} edit={edit} />}
       {mode !== 'none' && (
         <Fold label={t('Refine')}>
           {slider('contour', t('Contour'), -10, 10, (v) => signed(v, 'px'))}
@@ -651,8 +698,9 @@ function CutStep({ input: i, cut, setCut, info, tool, setTool }: { input: InputC
   );
 }
 
-/** The empty set, swept with nobody in front: the directions seen, where the camera looks now. */
-function Plate({ id }: { id: string }) {
+/** The empty set, swept with nobody in front: the directions seen, where the camera looks now; by hand, or by the head (VISCA). */
+function Plate({ input, saved, edit }: { input: InputConfig; saved?: InputConfig; edit: Edit }) {
+  const id = input.id;
   const [cover, setCover] = useState<PlateCover | null>(null);
   const cam = useCameras((x) => x.samples[id]);
   useEffect(() => {
@@ -669,6 +717,13 @@ function Plate({ id }: { id: string }) {
     };
   }, [id]);
   const act = (a: 'start' | 'stop' | 'clear') => void api('POST', `/api/inputs/${encodeURIComponent(id)}/plate`, { act: a }).catch(() => {});
+  const v = viscaOf(input);
+  const sweep = cover?.sweep;
+  const auto = sweep?.phase === 'running' || sweep?.phase === 'returning';
+  const drive = (a: 'start' | 'stop') => void api('POST', `/api/inputs/${encodeURIComponent(id)}/sweep`, a === 'start' ? { act: a, pan: v.pan, tilt: v.tilt, zoom: v.zoom } : { act: a }).catch(() => {});
+  const setRange = (patch: Partial<ViscaCfg>) => edit((x) => void (x.visca = { ...viscaOf(x), ...patch }));
+  // Driven only once switched on and saved.
+  const driven = viscaOf(saved).on;
   if (!cover) return null;
   // The cell the camera looks at.
   const col = cam ? Math.floor(((cover.left - cam.pan) / (cover.left - cover.right)) * cover.cols) : -1;
@@ -681,18 +736,59 @@ function Plate({ id }: { id: string }) {
           <i key={k} className={`${v >= 0.95 ? 'ok' : v > 0 ? 'part' : ''} ${k === here ? 'here' : ''}`} />
         ))}
       </div>
+      {sweep && auto && (
+        <div className="tk2-progress" role="progressbar" aria-valuemin={0} aria-valuemax={sweep.total} aria-valuenow={sweep.done}>
+          <i style={{ width: `${sweep.total ? (100 * sweep.done) / sweep.total : 0}%` }} />
+        </div>
+      )}
       <div className="tk2-sweep-row">
-        <button type="button" className={`btn small tk2-sweep ${cover.capturing ? 'on' : ''}`} onClick={() => act(cover.capturing ? 'stop' : 'start')}>
+        <button type="button" className={`btn small tk2-sweep ${cover.capturing ? 'on' : ''}`} disabled={auto} onClick={() => act(cover.capturing ? 'stop' : 'start')}>
           <ScanLine size={13} />
-          {cover.capturing ? `${t('Sweeping…')} ${cover.coverage != null ? `${num(cover.coverage * 100, 0)} %` : ''}` : t('Sweep the empty set')}
+          {cover.capturing ? `${t('Sweeping…')} ${cover.coverage != null ? `${num(cover.coverage * 100, 0)} %` : ''}` : driven ? tc('plate', 'Sweep') : t('Sweep the empty set')}
         </button>
+        {driven &&
+          (auto ? (
+            <button type="button" className="btn small tk2-sweep on" onClick={() => drive('stop')}>
+              <Square size={12} />
+              {sweep.phase === 'returning' ? tc('sweep', 'Back to start') : sweep.total ? `${t('Stop')} · ${sweep.done}/${sweep.total}` : t('Stop')}
+            </button>
+          ) : (
+            <button type="button" className="btn small tk2-sweep" disabled={cover.capturing} onClick={() => drive('start')}>
+              <Move3d size={13} />
+              {t('Sweep automatically')}
+            </button>
+          ))}
         {!!cover.views && (
-          <button type="button" className="icon-btn ghost" title={`${t('Clear')} · ${tn(cover.views, '{n} view', '{n} views')}`} onClick={() => act('clear')}>
+          <button type="button" className="icon-btn ghost" disabled={auto} title={`${t('Clear')} · ${tn(cover.views, '{n} view', '{n} views')}`} onClick={() => act('clear')}>
             <Trash2 size={13} />
           </button>
         )}
       </div>
+      {driven && !auto && (
+        <div className="tk2-range">
+          <NumberField label="Pan ±" value={v.pan} min={0} max={170} suffix="°" onChange={(x) => setRange({ pan: Math.max(0, Math.min(170, Math.round(x))) })} />
+          <NumberField label="Tilt ±" value={v.tilt} min={0} max={60} suffix="°" onChange={(x) => setRange({ tilt: Math.max(0, Math.min(60, Math.round(x))) })} />
+          <NumberField label="Zoom" value={v.zoom} min={1} max={10} step={0.5} precision={1} suffix="×" onChange={(x) => setRange({ zoom: Math.max(1, Math.min(10, x)) })} />
+        </div>
+      )}
+      {sweep && <SweepLog sweep={sweep} />}
     </div>
+  );
+}
+
+/** The last lines of the sweep by the head: what it did, why it stopped. */
+function SweepLog({ sweep }: { sweep: Sweep }) {
+  const lines = sweep.log.slice(-4);
+  return (
+    <ol className="tk2-log">
+      {lines.map((l, k) => (
+        <li key={`${l.at}-${k}`} className={l.what === sweep.error ? 'warn' : ''}>
+          <span>{num(l.at, 1)} s</span>
+          {tc('sweep', l.what)}
+          {l.pan != null && l.tilt != null && <small>{`${deg(l.pan)} · ${deg(l.tilt)}`}</small>}
+        </li>
+      ))}
+    </ol>
   );
 }
 

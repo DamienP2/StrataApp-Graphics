@@ -164,12 +164,23 @@ struct Cam {
     plate: Mutex<Plate>,
     /// Its views are being taken.
     capturing: AtomicBool,
+    /// One view asked for (the sweep by the head, `crate::sweep`).
+    snap: Mutex<Snap>,
     /// Where the camera looked for its newest picture.
     sample: Mutex<Option<CameraSample>>,
     /// How much of that the empty set covers.
     coverage: Mutex<Option<f32>>,
     /// What finds them now, and why not the one asked for.
     using: Mutex<(Method, String)>,
+}
+
+/// One view of the empty set asked for: from a picture that comes after
+/// `after`, once `skip` more came (the camera still); whether it was kept.
+#[derive(Default)]
+struct Snap {
+    after: Option<Instant>,
+    skip: u32,
+    kept: Option<bool>,
 }
 
 /// A picture with its people, for the page.
@@ -199,6 +210,7 @@ impl Cam {
             items: Mutex::new(Vec::new()),
             plate: Mutex::new(plate),
             capturing: AtomicBool::new(false),
+            snap: Mutex::new(Snap::default()),
             sample: Mutex::new(None),
             coverage: Mutex::new(None),
             using: Mutex::new((Method::Auto, String::new())),
@@ -565,6 +577,34 @@ impl People {
         true
     }
 
+    /// Whether camera `id`'s people are found (it has a picture).
+    pub fn has(&self, id: &str) -> bool {
+        lock(&self.cams).contains_key(id)
+    }
+
+    /// One view of the empty set from the picture `frames` pictures from
+    /// now: whether it was kept (not when what it sees is known); Err when
+    /// none came within `wait`.
+    pub fn snap(&self, id: &str, frames: u32, wait: Duration) -> Result<bool, ()> {
+        let cam = lock(&self.cams).get(id).cloned().ok_or(())?;
+        *lock(&cam.snap) = Snap {
+            after: Some(Instant::now()),
+            skip: frames,
+            kept: None,
+        };
+        let until = Instant::now() + wait;
+        while Instant::now() < until {
+            cam.ask();
+            if let Some(k) = lock(&cam.snap).kept {
+                *lock(&cam.snap) = Snap::default();
+                return Ok(k);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        *lock(&cam.snap) = Snap::default();
+        Err(())
+    }
+
     /// The camera's empty set as a grid of the directions swept, whether it
     /// is being taken, its views, how much of the view now it covers.
     pub fn plate_cover(&self, id: &str) -> Option<PlateCover> {
@@ -580,6 +620,7 @@ impl People {
             capturing: cam.capturing.load(Ordering::Relaxed),
             views,
             coverage,
+            sweep: None,
         })
     }
 
@@ -756,7 +797,7 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String, 
         let picture = shrink(&pic, W, H);
         let camera = tracking.filmed(&id, at);
         *lock(&cam.sample) = camera;
-        plate_views(&cam, &pic, camera.as_ref(), &mut fine);
+        plate_views(&cam, &pic, at, camera.as_ref(), &mut fine);
         match rough(net, &picture) {
             Ok(people) => {
                 let finer = finely(&cam, &data, &mut fine, &pic, &picture, camera.as_ref());
@@ -780,19 +821,38 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String, 
     }
 }
 
-/// The empty set: the picture kept as a view while it is taken, and how
-/// much of what the camera sees it covers (every tenth picture).
-fn plate_views(cam: &Cam, pic: &Pixmap, camera: Option<&CameraSample>, st: &mut FineState) {
+/// The empty set: the picture kept as a view while it is taken (or the
+/// one asked for, `People::snap`), and how much of what the camera sees it
+/// covers (every tenth picture).
+fn plate_views(cam: &Cam, pic: &Pixmap, at: Instant, camera: Option<&CameraSample>, st: &mut FineState) {
     let capturing = cam.capturing.load(Ordering::Relaxed);
-    if !capturing && lock(&cam.cut).method != Method::Plate {
+    // The view asked for: this picture?
+    let snap = {
+        let mut sn = lock(&cam.snap);
+        match sn.after {
+            Some(after) if at > after && sn.kept.is_none() && camera.is_some() => {
+                if sn.skip > 0 {
+                    sn.skip -= 1;
+                    false
+                } else {
+                    true
+                }
+            }
+            _ => false,
+        }
+    };
+    if !capturing && !snap && lock(&cam.cut).method != Method::Plate {
         return;
     }
     let Some(sample) = camera else {
         *lock(&cam.coverage) = None;
         return;
     };
-    if capturing {
-        lock(&cam.plate).offer(&shrink(pic, PW, PH), sample);
+    if capturing || snap {
+        let kept = lock(&cam.plate).offer(&shrink(pic, PW, PH), sample);
+        if snap {
+            lock(&cam.snap).kept = Some(kept);
+        }
     }
     st.since += 1;
     if capturing || st.since >= 10 || lock(&cam.coverage).is_none() {
@@ -1802,10 +1862,13 @@ pub struct PlateCover {
     pub views: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage: Option<f32>,
+    /// The sweep by the head (`crate::sweep`), the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sweep: Option<crate::sweep::Status>,
 }
 
-/// `GET /api/inputs/<id>/plate`: the camera's empty set, cell by cell (404
-/// when its people are not found).
+/// `GET /api/inputs/<id>/plate`: the camera's empty set, cell by cell, and
+/// the sweep by the head (404 when its people are not found).
 pub async fn plate_cover(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
@@ -1815,8 +1878,9 @@ pub async fn plate_cover(
         return StatusCode::FORBIDDEN.into_response();
     }
     let people = s.people.clone();
+    let sweep = s.sweeps.status(&id);
     match tokio::task::spawn_blocking(move || people.plate_cover(&id)).await {
-        Ok(Some(c)) => Json(c).into_response(),
+        Ok(Some(c)) => Json(PlateCover { sweep, ..c }).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }

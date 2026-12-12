@@ -1843,6 +1843,7 @@ mod tests {
             inputs: Default::default(),
             tracking: Default::default(),
             people: Default::default(),
+            sweeps: Default::default(),
             perf: Default::default(),
             config: arc_swap::ArcSwap::from_pointee(config),
             started_at: std::time::SystemTime::now(),
