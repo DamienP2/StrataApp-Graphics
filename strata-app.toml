@@ -25,6 +25,14 @@ key = "/strata/mos/key"
 [outputs]
 name = "Sorties"
 
+# Les médias (images, vidéos, sons, polices, fichiers importés dans les projets) : le Core
+# donne le dossier (STRATA_STORAGE_MEDIA) et la limite ; Graphics refuse un ajout qui la dépasse.
+[[storage]]
+id = "media"
+name = "Médias"
+description = "Les images, vidéos, sons, polices et fichiers importés dans les projets."
+usage = "/strata/storage/media"
+
 [[rights]]
 id = "graphics.access"
 group = "Graphics"

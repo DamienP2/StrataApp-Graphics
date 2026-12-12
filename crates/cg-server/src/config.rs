@@ -443,6 +443,9 @@ pub struct ServerConfig {
     /// production station of one of them drives these (`crate::stations`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rooms: Vec<RoomConfig>,
+    /// The media space (`crate::space`).
+    #[serde(default)]
+    pub media: MediaConfig,
     /// Pre-0.2 single-channel outputs, moved into the first channel on load.
     #[serde(default, skip_serializing)]
     outputs: Option<OutputsConfig>,
@@ -469,8 +472,24 @@ impl Default for ServerConfig {
             inputs: Vec::new(),
             control: ControlConfig::default(),
             rooms: Vec::new(),
+            media: MediaConfig::default(),
             outputs: None,
         }
+    }
+}
+
+/// The media space: what Graphics keeps there (Strata Core › Graphics ›
+/// Storage).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MediaConfig {
+    /// The largest file that may be added, in GB (1024³ bytes).
+    pub max_file_gb: u32,
+}
+
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self { max_file_gb: 2 }
     }
 }
 
@@ -530,6 +549,7 @@ impl ServerConfig {
     /// Ids for every destination; the channels of older versions' sites
     /// become one list, site after site.
     pub fn normalize(&mut self) {
+        self.media.max_file_gb = self.media.max_file_gb.clamp(1, 1000);
         // HTML5 output pages are always open: that is what they are for.
         self.public_outputs = true;
         // The control rooms: named once each, their channels once each.

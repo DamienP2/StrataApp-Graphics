@@ -36,6 +36,7 @@ mod schedule;
 mod sim;
 mod social;
 mod sound;
+mod space;
 mod state;
 mod dests;
 mod strata;
@@ -152,7 +153,13 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
     let data_dir = args.data_dir.clone().unwrap_or_else(paths::user_data_dir);
-    std::fs::create_dir_all(data_dir.join("assets"))?;
+    // The media: in the space the Core gives (those of an older place moved there once).
+    let media = space::media_dir(&data_dir);
+    if media != data_dir.join("assets") {
+        let (d, m) = (data_dir.clone(), media.clone());
+        tokio::task::spawn_blocking(move || space::migrate(&d, &m)).await?;
+    }
+    std::fs::create_dir_all(&media)?;
     tracing::info!(version = env!("CARGO_PKG_VERSION"), data_dir = %data_dir.display(), "starting Strata");
     let (stop_tx, stop_rx) = watch::channel(false);
     tokio::spawn(async move {
@@ -207,7 +214,7 @@ pub async fn serve(
             library: RwLock::new(library),
             channels,
             events,
-            renderer: Mutex::new(cg_render::Renderer::new(data_dir.join("assets"))),
+            renderer: Mutex::new(cg_render::Renderer::new(media.clone())),
             thumbs: Default::default(),
             saving: Default::default(),
             auth: auth.clone(),
@@ -275,7 +282,7 @@ pub async fn serve(
             .nest_service(
                 "/assets",
                 axum::Router::new()
-                    .fallback_service(ServeDir::new(data_dir.join("assets")))
+                    .fallback_service(ServeDir::new(&media))
                     .layer(axum::middleware::from_fn(guard::uploaded_files)),
             );
         let app = match &args.web_dir {

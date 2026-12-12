@@ -438,12 +438,12 @@ fn value_path(dir: &Path, id: &str) -> PathBuf {
 }
 
 /// The broken rules of a value; image paths are looked up in the media
-/// (`<data>/assets`, next to `dir`).
+/// (the media space, `<data>/assets` without one; `dir` is `<data>/data`).
 fn issues_of(dir: &Path, s: &Source, v: &Json) -> Vec<Issue> {
     if s.rules.is_empty() {
         return Vec::new();
     }
-    let assets = dir.parent().unwrap_or(dir).join("assets");
+    let assets = crate::space::media_dir(dir.parent().unwrap_or(dir));
     let project = s.project.as_deref();
     crate::datarules::evaluate(&s.rules, v, &|p| {
         crate::datarules::asset_exists(&assets, project, p)

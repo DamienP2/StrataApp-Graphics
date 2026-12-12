@@ -8,7 +8,7 @@ use std::path::{Path as FsPath, PathBuf};
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
@@ -136,21 +136,32 @@ async fn list_dir(dir: &FsPath, prefix: &str) -> ApiResult<Vec<MediaFile>> {
     Ok(out)
 }
 
-/// Streams the request body to `dir/name` (through a temporary file).
+/// Streams the request body to `dir/name` (through a temporary file), in
+/// the room of the media space (`crate::space`: its limit, the largest file).
 async fn store(
     s: &Shared,
     dir: &FsPath,
     prefix: &str,
     name: &str,
-    body: Body,
+    upload: (Body, &HeaderMap, bool),
 ) -> ApiResult<Json<MediaFile>> {
+    let (body, headers, fr) = upload;
     if !valid_asset_name(name) {
         return Err(bad("invalid file name (letters, digits, . - _)"));
     }
+    // Said before anything is written when the size is known; else as it comes.
+    let (used, limit, max) = (
+        crate::space::used(s).await,
+        crate::space::limit(),
+        crate::space::max_file(&s.config.load()),
+    );
+    let declared = crate::space::length(headers).unwrap_or(0);
+    crate::space::room_for(declared, declared, used, limit, max, fr)?;
     tokio::fs::create_dir_all(dir).await.map_err(internal)?;
     let tmp = dir.join(format!(".{name}.part"));
     let mut f = tokio::fs::File::create(&tmp).await.map_err(internal)?;
     let mut stream = body.into_data_stream();
+    let mut written = 0u64;
     while let Some(chunk) = stream.next().await {
         let chunk = match chunk {
             Ok(c) => c,
@@ -159,6 +170,12 @@ async fn store(
                 return Err(bad(e));
             }
         };
+        written += chunk.len() as u64;
+        if let Err(e) = crate::space::room_for(written, written, used, limit, max, fr) {
+            drop(f);
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e);
+        }
         f.write_all(&chunk).await.map_err(internal)?;
     }
     f.flush().await.map_err(internal)?;
@@ -183,6 +200,7 @@ async fn store(
         name.to_string()
     };
     let name = name.as_str();
+    crate::space::forget();
     s.renderer
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -279,6 +297,7 @@ async fn remove(s: &Shared, dir: &FsPath, name: &str, lib: &str) -> ApiResult<St
     }
     match tokio::fs::remove_file(dir.join(name)).await {
         Ok(()) => {
+            crate::space::forget();
             edit_library_folders(s, |all| {
                 if let Some(f) = all.get_mut(lib) {
                     f.assign.remove(name);
@@ -324,6 +343,7 @@ async fn put_shared(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
     Path(name): Path<String>,
+    headers: HeaderMap,
     body: Body,
 ) -> ApiResult<Json<MediaFile>> {
     require(can_upload(&me))?;
@@ -334,7 +354,8 @@ async fn put_shared(
             "only a designer of every project replaces a shared file".into(),
         ));
     }
-    let r = store(&s, &s.assets_dir(), "/assets/", &name, body).await?;
+    let fr = crate::space::french(&me);
+    let r = store(&s, &s.assets_dir(), "/assets/", &name, (body, &headers, fr)).await?;
     s.changed("media");
     Ok(r)
 }
@@ -364,11 +385,13 @@ async fn put_project(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
     Path((id, name)): Path<(String, String)>,
+    headers: HeaderMap,
     body: Body,
 ) -> ApiResult<Json<MediaFile>> {
     visible_project(&s, &me, &id).await?;
     require(can_upload(&me))?;
-    let r = store(&s, &project_dir(&s, &id), &project_prefix(&id), &name, body).await?;
+    let fr = crate::space::french(&me);
+    let r = store(&s, &project_dir(&s, &id), &project_prefix(&id), &name, (body, &headers, fr)).await?;
     s.changed(format!("media:{id}"));
     Ok(r)
 }
@@ -593,6 +616,9 @@ async fn sequence(
         .first()
         .and_then(|p| cg_render::sequence::size(p))
         .unwrap_or((0, 0));
+    let all: u64 = pngs.iter().map(|p| p.len() as u64).sum();
+    let largest = pngs.iter().map(|p| p.len() as u64).max().unwrap_or(0);
+    crate::space::check(&s, largest, all, crate::space::french(me)).await?;
     let dir = project_dir(&s, &id);
     tokio::fs::create_dir_all(&dir).await.map_err(internal)?;
     let prefix = project_prefix(&id);

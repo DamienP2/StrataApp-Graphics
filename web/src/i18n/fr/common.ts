@@ -78,4 +78,7 @@ export const common: Record<string, string> = {
   designer: 'designer',
   operator: 'opérateur',
   viewer: 'observateur',
+  'File too large: {max} at most.': 'Fichier trop gros\u00a0: {max} au plus.',
+  'The Media space is full ({used} of {limit}): remove media, or raise its limit in Strata Core.':
+    'L’espace Médias est plein ({used} sur {limit})\u00a0: supprimez des médias, ou augmentez sa limite dans Strata Core.',
 };

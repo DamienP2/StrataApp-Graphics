@@ -488,8 +488,9 @@ impl AppState {
         let _ = self.events.send(Event::Changed { what: what.into() });
     }
 
+    /// The media (`/assets/…`): the space the Core gives, else `<data>/assets`.
     pub fn assets_dir(&self) -> PathBuf {
-        self.data_dir.join("assets")
+        crate::space::media_dir(&self.data_dir)
     }
 
     pub fn channel(&self, id: &str) -> Option<&Arc<ChannelRt>> {

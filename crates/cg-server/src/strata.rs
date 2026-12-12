@@ -4,7 +4,8 @@
 //! that rights or groups changed (`POST /strata/changed`), the templates as
 //! MOS objects for the Core's MOS device (`GET /strata/mos/objects`), and the
 //! key of the HTML5 MOS plugin for a newsroom of another server
-//! (`GET /strata/mos/key`).
+//! (`GET /strata/mos/key`), what the media space holds by kind of file
+//! (`GET /strata/storage/media`, `usage` of the space).
 //! The Core's relay never forwards `/strata/…` from a browser: only the
 //! Core, on this machine, reaches these.
 
@@ -33,6 +34,8 @@ pub fn routes() -> Router<Shared> {
         .route("/strata/mos/channels", get(mos_channels))
         .route("/strata/mos/key", get(mos_key))
         .route("/strata/api/state", get(api_state))
+        .route("/strata/storage/media", get(storage_usage))
+        .route("/api/storage", get(storage_room))
         .route("/api/core/sources", get(core_sources))
         .route("/api/core/destinations", get(core_destinations))
 }
@@ -111,6 +114,31 @@ async fn mos_key(State(s): State<Shared>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "key": key })))
 }
 
+/// The media space by kind of file, for Strata Core › Graphics › Storage.
+async fn storage_usage(State(s): State<Shared>, headers: HeaderMap) -> Json<Value> {
+    let lang = headers
+        .get("x-strata-lang")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let fr = lang.is_empty() || lang.starts_with("fr");
+    let dir = s.assets_dir();
+    let u = tokio::task::spawn_blocking(move || crate::space::usage(&dir))
+        .await
+        .unwrap_or_default();
+    Json(crate::space::parts(&u, fr))
+}
+
+/// The room of the media space, for the pages that add media (bytes; a
+/// limit of 0: none): a file too big is said before it is sent.
+async fn storage_room(State(s): State<Shared>, CurrentUser(_): CurrentUser) -> Json<Value> {
+    let limit = crate::space::limit();
+    let dir = s.assets_dir();
+    let used = tokio::task::spawn_blocking(move || crate::space::usage(&dir).total())
+        .await
+        .unwrap_or(0);
+    Json(json!({ "limit": limit, "used": used, "maxFile": crate::space::max_file(&s.config.load()) }))
+}
+
 /// Rights or groups changed in the Core: open pages reconnect with what
 /// each may do now.
 async fn changed(State(s): State<Shared>) -> StatusCode {
@@ -185,6 +213,22 @@ fn doc(
                       "label": w(fr, "Allowed addresses", "Adresses permises"),
                       "placeholder": "10.0.0.0/24, 192.168.1.20",
                       "value": c.allow.join(", ") },
+                ],
+            }],
+        },
+        {
+            "id": "storage",
+            // Shown by the Core with the media space (Strata Core › Graphics › Storage).
+            "name": w(fr, "Storage", "Stockage"),
+            "icon": "hard-drive",
+            "cards": [{
+                "title": w(fr, "Media", "Médias"),
+                "icon": "hard-drive",
+                "fields": [
+                    { "key": "media.maxFileGb", "type": "number", "space": crate::space::SPACE,
+                      "label": w(fr, "Largest file", "Taille max d’un fichier"),
+                      "unit": w(fr, "GB", "Go"), "min": 1, "max": 1000, "step": 1,
+                      "value": cfg.media.max_file_gb },
                 ],
             }],
         },
@@ -303,6 +347,12 @@ async fn put_settings(
         match k.as_str() {
             "timezone" => cfg.timezone = text(),
             "mos.projectId" => cfg.mos.project_id = text(),
+            "media.maxFileGb" => {
+                cfg.media.max_file_gb = v
+                    .as_f64()
+                    .map(|n| n.round().clamp(1.0, 1000.0) as u32)
+                    .unwrap_or(cfg.media.max_file_gb)
+            }
             "rooms" => {
                 cfg.rooms = serde_json::from_value(v.clone())
                     .map_err(|e| bad(json!({ "error": e.to_string() }).to_string()))?

@@ -32,6 +32,8 @@ pub fn plan(before: &ServerConfig, after: &ServerConfig) -> Plan {
     same.mos = after.mos.clone();
     // The control rooms: read at each command.
     same.rooms = after.rooms.clone();
+    // The largest media file: read at each upload.
+    same.media = after.media.clone();
     if same.channels.len() != after.channels.len() {
         return Plan::Restart;
     }

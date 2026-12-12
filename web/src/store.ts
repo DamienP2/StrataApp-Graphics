@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { receiveCameras, type TimedSample } from './engine/tracking';
-import { setLang, t } from './i18n';
+import { locale, setLang, t } from './i18n';
 import { setTheme } from './theme';
 import { create } from 'zustand';
 import { useData } from './data/dataStore';
@@ -567,8 +567,25 @@ export const mediaUrl = (projectId?: string | null) => (projectId ? `/api/projec
 
 export const mediaName = (fileName: string) => fileName.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '') || 'file';
 
+const gbText = (n: number) => t('{n} GB', { n: (n / 1024 ** 3).toLocaleString(locale(), { maximumFractionDigits: 1 }) });
+
+/** The room of the media space (Strata Core › Graphics › Storage): a file too big, or one past
+ * the limit, is refused before it is sent (the server refuses it too). */
+export async function checkRoom(size: number): Promise<void> {
+  let r: { limit: number; used: number; maxFile: number };
+  try {
+    r = await api('GET', '/api/storage');
+  } catch {
+    return;
+  }
+  if (r.maxFile > 0 && size > r.maxFile) throw new Error(t('File too large: {max} at most.', { max: gbText(r.maxFile) }));
+  if (r.limit > 0 && r.used + size > r.limit)
+    throw new Error(t('The Media space is full ({used} of {limit}): remove media, or raise its limit in Strata Core.', { used: gbText(r.used), limit: gbText(r.limit) }));
+}
+
 /** Uploads a file to a media library (the project's when given) and returns its URL. */
 export async function uploadAsset(file: File, projectId?: string | null, onProgress?: (fraction: number) => void): Promise<string> {
+  await checkRoom(file.size);
   const url = `${mediaUrl(projectId)}/${encodeURIComponent(mediaName(file.name))}`;
   // XMLHttpRequest: fetch has no upload progress.
   const xhr = new XMLHttpRequest();

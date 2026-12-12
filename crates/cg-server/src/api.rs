@@ -703,6 +703,11 @@ async fn import_archive(
         .await
         .map_err(internal)?
         .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    // Its media go to the media space.
+    let all: u64 = u.files.iter().map(|(_, b)| b.len() as u64).sum();
+    let largest = u.files.iter().map(|(_, b)| b.len() as u64).max().unwrap_or(0);
+    crate::space::check(&s, largest, all, crate::space::french(&me)).await?;
+    crate::space::forget();
     let _edit = s.edits.lock().await;
     let mut p: Project = serde_json::from_str(&u.project).map_err(|e| {
         (
@@ -2781,6 +2786,9 @@ async fn upload_font(
     if ttf_magic(&body).is_none() {
         return Err(bad("this is not a font file"));
     }
+    let n = body.len() as u64;
+    crate::space::check(&s, n, n, crate::space::french(&me)).await?;
+    crate::space::forget();
     let dir = s.assets_dir().join("fonts");
     tokio::fs::create_dir_all(&dir).await.map_err(internal)?;
     tokio::fs::write(dir.join(&name), &body)
@@ -2858,6 +2866,9 @@ async fn put_asset(
     if !valid_asset_name(&name) {
         return Err(bad("invalid asset name"));
     }
+    let n = body.len() as u64;
+    crate::space::check(&s, n, n, crate::space::french(&me)).await?;
+    crate::space::forget();
     tokio::fs::create_dir_all(s.assets_dir())
         .await
         .map_err(internal)?;

@@ -1,6 +1,6 @@
 import { Check, ChevronRight, Copy, Download, File, FileAudio, Film, Folder, FolderOpen, FolderPlus, HardDrive, Image as ImageIcon, LayoutGrid, LayoutTemplate, Link2, Palette as PaletteIcon, Pause, Pencil, Play, Plus, Puzzle, Search, Trash2, Type, Upload, UploadCloud, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, can, mediaName, mediaUrl, uploadAsset, useApp, useChanged, type MediaFile } from '../store';
+import { api, can, checkRoom, mediaName, mediaUrl, uploadAsset, useApp, useChanged, type MediaFile } from '../store';
 import { confirmDialog, promptDialog } from '../ui/dialogs';
 import { ContextMenu } from '../ui/ContextMenu';
 import { Empty } from '../ui/Empty';
@@ -35,6 +35,7 @@ async function uploadFonts(files: File[], toast: (m: string, k?: 'info' | 'error
   for (const file of files) {
     const name = file.name.replace(/[^A-Za-z0-9._-]/g, '_');
     try {
+      await checkRoom(file.size);
       const res = await fetch(`/api/fonts/${encodeURIComponent(name)}`, { method: 'PUT', body: file, credentials: 'same-origin' });
       if (!res.ok) throw new Error(await res.text());
       toast(t('Font {name} added', { name: file.name }), 'info');

@@ -51,7 +51,7 @@
 Le test `cg-render::tests::renders_demo_lower_third` et les captures comparatives garantissent que le rendu Rust et le rendu HTML5 restent alignés.
 
 ### `cg-render`
-Rasteriseur CPU (tiny-skia) : headless, déterministe, environ 1,5 ms par frame 1080p pour la démo. Le texte est converti en chemins vectoriels (ab_glyph vers tiny-skia) : il reste net sous n'importe quelle transformation. Les polices sont cherchées dans le système et dans `data/assets/fonts`.
+Rasteriseur CPU (tiny-skia) : headless, déterministe, environ 1,5 ms par frame 1080p pour la démo. Le texte est converti en chemins vectoriels (ab_glyph vers tiny-skia) : il reste net sous n'importe quelle transformation. Les polices sont cherchées dans le système et dans `fonts/` des médias (l’espace « Médias » que donne le Core, `STRATA_STORAGE_MEDIA` ; sans Core : `data/assets`).
 
 ### `cg-output`
 - **ST 2110-20** : YCbCr 4:2:2 10 bits BT.709 (narrow range), RFC 4175 avec un segment de ligne par paquet de 1 200 octets, marker bit en fin de frame, horloge RTP à 90 kHz dérivée de l'heure système, SDP générés. Le fill et la key sont deux flux, chacun avec son thread et sa socket ; les paquets sont étalés sur la période trame (modèle d'émetteur proche de 2110-21 « wide »). Débit mesuré : 50 i/s en 1080p fill + key sur 4 vCPU.
