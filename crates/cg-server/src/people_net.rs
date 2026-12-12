@@ -6,6 +6,11 @@
 //! graphics card, from `STRATA_ONNXRUNTIME` (or `ORT_DYLIB_PATH`), next to
 //! the server, or where the system finds libraries. Without it, or without
 //! a graphics card it can use, the processor finds them.
+//!
+//! The Core installs it for every plugin (Hardware › GPU, docs/APPLIS.md of
+//! the Core): it gives `STRATA_ONNXRUNTIME`, and the folder of ONNX Runtime
+//! and of the CUDA libraries first in `LD_LIBRARY_PATH`, where the CUDA
+//! provider finds cuDNN, cuBLAS… when it is loaded.
 
 use std::sync::{Arc, OnceLock};
 
@@ -174,9 +179,18 @@ fn runtime() -> Result<(), String> {
                 .flatten()
                 .filter(|p| p.exists());
             // Else where the system finds libraries.
-            let path = named.chain(beside).next().unwrap_or_else(|| file.into());
+            let found = named.chain(beside).next();
+            let searched = found.is_none();
+            let path = found.unwrap_or_else(|| file.into());
             // ort waits forever on a library it cannot load: looked at first.
-            usable(&path)?;
+            usable(&path).map_err(|e| {
+                // Nowhere: the Core installs it.
+                if searched && e.starts_with(&format!("ONNX Runtime: {file}: ")) {
+                    NOT_INSTALLED.to_string()
+                } else {
+                    e
+                }
+            })?;
             // A library that is not ONNX Runtime must not stop the server.
             let loaded = std::panic::catch_unwind(|| ort::init_from(&path).map(|b| b.commit()));
             match loaded {
@@ -189,6 +203,23 @@ fn runtime() -> Result<(), String> {
             }
         })
         .clone()
+}
+
+/// Said when no ONNX Runtime is found (the page translates it).
+pub const NOT_INSTALLED: &str =
+    "ONNX Runtime is not installed: install the GPU acceleration in Core › Hardware › GPU";
+
+/// What the loader said (dlerror: the file is missing, a library it needs
+/// is missing…), not only that it failed.
+fn load_error(e: &libloading::Error) -> String {
+    use std::error::Error;
+    let mut said = e.to_string();
+    let mut cause = e.source();
+    while let Some(c) = cause {
+        said = c.to_string();
+        cause = c.source();
+    }
+    said
 }
 
 /// The oldest ONNX Runtime the server works with (1.20).
@@ -205,8 +236,8 @@ struct ApiBase {
 fn usable(path: &std::path::Path) -> Result<(), String> {
     // SAFETY: loading a library runs its initialisers; the file is ONNX
     // Runtime's, from where the administrator put it (or the system's).
-    let lib =
-        unsafe { libloading::Library::new(path) }.map_err(|e| format!("ONNX Runtime: {e}"))?;
+    let lib = unsafe { libloading::Library::new(path) }
+        .map_err(|e| format!("ONNX Runtime: {}", load_error(&e)))?;
     // SAFETY: the symbol ONNX Runtime exports, of this type.
     let base = unsafe { lib.get::<unsafe extern "C" fn() -> *const ApiBase>(b"OrtGetApiBase") }
         .map_err(|_| format!("ONNX Runtime: {} is not ONNX Runtime", path.display()))?;
@@ -262,4 +293,19 @@ fn gpu(model: &[u8]) -> Result<(ort::session::Session, String), String> {
         }
     }
     Err(why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_loader_says_why() {
+        let e = usable(std::path::Path::new("/nonexistent/libonnxruntime.so")).unwrap_err();
+        assert!(e.starts_with("ONNX Runtime: /nonexistent/libonnxruntime.so: "), "{e}");
+        assert!(!e.contains("dlopen failed"), "{e}");
+        // A file that is not a library.
+        let e = usable(std::path::Path::new("/proc/self/status")).unwrap_err();
+        assert!(!e.contains("dlopen failed"), "{e}");
+    }
 }

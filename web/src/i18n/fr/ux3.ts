@@ -171,6 +171,7 @@ export const ux3: Record<string, string> = {
   '{n} core': '{n} cœur',
   '{n} cores': '{n} cœurs',
   'GPU unavailable': 'GPU indisponible',
+  'ONNX Runtime is not installed: install the GPU acceleration in Core › Hardware › GPU': 'ONNX Runtime n’est pas installé : installez l’accélération GPU dans Core › Matériel › GPU',
   Skew: 'Inclinaison',
   'Skew X': 'Inclinaison X',
   'Skew Y': 'Inclinaison Y',

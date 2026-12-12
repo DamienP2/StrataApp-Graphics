@@ -461,7 +461,7 @@ function deviceText(p?: InputInfo['people']): { text: string; slow: boolean; tit
   const ms = p?.ms != null ? ` · ${num(p.ms, 0)} ms` : '';
   if (d.kind === 'gpu') return { text: `GPU · ${d.provider ?? ''}${ms}`, slow: false };
   const cpu = `CPU · ${tn(d.threads ?? 1, '{n} core', '{n} cores')}${ms}`;
-  return d.noGpu ? { text: `${t('GPU unavailable')} · ${cpu}`, slow: true, title: d.noGpu } : { text: cpu, slow: false };
+  return d.noGpu ? { text: `${t('GPU unavailable')} · ${cpu}`, slow: true, title: t(d.noGpu) } : { text: cpu, slow: false };
 }
 
 function CutCard({ input: i, cut, setCut, edit, info, pictures, tool, setTool }: { input: InputConfig; cut: Cut; setCut: (p: Partial<Cut>) => void; edit: Edit; info?: InputInfo; pictures: { id: string; name: string }[]; tool: Tool; setTool: (t: Tool) => void }) {
