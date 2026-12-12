@@ -227,4 +227,38 @@ export const lessons: Lesson[] = [
       },
     ],
   },
+  {
+    id: 'operator.air.camera',
+    cat: 'operator',
+    chapter: 'air',
+    title: { fr: 'La caméra du canal', en: 'The channel’s camera' },
+    setup: { kind: 'operator', example: 'ex-01-journal-televise' },
+    steps: [
+      {
+        say: { fr: 'Sous À l’antenne, quand le canal suit une caméra : son nom. Si plusieurs sont autorisées, choisissez-en une (confirmation avec un graphique à l’antenne).', en: 'Under On air, when the channel follows a camera: its name. When several are allowed, pick one (confirmed with a graphic on air).' },
+        at: () => shown('.opc-cam') ?? shown('.opx-mon-head'),
+        done: 'next',
+      },
+      {
+        say: { fr: 'Tracking : coupé, les calques fixés au décor restent où ils sont. Le retard au mélangeur ne change pas.', en: 'Tracking: cut, the layers fixed to the set stay where they are. The delay at the mixer does not change.' },
+        at: () => shown('.opc-tog') ?? shown('.opx-mon-head'),
+        done: 'next',
+      },
+      {
+        say: { fr: 'Découpe, si le projet a des calques derrière les personnes : coupée, ils sont masqués (ou devant, comme réglé dans l’éditeur). En attente : aucun n’est à l’antenne.', en: 'Cut out, when the project has layers behind the people: cut, they are hidden (or in front, as set in the Designer). Waiting: none is on air.' },
+        at: () => shown('.opc-tog:nth-of-type(2)') ?? shown('.opx-mon-head'),
+        done: 'next',
+      },
+      {
+        say: { fr: 'Le point : vert actif, orange en défaut, rouge coupé par vous, vide en attente. UNDO annule une bascule ; tout est au journal d’antenne.', en: 'The dot: green on, orange failing, red cut by you, empty waiting. UNDO undoes a switch; all of it is in the as-run log.' },
+        at: () => shown('.opc-bar') ?? shown('.opx-mon-head'),
+        done: 'next',
+      },
+      {
+        say: { fr: 'À droite, une alerte à la fois : tracking perdu, image perdue, retard trop court, découpe en repli. Un administrateur l’ouvre dans Caméras.', en: 'On the right, one alert at a time: tracking lost, picture lost, delay too short, cut out fallback. An administrator opens it in Cameras.' },
+        at: () => shown('.opc-alert') ?? shown('.opc-bar') ?? shown('.opx-mon-head'),
+        done: 'next',
+      },
+    ],
+  },
 ];

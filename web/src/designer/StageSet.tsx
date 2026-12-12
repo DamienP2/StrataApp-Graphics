@@ -24,7 +24,7 @@ function useStageCamera(id: string): CameraSample | undefined {
 }
 
 /** A picture of the camera (`view`: its picture, or its people alone), asked again and again until `still`. */
-function usePicture(id: string, view: 'image' | 'people', still: boolean): string | null {
+export function usePicture(id: string, view: 'image' | 'people', still: boolean): string | null {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (still) return;

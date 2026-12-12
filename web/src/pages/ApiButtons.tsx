@@ -148,6 +148,9 @@ export function ApiButtons({ keys, onCreateKey, head }: { keys: ApiKey[]; onCrea
     { path: '/trigger/{name}', params: t('pauses waiting for this trigger') },
     { path: '/widget/{zone}/{widget}/{action}', params: 'start · pause · toggle · reset · restart' },
     { path: '/row/{zone}/{row}', params: 'next · prev · first · last · 1…n' },
+    { path: '/tracking/{state}', params: 'on · off · toggle' },
+    { path: '/cut/{state}', params: 'on · off · toggle' },
+    { path: '/camera/{camera}', params: t('camera: id or name') },
   ];
   const feedback: { key: string; what: string }[] = [
     { key: 'items[].tally', what: 'off · cue · pvw · pgm' },
@@ -157,6 +160,7 @@ export function ApiButtons({ keys, onCreateKey, head }: { keys: ApiKey[]; onCrea
     { key: 'zones[].widgets', what: t('timed widgets running') },
     { key: 'locks', what: t('zone → operator') },
     { key: 'health', what: t('outputs, frames per second') },
+    { key: 'camera', what: t('camera, tracking, cut out') },
     { key: 'surfaces', what: t('connected surfaces') },
   ];
   const osc = status?.control.osc ?? { enabled: false, port: 9000 };

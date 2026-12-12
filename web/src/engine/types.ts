@@ -798,6 +798,12 @@ export type WidgetControl = 'start' | 'pause' | 'toggle' | 'reset' | 'restart';
 
 export interface ChannelState {
   layers: Record<string, PlayoutItem>;
+  /** The channel's camera chosen by the operator (among ChannelInfo.cameras); none: the one set (ChannelInfo.camera). */
+  camera?: string;
+  /** Tracking cut by the operator: the graphics stay where the camera was looking (same delay). */
+  trackingOff?: boolean;
+  /** Cut out cut by the operator: the layers behind the people do as each says (Layer.uncut; same delay). */
+  cutOff?: boolean;
 }
 
 /** Commands address a zone by id, or a raw playout layer. */
@@ -815,6 +821,10 @@ export type Command = (
   | ({ action: 'row'; dataset: string; row: number } & Target)
   | ({ action: 'clear' } & Target)
   | { action: 'trigger'; name: string }
+  /** The channel's camera (Operator): its tracking, its cut out on or off, another camera among those allowed. */
+  | { action: 'tracking'; on: boolean }
+  | { action: 'cut'; on: boolean }
+  | { action: 'camera'; camera: string }
 ) & {
   /** The outputs of the channel it goes to (0: the antenne); none: the antenne, or a playlist's outputs for its take. */
   buses?: number[];
@@ -858,6 +868,8 @@ export interface ChannelInfo {
   html5?: { path: string; picture: string; background: string }[];
   /** The tracked camera its graphics follow. */
   camera?: string;
+  /** The cameras the operator may choose for it (the one set first). */
+  cameras?: string[];
 }
 
 export type Role = 'admin' | 'designer' | 'operator' | 'viewer';

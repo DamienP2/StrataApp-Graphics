@@ -215,6 +215,8 @@ export interface InputInfo {
   id: string;
   name: string;
   kind: InputKind;
+  /** A tracked camera: the video input of its picture (InputConfig.image, for those who cannot read the settings). */
+  image?: string;
   /** A picture came in the last 2 s. */
   live: boolean;
   message: string;
@@ -299,6 +301,8 @@ export interface ChannelConfig {
   unwired?: OutputsConfig;
   /** The tracked camera its graphics follow (one a channel). */
   camera?: string;
+  /** The other tracked cameras the operator may switch it to. */
+  cameras?: string[];
 }
 
 /** What a running audio output tells (`/api/audio/status`). */

@@ -72,6 +72,7 @@ fn with_outputs(was: &ChannelConfig, now: &ChannelConfig) -> Option<ChannelConfi
     }
     // The camera: read at each frame.
     c.camera = now.camera.clone();
+    c.cameras = now.cameras.clone();
     for (r, n) in c.renditions.iter_mut().zip(&now.renditions) {
         if r.id != n.id || !take(&mut r.outputs, &n.outputs) {
             return None;
@@ -146,6 +147,8 @@ mod tests {
         let before = base();
         let mut after = before.clone();
         after.channels[0].camera = Some("cam-1".into());
+        // The others its operators may switch to, too.
+        after.channels[0].cameras = vec!["cam-2".into()];
         assert_eq!(
             plan(&before, &after),
             Plan::InPlace {

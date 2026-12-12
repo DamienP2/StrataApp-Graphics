@@ -150,6 +150,44 @@ pub struct ChannelStatus {
     /// Actions that can be undone.
     pub undo: usize,
     pub health: Health,
+    /// The tracked camera its graphics follow (none: none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraStatus>,
+}
+
+/// The channel's camera, as the Operator drives it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraStatus {
+    pub id: String,
+    pub name: String,
+    /// Its tracking on (off: cut by the operator, the graphics held).
+    pub tracking: bool,
+    /// Its cut out on (off: cut by the operator).
+    pub cut: bool,
+    /// The cameras the operator may choose (the one set first).
+    pub cameras: Vec<Named>,
+}
+
+/// The channel's camera, its switches and the cameras allowed.
+fn camera_status(s: &Shared, ch: &ChannelRt, st: &ChannelState) -> Option<CameraStatus> {
+    let cfg = ch.config.load();
+    let id = cfg.camera_now(st.chosen.as_deref())?;
+    let inputs = &s.config.load().inputs;
+    let named = |id: &str| Named {
+        id: id.to_string(),
+        name: inputs
+            .iter()
+            .find(|i| i.id == id)
+            .map_or_else(|| id.to_string(), |i| i.name.clone()),
+    };
+    Some(CameraStatus {
+        name: named(&id).name,
+        id,
+        tracking: !st.tracking_off,
+        cut: !st.cut_off,
+        cameras: cfg.allowed_cameras().iter().map(|c| named(c)).collect(),
+    })
 }
 
 fn named_item(p: &Project, rundown_id: Option<&str>, template_id: &str) -> Option<Named> {
@@ -329,7 +367,7 @@ fn health(s: &Shared, channel: &str) -> Health {
     let c = s.perf.counts(channel);
     let camera = s
         .channel(channel)
-        .and_then(|ch| ch.config.load().camera.clone())
+        .and_then(|ch| ch.camera())
         .and_then(|cam| crate::camwatch::all(s).remove(&cam))
         .unwrap_or_default();
     Health {
@@ -385,6 +423,7 @@ pub async fn channel_status(s: &Shared, ch: &ChannelRt, user: Option<&User>) -> 
         locks,
         undo: ch.ops.undo.lock().map(|u| u.len()).unwrap_or(0),
         health: health(s, &id),
+        camera: camera_status(s, ch, &st),
         id,
     }
 }

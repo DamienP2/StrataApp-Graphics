@@ -182,16 +182,21 @@ export interface TrackStage {
 export const TrackContext = createContext<TrackStage | null>(null);
 /** The tracking input the template drawn follows. */
 export const TemplateCamera = createContext<string | undefined>(undefined);
+/** The channel's tracking cut by the operator: the pose its graphics stay at (none: the camera's, as it moves). */
+export const FrozenCamera = createContext<CameraSample | null>(null);
+/** The channel without its cut out (cut by the operator, or its picture lost): the layers behind the people do as each says (Layer.uncut). */
+export const CutOff = createContext(false);
 
 /** Where the camera of the template drawn looks when this frame is shown (re-renders the caller on each frame); none: not anchored or no camera. */
 export function useTrackedCamera(layer: Layer): { cam: CameraSample; w: number; h: number } | null {
   const stage = useContext(TrackContext);
   const id = useContext(TemplateCamera);
+  const frozen = useContext(FrozenCamera);
   const anchored = !!layer.anchor && !layer.parent && !!id && !!stage;
-  const now = useFrameNow(anchored && !stage?.sim);
+  const now = useFrameNow(anchored && !stage?.sim && !frozen);
   const offset = useApp((s) => s.serverOffset);
   if (!anchored) return null;
-  const cam = stage!.sim ?? cameraAt(useCameras.getState().history[id!], now + offset - lagOf(id!));
+  const cam = stage!.sim ?? frozen ?? cameraAt(useCameras.getState().history[id!], now + offset - lagOf(id!));
   return cam ? { cam, w: stage!.w, h: stage!.h } : null;
 }
 

@@ -468,6 +468,10 @@
   color: var(--text-3);
   font-size: var(--fs-11);
 }
+.tk2-chip.also {
+  border-color: var(--line-2);
+  color: var(--text);
+}
 .tk2-chip.used:not(.on) {
   opacity: 0.7;
 }

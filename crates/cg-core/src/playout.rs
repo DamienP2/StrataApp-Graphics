@@ -1194,6 +1194,21 @@ pub enum Command {
         #[serde(default)]
         layer: Option<u32>,
     },
+    /// The channel's tracking on, or cut: its graphics fixed to the set stay
+    /// where the camera was looking (the same delay at the mixer).
+    Tracking { on: bool },
+    /// The channel's cut out on, or cut: the layers behind the people do as
+    /// each says without it (`Layer::uncut`; the same delay at the mixer).
+    Cut { on: bool },
+    /// Another camera for the channel, among those allowed (the server checks).
+    Camera { camera: String },
+}
+
+impl Command {
+    /// About the channel's camera, not its graphics.
+    pub fn is_camera(&self) -> bool {
+        matches!(self, Self::Tracking { .. } | Self::Cut { .. } | Self::Camera { .. })
+    }
 }
 
 impl Command {
@@ -1263,6 +1278,18 @@ pub struct ChannelState {
     /// (`Template::camera`). Set by the server for the renderer, never sent.
     #[serde(skip)]
     pub camera: Option<String>,
+    /// The camera the operator chose for the channel, among those allowed
+    /// (none: the one set).
+    #[serde(default, rename = "camera", skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<String>,
+    /// The channel's tracking cut by the operator: its graphics stay where
+    /// the camera was looking.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tracking_off: bool,
+    /// The channel's cut out cut by the operator: the layers behind the
+    /// people do as each says (`Layer::uncut`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
 }
 
 /// What a playlist last took: its row, and how many rows so far (a change
@@ -1597,7 +1624,10 @@ impl ChannelState {
         let buses: &[u32] = if buses.is_empty() { &[0] } else { buses };
         // Once for the whole channel: a trigger, clearing everything.
         let once = match &cmd {
-            Command::Trigger { .. } => true,
+            Command::Trigger { .. }
+            | Command::Tracking { .. }
+            | Command::Cut { .. }
+            | Command::Camera { .. } => true,
             Command::Clear { zone, layer } => {
                 zone.as_deref().is_none_or(str::is_empty) && layer.is_none()
             }
@@ -2143,6 +2173,9 @@ impl ChannelState {
                     }
                 }
             },
+            Command::Tracking { on } => self.tracking_off = !on,
+            Command::Cut { on } => self.cut_off = !on,
+            Command::Camera { camera } => self.chosen = Some(camera),
         }
         Ok(())
     }
@@ -5254,5 +5287,35 @@ mod tests {
         out(&mut ch);
         assert_eq!(run(&mut ch, 300), vec!["▶ pl".to_string()]);
         assert!(!ch.played["pl"].interrupted, "played on");
+    }
+
+    /// The channel's camera, its tracking and its cut out: a state of the
+    /// channel (sent as `camera`, `trackingOff`, `cutOff`), its graphics untouched.
+    #[test]
+    fn the_channels_camera_switches() {
+        let p = project();
+        let mut ch = ChannelState::default();
+        ch.apply(&p, Command::take("z", "t")).unwrap();
+        let layers = ch.layers.clone();
+        let cmd = |j: serde_json::Value| serde_json::from_value::<Command>(j).unwrap();
+        ch.apply_routed(&p, cmd(serde_json::json!({"action": "tracking", "on": false})), &[0, 1])
+            .unwrap();
+        ch.apply(&p, cmd(serde_json::json!({"action": "cut", "on": false}))).unwrap();
+        ch.apply(&p, cmd(serde_json::json!({"action": "camera", "camera": "cam-2"}))).unwrap();
+        assert!(ch.tracking_off && ch.cut_off);
+        assert_eq!(ch.chosen.as_deref(), Some("cam-2"));
+        assert_eq!(ch.layers, layers);
+        // The camera the renderer follows is never sent; the one chosen is.
+        ch.camera = Some("cam-1".into());
+        let j = serde_json::to_value(&ch).unwrap();
+        assert_eq!(j["camera"], "cam-2");
+        assert_eq!((j["trackingOff"].as_bool(), j["cutOff"].as_bool()), (Some(true), Some(true)));
+        let back: ChannelState = serde_json::from_value(j).unwrap();
+        assert_eq!((back.chosen.as_deref(), back.camera), (Some("cam-2"), None));
+        ch.apply(&p, Command::Tracking { on: true }).unwrap();
+        ch.apply(&p, Command::Cut { on: true }).unwrap();
+        let j = serde_json::to_value(&ch).unwrap();
+        assert!(j.get("trackingOff").is_none() && j.get("cutOff").is_none());
+        assert!(Command::Cut { on: true }.is_camera() && !Command::take("z", "t").is_camera());
     }
 }

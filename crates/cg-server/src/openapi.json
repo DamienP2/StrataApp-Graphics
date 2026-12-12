@@ -3424,6 +3424,148 @@
     }
    }
   },
+  "/api/v1/{channel}/tracking/{state}": {
+   "parameters": [
+    {
+     "name": "channel",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "Channel id or name"
+    },
+    {
+     "name": "state",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string",
+      "enum": [
+       "on",
+       "off",
+       "toggle"
+      ]
+     },
+     "description": "on, off or toggle"
+    }
+   ],
+   "post": {
+    "tags": [
+     "Control surfaces (v1)"
+    ],
+    "summary": "The channel's tracking on or off",
+    "description": "Off: its graphics fixed to the set stay where the camera was looking. The delay at the mixer does not change. Undone by `undo`, written to the as-run log.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/V1Done"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such channel, or camera not allowed on it"
+     }
+    }
+   }
+  },
+  "/api/v1/{channel}/cut/{state}": {
+   "parameters": [
+    {
+     "name": "channel",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "Channel id or name"
+    },
+    {
+     "name": "state",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string",
+      "enum": [
+       "on",
+       "off",
+       "toggle"
+      ]
+     },
+     "description": "on, off or toggle"
+    }
+   ],
+   "post": {
+    "tags": [
+     "Control surfaces (v1)"
+    ],
+    "summary": "The channel's cut out on or off",
+    "description": "Off: the layers behind the people are hidden or drawn in front, as each says. The delay at the mixer does not change. Undone by `undo`, written to the as-run log.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/V1Done"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such channel, or camera not allowed on it"
+     }
+    }
+   }
+  },
+  "/api/v1/{channel}/camera/{camera}": {
+   "parameters": [
+    {
+     "name": "channel",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "Channel id or name"
+    },
+    {
+     "name": "camera",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "Camera id or name, among those allowed on the channel"
+    }
+   ],
+   "post": {
+    "tags": [
+     "Control surfaces (v1)"
+    ],
+    "summary": "Another camera for the channel",
+    "description": "Undone by `undo`, written to the as-run log.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/V1Done"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such channel, or camera not allowed on it"
+     }
+    }
+   }
+  },
   "/api/v1/{channel}/clear/{zone}": {
    "parameters": [
     {
@@ -5884,6 +6026,18 @@
       "additionalProperties": {
        "$ref": "#/components/schemas/PlayoutItem"
       }
+     },
+     "camera": {
+      "type": "string",
+      "description": "The camera the operator chose for the channel, among those allowed (none: the one set)."
+     },
+     "trackingOff": {
+      "type": "boolean",
+      "description": "The channel's tracking cut by the operator: its graphics fixed to the set stay where the camera was looking (the delay at the mixer unchanged)."
+     },
+     "cutOff": {
+      "type": "boolean",
+      "description": "The channel's cut out cut by the operator: the layers behind the people are hidden or drawn in front, as each says (the delay at the mixer unchanged)."
      }
     }
    },
@@ -5904,8 +6058,19 @@
        "widget",
        "row",
        "clear",
-       "trigger"
+       "trigger",
+       "tracking",
+       "cut",
+       "camera"
       ]
+     },
+     "on": {
+      "type": "boolean",
+      "description": "tracking, cut: the channel's tracking or cut out on (false: cut by the operator; the delay at the mixer unchanged)"
+     },
+     "camera": {
+      "type": "string",
+      "description": "camera: another camera for the channel (input id), among those allowed (ChannelInfo.cameras)"
      },
      "zone": {
       "type": "string"

@@ -6284,6 +6284,119 @@ body.resizing-y .opl-page:has(.splitter.opx-pv:active) .splitter.opx-pv {
   opacity: 0.3;
   cursor: not-allowed;
 }
+/* The channel's camera, under « On air »: neutral borders, the state in the colour of the icon and the dot. */
+.opc-bar {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+.dd-btn.opc-cam,
+.opc-one,
+.opc-tog,
+.opc-alert {
+  width: auto;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border: 1px solid var(--op-4);
+  border-radius: 6px;
+  background: var(--op-3);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.dd-btn.opc-cam {
+  max-width: 190px;
+}
+.opc-ico {
+  color: var(--text-3);
+  flex: none;
+}
+.opc-ico.ok {
+  color: var(--pvw);
+}
+.opc-ico.warn {
+  color: var(--warn);
+}
+.opc-tog {
+  cursor: pointer;
+}
+.opc-tog:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.opc-tog svg {
+  color: var(--text-2);
+}
+.opc-tog.off {
+  background: none;
+  color: var(--text-3);
+}
+.opc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  border: 1.5px solid var(--text-3);
+}
+.opc-dot.ok,
+.opc-dot.warn,
+.opc-dot.off {
+  border: none;
+}
+.opc-dot.ok {
+  background: var(--pvw);
+}
+.opc-dot.warn {
+  background: var(--warn);
+}
+.opc-dot.off {
+  background: var(--live);
+}
+.opc-note,
+.opc-delay {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.opc-delay {
+  font-variant-numeric: tabular-nums;
+}
+.opc-delay.warn {
+  color: var(--warn);
+}
+.opc-alert {
+  color: var(--warn);
+  cursor: pointer;
+}
+.opc-alert:disabled {
+  cursor: default;
+}
+.opc-scene {
+  position: absolute;
+  inset: 0;
+}
+.opc-picture,
+.opc-people {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+.opc-picture {
+  display: block;
+  object-fit: cover;
+}
+.opc-people {
+  overflow: hidden;
+}
 .opx-link {
   font-size: 12px;
   color: var(--accent-2);

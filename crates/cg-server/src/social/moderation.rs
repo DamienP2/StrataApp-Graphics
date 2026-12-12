@@ -1553,7 +1553,6 @@ async fn post_action(
 mod tests {
     use super::*;
     use crate::social::SocialSource;
-    use std::sync::Arc;
 
     fn author(name: &str) -> Author {
         Author {
@@ -1799,60 +1798,7 @@ mod tests {
 
     /// A server with its demo project and channel, nothing running.
     fn test_state(dir: &Path) -> Shared {
-        use crate::state::{AppState, ChannelRt};
-        use tokio::sync::RwLock;
-        let config = crate::config::ServerConfig::load(dir);
-        let channels = config
-            .channels
-            .iter()
-            .map(|c| {
-                let rt = ChannelRt {
-                    config: arc_swap::ArcSwap::from_pointee(c.clone()),
-                    project_id: RwLock::new(None),
-                    state: RwLock::new(Default::default()),
-                    loaded: Default::default(),
-                    published: Default::default(),
-                    dirty: Default::default(),
-                    ops: Default::default(),
-                    next: Default::default(),
-                };
-                (c.id.clone(), Arc::new(rt))
-            })
-            .collect();
-        Arc::new(AppState {
-            data_dir: dir.to_path_buf(),
-            library: RwLock::new({
-                let mut lib = crate::library::Library::load(dir).unwrap();
-                lib.save(cg_core::sample::demo_project()).unwrap();
-                lib
-            }),
-            channels,
-            events: crate::state::Events::new(256),
-            renderer: Mutex::new(cg_render::Renderer::new(dir.join("assets"))),
-            thumbs: Default::default(),
-            saving: Default::default(),
-            auth: Arc::new(crate::auth::Auth::load(dir)),
-            sims: Default::default(),
-            mos: Arc::new(crate::mos::Store::load(dir)),
-            data: Arc::new(crate::datasources::Hub::load(dir)),
-            social: Arc::new(crate::social::Hub::load(dir)),
-            moderation: Arc::new(Desk::load(dir)),
-            locks: Default::default(),
-            edits: Default::default(),
-            output_status: Default::default(),
-            inputs: Default::default(),
-            tracking: Default::default(),
-            people: Default::default(),
-            sweeps: Default::default(),
-            perf: Default::default(),
-            config: arc_swap::ArcSwap::from_pointee(config),
-            started_at: std::time::SystemTime::now(),
-            restart: Default::default(),
-            access_changed: Default::default(),
-            closing: tokio::sync::watch::channel(false).0,
-            presence: Default::default(),
-            schedule: crate::schedule::Schedule::load(dir),
-        })
+        crate::state::test_state(dir, |_| {})
     }
 
     #[tokio::test]

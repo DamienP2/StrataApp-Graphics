@@ -633,6 +633,10 @@ pub struct InputInfo {
     /// `id` comes with the status.
     pub name: String,
     pub kind: InputKind,
+    /// A tracked camera: the video input of its picture (for the Operator,
+    /// who cannot read the settings).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub image: String,
     #[serde(flatten)]
     pub status: InputStatus,
 }
@@ -665,6 +669,7 @@ pub async fn list(
             .map(|c| InputInfo {
                 name: c.name.clone(),
                 kind: c.kind,
+                image: if c.kind == InputKind::Tracking { c.image.clone() } else { String::new() },
                 status: status
                     .iter()
                     .find(|x| x.id == c.id)

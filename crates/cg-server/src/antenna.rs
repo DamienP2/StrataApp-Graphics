@@ -241,6 +241,9 @@ pub fn action_name(cmd: &Command) -> &'static str {
         Command::Row { .. } => "row",
         Command::Trigger { .. } => "trigger",
         Command::Clear { .. } => "clear",
+        Command::Tracking { .. } => "tracking",
+        Command::Cut { .. } => "cut",
+        Command::Camera { .. } => "camera",
     }
 }
 
@@ -268,7 +271,10 @@ pub fn command_zone(project: &Project, cmd: &Command) -> Option<String> {
         | Command::Widget { zone, layer, .. }
         | Command::Act { zone, layer, .. }
         | Command::Row { zone, layer, .. } => (zone, layer),
-        Command::Trigger { .. } => return None,
+        Command::Trigger { .. }
+        | Command::Tracking { .. }
+        | Command::Cut { .. }
+        | Command::Camera { .. } => return None,
     };
     if let Some(z) = zone {
         return project.zone(z).map(|z| z.id.clone()).or(Some(z.clone()));

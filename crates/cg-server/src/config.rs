@@ -256,6 +256,10 @@ pub struct ChannelConfig {
     /// people are cut by them (Cameras › Channels).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<String>,
+    /// The other tracked cameras the operator may switch the channel to
+    /// (Cameras › Channels).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cameras: Vec<String>,
 }
 
 fn default_render_ahead() -> u32 {
@@ -339,6 +343,30 @@ impl ChannelConfig {
             render_ahead: default_render_ahead(),
             unwired: OutputsConfig::default(),
             camera: None,
+            cameras: Vec::new(),
+        }
+    }
+
+    /// The cameras the operator may choose for the channel: the one set
+    /// first, then the others allowed.
+    pub fn allowed_cameras(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.camera.iter().cloned().collect();
+        for c in &self.cameras {
+            if !out.contains(c) {
+                out.push(c.clone());
+            }
+        }
+        out
+    }
+
+    /// The camera the channel's graphics follow: the one the operator
+    /// chose while it is allowed, else the one set.
+    pub fn camera_now(&self, chosen: Option<&str>) -> Option<String> {
+        match chosen {
+            Some(c) if self.camera.as_deref() == Some(c) || self.cameras.iter().any(|x| x == c) => {
+                Some(c.to_string())
+            }
+            _ => self.camera.clone(),
         }
     }
 

@@ -126,6 +126,7 @@ impl AppState {
             dirty: Default::default(),
             ops: Default::default(),
             next: Default::default(),
+            chosen: Default::default(),
         });
         let sim = Arc::new(Sim {
             ch: ch.clone(),

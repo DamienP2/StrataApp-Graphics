@@ -88,7 +88,7 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: '4 Canaux : leurs graphismes suivent cette caméra. Une caméra par canal. Les calques fixés au décor sont posés pour une caméra : en changer les décale.', en: '4 Channels: their graphics follow this camera. One camera a channel. Layers fixed to the set are placed for one camera: another moves them wrong.' },
+        say: { fr: '4 Canaux : leurs graphismes suivent cette caméra (plein) ; ou elle est autorisée, l’opérateur peut y passer (contour). Les calques fixés au décor sont posés pour une caméra : en changer les décale.', en: '4 Channels: their graphics follow this camera (filled); or it is allowed, the operator may switch to it (outlined). Layers fixed to the set are placed for one camera: another moves them wrong.' },
         at: () => shown('.tk2-chips'),
         done: 'next',
       },

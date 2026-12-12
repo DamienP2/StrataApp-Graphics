@@ -8,7 +8,8 @@ export type Route =
   | { page: 'widgets' }
   | { page: 'outputs' }
   | { page: 'inputs' }
-  | { page: 'tracking' }
+  /** The Cameras, one of them open (an alert of the Operator leads there). */
+  | { page: 'tracking'; camera?: string }
   | { page: 'data' }
   /** Automation (as-run log, API keys, API), one page: `section` (empty: the first one this user has). */
   | { page: 'system'; section: SystemSection | '' }
@@ -76,7 +77,7 @@ export function parseRoute(path = location.pathname): Route {
     case 'inputs':
       return { page: 'inputs' };
     case 'tracking':
-      return { page: 'tracking' };
+      return { page: 'tracking', camera: second };
     case 'data':
       return { page: 'data' };
     case 'mos':

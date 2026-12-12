@@ -526,6 +526,18 @@ pub enum Action {
         step: RowStep,
         dataset: Option<String>,
     },
+    /// The channel's tracking on, off, or the other way (`None`).
+    Tracking {
+        on: Option<bool>,
+    },
+    /// The channel's cut out on, off, or the other way (`None`).
+    Cut {
+        on: Option<bool>,
+    },
+    /// Another camera for the channel (id or name), among those allowed.
+    Camera {
+        camera: String,
+    },
 }
 
 /// What comes with the path: a body, a query, OSC arguments.
@@ -558,7 +570,17 @@ pub struct Opts {
 }
 
 pub const ACTIONS: &str =
-    "take, next, cue, continue, out, clear, update, value, undo, trigger, widget, row";
+    "take, next, cue, continue, out, clear, update, value, undo, trigger, widget, row, tracking, cut, camera";
+
+/// `on`, `off`, or the other way (none, `toggle`).
+fn switch(word: Option<String>, verb: &str) -> Result<Option<bool>, String> {
+    match word.as_deref().map(|w| w.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("" | "toggle") => Ok(None),
+        Some("on" | "1" | "true") => Ok(Some(true)),
+        Some("off" | "0" | "false") => Ok(Some(false)),
+        Some(_) => Err(format!("{verb}: on, off or toggle")),
+    }
+}
 
 /// `key=value` words, or words by pairs (`key value`), into values.
 fn pairs(words: impl IntoIterator<Item = String>) -> Data {
@@ -702,6 +724,15 @@ pub fn parse_action(segs: &[String], extra: Extra) -> Result<(Action, Opts), Str
                     dataset: rest.pop_front().or(dataset),
                 }
             }
+            "tracking" => Action::Tracking {
+                on: switch(rest.pop_front(), "tracking")?,
+            },
+            "cut" | "cutout" => Action::Cut {
+                on: switch(rest.pop_front(), "cut")?,
+            },
+            "camera" | "cam" => Action::Camera {
+                camera: need("camera")?,
+            },
             other => return Err(format!("unknown action `{other}`: {ACTIONS}")),
         };
     Ok((
@@ -929,6 +960,44 @@ pub async fn run(
             Ok(format!("value {zone} {key}"))
         }
         Action::Undo => unreachable!("done above"),
+        Action::Tracking { on } => {
+            let on = match on {
+                Some(on) => on,
+                None => ch.state.read().await.tracking_off,
+            };
+            send(s, channel, Command::Tracking { on }, actor).await?;
+            Ok(format!("tracking {}", if on { "on" } else { "off" }))
+        }
+        Action::Cut { on } => {
+            let on = match on {
+                Some(on) => on,
+                None => ch.state.read().await.cut_off,
+            };
+            send(s, channel, Command::Cut { on }, actor).await?;
+            Ok(format!("cut {}", if on { "on" } else { "off" }))
+        }
+        Action::Camera { camera } => {
+            let inputs = &s.config.load().inputs;
+            let id = ch
+                .config
+                .load()
+                .allowed_cameras()
+                .into_iter()
+                .find(|c| {
+                    c == &camera
+                        || inputs
+                            .iter()
+                            .any(|i| &i.id == c && i.name.eq_ignore_ascii_case(camera.trim()))
+                })
+                .ok_or_else(|| {
+                    (
+                        StatusCode::NOT_FOUND,
+                        format!("no camera `{camera}` allowed on this channel"),
+                    )
+                })?;
+            send(s, channel, Command::Camera { camera: id.clone() }, actor).await?;
+            Ok(format!("camera {camera}"))
+        }
         Action::Trigger { name } => {
             let cmd = Command::Trigger { name: name.clone() };
             send(s, channel, cmd, actor).await?;
@@ -1395,6 +1464,20 @@ mod tests {
 
     fn words(s: &[&str]) -> Vec<String> {
         s.iter().map(|w| w.to_string()).collect()
+    }
+
+    /// The channel's camera from a control surface: its tracking and its
+    /// cut out on, off or the other way, another camera.
+    #[test]
+    fn the_channels_camera_from_a_surface() {
+        let act = |w: &[&str]| parse_action(&words(w), Extra::default()).map(|(a, _)| a);
+        assert_eq!(act(&["tracking", "off"]), Ok(Action::Tracking { on: Some(false) }));
+        assert_eq!(act(&["tracking"]), Ok(Action::Tracking { on: None }));
+        assert_eq!(act(&["cut", "on"]), Ok(Action::Cut { on: Some(true) }));
+        assert_eq!(act(&["cut", "toggle"]), Ok(Action::Cut { on: None }));
+        assert!(act(&["cut", "maybe"]).is_err());
+        assert_eq!(act(&["camera", "Caméra 2"]), Ok(Action::Camera { camera: "Caméra 2".into() }));
+        assert!(act(&["camera"]).is_err());
     }
 
     fn demo() -> Project {

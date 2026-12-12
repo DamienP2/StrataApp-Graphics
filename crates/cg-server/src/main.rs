@@ -209,12 +209,14 @@ pub async fn serve(
         for c in &config.channels {
             // None: no project, on purpose; a deleted one unloads.
             let pid = c.project_id.clone().filter(|id| library.get(id).is_some());
+            // What it had on air before the restart.
+            let on_air = state::load_on_air(&data_dir, &c.id, pid.as_deref());
             channels.insert(
                 c.id.clone(),
                 Arc::new(ChannelRt {
                     config: arc_swap::ArcSwap::from_pointee(c.clone()),
-                    // What it had on air before the restart.
-                    state: RwLock::new(state::load_on_air(&data_dir, &c.id, pid.as_deref())),
+                    chosen: std::sync::Mutex::new(on_air.chosen.clone()),
+                    state: RwLock::new(on_air),
                     loaded: state::Loaded::new(pid.as_deref().and_then(|id| library.get(id))),
                     project_id: RwLock::new(pid),
                     published: Default::default(),

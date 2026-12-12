@@ -1,6 +1,6 @@
 import { Ban, Box, Brush, ChevronDown, ChevronRight, Crosshair, Eraser, Move3d, Plus, RotateCcw, ScanLine, Sparkles, Square, Trash2, User, VideoOff, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../store';
+import { api, useApp } from '../store';
 import { t, tc, tn } from '../i18n';
 import { Dropdown } from '../ui/Dropdown';
 import { confirmDialog } from '../ui/dialogs';
@@ -11,6 +11,7 @@ import { num } from '../perf/format';
 import { CUT_DEFAULTS, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type CamAlert, type Cut, type FoundTracker, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Stroke, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
 import { OnSwitch } from './OnSwitch';
 import { inputState, useInputStatus, type Tone } from './Inputs';
+import { parseRoute } from '../router';
 import './tracking.css';
 
 /*
@@ -18,7 +19,7 @@ import './tracking.css';
  * (its picture, its cut out, the graphics over it); on the right, what it
  * takes, in order: its picture, its position (a tracking system heard on
  * the network), how its people are cut out, the channels whose graphics
- * follow it (one camera a channel). Saved with the rest of the settings
+ * follow it (one camera a channel, the others its operators may switch to). Saved with the rest of the settings
  * (the save bar); the cut out is tried at once (the saved one back when
  * the camera is left). What changes the antenne (picture, method, delays,
  * on/off, channels) is confirmed while a channel of the camera has
@@ -34,6 +35,21 @@ async function guarded(channels: string[] | undefined, fn: () => void, line?: st
     if (!(await confirmDialog({ title, message: channels?.length ? line : undefined, confirm: t('Change') }))) return;
   }
   fn();
+}
+
+/** A channel's graphics on air now (those of a channel following no camera too). */
+const airingNow = (id: string, airing: Set<string>) => airing.has(id) || Object.keys(useApp.getState().live[id]?.state.layers ?? {}).length > 0;
+
+/** Camera `id` off channel `ch`: the next one allowed follows (none: no camera). */
+function dropCamera(ch: ServerConfig['channels'][number], id: string) {
+  const rest = (ch.cameras ?? []).filter((x) => x !== id && x !== ch.camera);
+  if (ch.camera === id) {
+    const next = rest.shift();
+    if (next) ch.camera = next;
+    else delete ch.camera;
+  }
+  if (rest.length) ch.cameras = rest;
+  else delete ch.cameras;
 }
 
 /** What goes wrong, as shown (the delay too short: with what it needs). */
@@ -106,7 +122,11 @@ const cutLabel = (m: Mode) => (m === 'ai' ? tc('cut', 'AI') : m === 'plate' ? tc
 
 export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: ServerConfig; edit: (fn: (c: ServerConfig) => void) => void }) {
   const cams = (cfg.inputs ?? []).filter((i) => i.kind === 'tracking');
-  const [sel, setSel] = useState<string | null>(null);
+  // Opened on a camera (/tracking/<id>, an alert of the Operator): that one.
+  const [sel, setSel] = useState<string | null>(() => {
+    const r = parseRoute();
+    return r.page === 'tracking' ? (r.camera ?? null) : null;
+  });
   const status = useInputStatus();
   const found = useFound();
   const current = cams.find((i) => i.id === sel) ?? cams[0];
@@ -131,8 +151,8 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
       const at = cams.findIndex((c) => c.id === id);
       edit((c) => {
         c.inputs = (c.inputs ?? []).filter((i) => i.id !== id);
-        // Its channels follow no camera.
-        for (const ch of c.channels) if (ch.camera === id) delete ch.camera;
+        // Its channels follow it no more.
+        for (const ch of c.channels) dropCamera(ch, id);
       });
       setSel(cams[at + 1]?.id ?? cams[at - 1]?.id ?? null);
     });
@@ -379,33 +399,40 @@ function Camera({
         <Step n={4} title={t('Channels')}>
           <div className="tk2-chips">
             {channels.map((c) => {
-              const on = c.camera === i.id;
-              // One camera a channel: another's is taken from it.
-              const other = !on && c.camera ? (others.find((o) => o.id === c.camera)?.name ?? c.camera) : undefined;
+              // Its camera, or one its operators may switch it to.
+              const main = c.camera === i.id;
+              const also = !main && !!c.cameras?.includes(i.id);
+              const other = !main && c.camera ? (others.find((o) => o.id === c.camera)?.name ?? c.camera) : undefined;
+              const next = main ? c.cameras?.find((x) => x !== i.id) : undefined;
+              const nextName = next ? (others.find((o) => o.id === next)?.name ?? next) : undefined;
+              // What the antenne sees changes: its camera put or taken off, or the one its operator chose.
+              const live = useApp.getState().live[c.id]?.state.camera;
+              const changes = !c.camera || main || (also && live === i.id);
               return (
                 <button
                   key={c.id}
                   type="button"
-                  className={`tk2-chip ${on ? 'on' : ''} ${other ? 'used' : ''}`}
-                  aria-pressed={on}
+                  className={`tk2-chip ${main ? 'on' : also ? 'also' : ''} ${other && !also ? 'used' : ''}`}
+                  aria-pressed={main || also}
                   title={other}
                   onClick={() =>
                     void guarded(
-                      airing.has(c.id) ? [c.id] : undefined,
+                      changes && airingNow(c.id, airing) ? [c.id] : undefined,
                       () =>
                         editAll((cfg) => {
                           const ch = cfg.channels.find((x) => x.id === c.id);
                           if (!ch) return;
-                          if (on) delete ch.camera;
-                          else ch.camera = i.id;
+                          if (main || also) dropCamera(ch, i.id);
+                          else if (!ch.camera) ch.camera = i.id;
+                          else ch.cameras = [...(ch.cameras ?? []), i.id];
                         }),
-                      // Its layers fixed to the set were placed with the other camera.
-                      other ? t('Layers fixed to the set were placed with {camera}.', { camera: other }) : undefined,
+                      // Another camera follows: its layers fixed to the set were placed with this one.
+                      nextName ? t('Layers fixed to the set were placed with {camera}.', { camera: i.name || i.id }) : undefined,
                     )
                   }
                 >
                   {c.name}
-                  {other && <small>{other}</small>}
+                  {other && !also && <small>{other}</small>}
                 </button>
               );
             })}

@@ -2607,10 +2607,13 @@ async fn channel_preview(
     // Its anchored graphics where the cameras see them, cut by the people they see.
     if let Some(p) = &project {
         let now = std::time::SystemTime::now();
-        let camera = ch.config.load().camera.clone();
+        let camera = ch.config.load().camera_now(state.chosen.as_deref());
         let frame = ch.config.load().frame_rate.frame_duration();
         state.cameras = s.tracking.for_project(p, camera.as_deref(), now, frame);
         (state.people, state.people_lost) = s.people.for_project(p, camera.as_deref(), now);
+        if state.cut_off {
+            crate::engine::cut_off(&mut state, camera.as_deref());
+        }
         state.camera = camera;
     }
     let wanted = q.rendition.as_deref().unwrap_or("main");

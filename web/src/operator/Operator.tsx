@@ -41,6 +41,7 @@ import { lang, t, tc, tn } from '../i18n';
 import { TakenNotice, TakeOver, useZoneLocks, ZonesButton } from './ZoneBar';
 import { Avatar, OperatorTop } from './Presence';
 import { requestUndo, UndoShortcut } from './UndoToast';
+import { CameraBar, MonitorPeople, MonitorPicture, useCameraAlerts, useChannelCamera } from './ChannelCamera';
 import { KeyCap, openShortcuts } from './ShortcutsOverlay';
 import { ScheduleCell, ScheduleTop, TimecodeChip, toggleScheduleList } from './Schedule';
 import { actionLabel, useShortcuts } from './shortcuts';
@@ -373,6 +374,9 @@ export function Operator({ channelId }: { channelId: string | null }) {
   const original = useRef<{ id: string; data: Record<string, string> } | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const channelInfo = channels.find((c) => c.id === channelId);
+  // The channel's camera: under the graphics on the monitor, its people over those behind them.
+  const cam = useChannelCamera(channelInfo, liveState, project);
+  const sceneRef = useRef<HTMLDivElement>(null);
   // Zones held by other operators: their graphics are locked here.
   const zoneLocks = useZoneLocks(simulation ? null : channelId, project);
 
@@ -962,14 +966,19 @@ export function Operator({ channelId }: { channelId: string | null }) {
                 <span className="spacer" />
                 <MonitorToggle on={mon.air} onChange={(air) => setMon({ air })} />
               </header>
+              {channelInfo && project && cam.id && <CameraBar channel={channelInfo} live={liveState} project={project} operate={operate} command={command} />}
               {mon.air && (
               <div className="opx-programs">
                 {driven ? (
                   programs.map((p) => (
                     <div key={p.id} className={`opx-monitor ${simulation ? 'sim' : ''}`} style={{ flex: `${p.width / p.height} 1 0` }}>
                       <Screen width={p.width} height={p.height}>
-                        {/* A monitor: 30 frames a second are enough (the HTML5 output runs at the display rate). */}
-                        <Program project={project} live={liveState} width={p.width} height={p.height} maxFps={MONITOR_FPS} bus={p.bus ?? 0} camera={channelInfo?.camera} />
+                        {cam.id && !p.bus && <MonitorPicture id={cam.id} w={p.width} h={p.height} />}
+                        <div ref={p.bus ? undefined : sceneRef} className="opc-scene">
+                          {/* A monitor: 30 frames a second are enough (the HTML5 output runs at the display rate). */}
+                          <Program project={project} live={liveState} width={p.width} height={p.height} maxFps={MONITOR_FPS} bus={p.bus ?? 0} camera={cam.id} cutOff={!!cam.state?.cutOff} frozen={cam.frozen} />
+                        </div>
+                        {cam.id && !p.bus && !cam.state?.cutOff && <MonitorPeople id={cam.id} w={p.width} h={p.height} scene={sceneRef} />}
                       </Screen>
                       {simulation && (
                         <div className="opx-sim-mark" aria-hidden>
@@ -2472,7 +2481,9 @@ const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: stri
   const dot = (c?: ChannelInfo) => <span className={`opx-dot ${!c ? 'none' : airOf(c) ? 'live' : ''}`} />;
   const format = (c: ChannelInfo) => `${c.height}${c.interlaced ? 'i' : 'p'}${+(c.frameRate.num / Math.max(1, c.frameRate.den)).toFixed(2)}`;
   const kinds = (c: ChannelInfo) => [...new Set(c.outputs.map((o) => o.split(' · ')[0]))].join(' · ') || t('No destination');
-  const item = (c: ChannelInfo, group: string, sub: string): DropOption<string> => ({ value: c.id, label: c.name, sub, icon: dot(c), note: format(c), detail: format(c), group });
+  // A channel whose camera is in trouble says so in the list.
+  const alerts = useCameraAlerts(channels);
+  const item = (c: ChannelInfo, group: string, sub: string): DropOption<string> => ({ value: c.id, label: c.name, sub: alerts[c.id] ? `⚠ ${alerts[c.id]}` : sub, icon: dot(c), note: format(c), detail: format(c), group });
   const options: DropOption<string>[] = [
     { value: '', label: t('No output'), sub: t('Preview only'), icon: dot() },
     ...channels.filter((c) => c.projectId === project?.id).map((c) => item(c, t('This project'), kinds(c))),

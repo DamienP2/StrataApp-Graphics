@@ -672,7 +672,7 @@ pub fn on_air(s: &AppState, camera: &str) -> bool {
     let channels: Vec<(Option<String>, usize)> = s
         .channels
         .values()
-        .map(|c| (c.config.load().camera.clone(), c.state.blocking_read().layers.len()))
+        .map(|c| (c.camera(), c.state.blocking_read().layers.len()))
         .collect();
     busy(channels.iter().map(|(c, n)| (c.as_deref(), *n)), camera)
 }

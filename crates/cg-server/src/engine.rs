@@ -861,6 +861,7 @@ fn clock(
     let mut n: u64 = 0;
     let mut saved_at = Instant::now();
     let mut behind = Behind::default();
+    let mut hold = Held::default();
     let (opened_tx, opened_rx) = mpsc::channel::<Opening>();
     while !stop.load(Ordering::Relaxed) {
         n += 1;
@@ -880,8 +881,10 @@ fn clock(
             p.dispatch(n, at);
         }
         let (project, snapshot) = rt.block_on(advance(state, ch, &mut saved_at, &mut behind));
-        // The camera the channel's graphics follow.
-        let camera = ch.config.load().camera.clone();
+        // The camera the channel's graphics follow (the operator's choice
+        // among those allowed); its tracking and its cut out never change
+        // the delay at the mixer.
+        let camera = ch.config.load().camera_now(snapshot.chosen.as_deref());
         // Its picture under the graphics keyed here: delayed as at the mixer.
         let held = camera.as_deref().map_or(0, |c| mixer_frames(&state.config.load().inputs, c));
         for p in &pictures {
@@ -892,11 +895,13 @@ fn clock(
         for p in &pictures {
             // Shown `ahead` ticks from now.
             let shown = at + period * p.ahead as u32;
-            // Where the cameras its graphics follow look then (late by their delay).
+            // Where the cameras its graphics follow look then (late by their
+            // delay), or looked when the operator cut the tracking.
             let cameras = project
                 .as_ref()
                 .map(|pr| state.tracking.for_project(pr, camera.as_deref(), shown, period))
                 .unwrap_or_default();
+            let cameras = hold.poses(snapshot.tracking_off, camera.as_deref(), cameras);
             let shown_ms = shown
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
@@ -914,11 +919,50 @@ fn clock(
                 .as_ref()
                 .map(|pr| state.people.for_project(pr, camera.as_deref(), shown))
                 .unwrap_or_default();
+            if snapshot.cut_off {
+                cut_off(&mut shown_state, camera.as_deref());
+            }
             p.request((n, project.clone(), shown_state, shown_ms));
         }
     }
     for p in pictures {
         p.close();
+    }
+}
+
+/// The channel's tracking cut by the operator: the poses of its camera when
+/// it was cut, kept until it is back (or another camera is followed).
+#[derive(Default)]
+struct Held(Option<(String, std::collections::BTreeMap<String, cg_core::tracking::CameraSample>)>);
+
+impl Held {
+    /// The poses to draw with: `now`, or those kept while `off`.
+    fn poses(
+        &mut self,
+        off: bool,
+        camera: Option<&str>,
+        now: std::collections::BTreeMap<String, cg_core::tracking::CameraSample>,
+    ) -> std::collections::BTreeMap<String, cg_core::tracking::CameraSample> {
+        let Some(camera) = camera.filter(|_| off) else {
+            self.0 = None;
+            return now;
+        };
+        match &self.0 {
+            Some((c, kept)) if c == camera && !kept.is_empty() => kept.clone(),
+            _ => {
+                self.0 = Some((camera.to_string(), now.clone()));
+                now
+            }
+        }
+    }
+}
+
+/// The channel's cut out cut by the operator: nobody found with its camera,
+/// the layers behind them do as each says (`Layer::uncut`).
+pub(crate) fn cut_off(st: &mut ChannelState, camera: Option<&str>) {
+    if let Some(c) = camera {
+        st.people.remove(c);
+        st.people_lost.insert(c.to_string());
     }
 }
 
@@ -1305,6 +1349,48 @@ mod tests {
         let inputs: Vec<crate::inputs::InputConfig> = vec![serde_json::from_value(serde_json::json!({"id": "fr7", "name": "FR7", "kind": "tracking", "mixer": 5})).unwrap()];
         assert_eq!(mixer_frames(&inputs, "fr7"), 5);
         assert_eq!(mixer_frames(&inputs, "am7"), 0);
+    }
+
+    /// The operator's switches: the tracking cut holds the pose of when it
+    /// was cut, the cut out cut leaves nobody found; neither changes the
+    /// delay at the mixer (the camera's alone).
+    #[test]
+    fn the_switches_hold_the_pose_and_keep_the_delay() {
+        use cg_core::tracking::CameraSample;
+        let at = |pan: f64| {
+            std::collections::BTreeMap::from([(
+                "cam".to_string(),
+                CameraSample { pan, ..Default::default() },
+            )])
+        };
+        let mut hold = Held::default();
+        assert_eq!(hold.poses(false, Some("cam"), at(1.0)), at(1.0));
+        // Cut at pan 2: held there while the camera turns.
+        assert_eq!(hold.poses(true, Some("cam"), at(2.0)), at(2.0));
+        assert_eq!(hold.poses(true, Some("cam"), at(5.0)), at(2.0));
+        // Another camera: held where that one is.
+        let other = std::collections::BTreeMap::from([("cam2".to_string(), CameraSample { pan: 7.0, ..Default::default() })]);
+        assert_eq!(hold.poses(true, Some("cam2"), other.clone()), other);
+        // Back on: the camera as it moves.
+        assert_eq!(hold.poses(false, Some("cam"), at(6.0)), at(6.0));
+        assert_eq!(hold.poses(true, Some("cam"), at(8.0)), at(8.0));
+        let mut st = ChannelState::default();
+        st.people.insert("cam".into(), Default::default());
+        cut_off(&mut st, Some("cam"));
+        assert!(st.people.is_empty() && st.people_lost.contains("cam"));
+        let inputs: Vec<crate::inputs::InputConfig> =
+            vec![serde_json::from_value(serde_json::json!({"id": "cam", "name": "Cam", "kind": "tracking", "mixer": 4})).unwrap()];
+        let mut cfg = crate::config::ChannelConfig::new("c", "C");
+        cfg.camera = Some("cam".into());
+        let mut st = ChannelState::default();
+        let delay = |st: &ChannelState| cfg.camera_now(st.chosen.as_deref()).map(|c| mixer_frames(&inputs, &c));
+        assert_eq!(delay(&st), Some(4));
+        st.tracking_off = true;
+        st.cut_off = true;
+        assert_eq!(delay(&st), Some(4));
+        // A camera not allowed: the one set.
+        st.chosen = Some("cam9".into());
+        assert_eq!(delay(&st), Some(4));
     }
 
     struct Slow(Arc<Mutex<Vec<u64>>>);

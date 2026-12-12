@@ -31,10 +31,18 @@ export interface AsRunEntry {
 type Period = 'hour' | 'today' | 'yesterday' | 'week' | 'custom';
 
 /** Groups of actions, as filtered and shown (labels translated where shown). */
-const GROUPS = ['take', 'out', 'update', 'continue', 'auto', 'undo', 'clear', 'trigger', 'row', 'widget'] as const;
+const GROUPS = ['take', 'out', 'update', 'continue', 'auto', 'undo', 'clear', 'trigger', 'row', 'widget', 'camera'] as const;
 type Group = (typeof GROUPS)[number];
 const ALWAYS: Group[] = ['take', 'out', 'update', 'continue', 'auto', 'undo'];
-const groupOf = (action: string): Group => (action.startsWith('auto-') ? 'auto' : (GROUPS as readonly string[]).includes(action) ? (action as Group) : 'widget');
+/** The channel's camera (Operator): its tracking, its cut out, another camera. */
+const CAMERA = ['tracking', 'cut', 'camera'];
+const groupOf = (action: string): Group => (action.startsWith('auto-') ? 'auto' : CAMERA.includes(action) ? 'camera' : (GROUPS as readonly string[]).includes(action) ? (action as Group) : 'widget');
+
+/** What was done to the channel's camera: its tracking or its cut out off or back on (another camera: its name alone). */
+const cameraDetail = (e: AsRunEntry) =>
+  e.action === 'tracking' ? (e.detail === 'off' ? t('Tracking off') : t('Tracking on'))
+  : e.action === 'cut' ? (e.detail === 'off' ? t('Cut out off') : t('Cut out on'))
+  : '';
 
 function badge(g: Group): string {
   switch (g) {
@@ -58,6 +66,8 @@ function badge(g: Group): string {
       return 'ROW';
     case 'widget':
       return 'WIDGET';
+    case 'camera':
+      return 'CAMERA';
   }
 }
 
@@ -424,7 +434,9 @@ export function AsRun() {
                       {g === 'undo' && e.detail ? <span className="asr-undone">{e.detail.toUpperCase()}</span> : null}
                       <span>{e.label || '—'}</span>
                       {g === 'auto' && <span className="muted"> · {autoLabel(e.action)}</span>}
-                      {e.actor.kind === 'schedule' && e.detail ? (
+                      {g === 'camera' ? (
+                        cameraDetail(e) && <span className="muted"> · {cameraDetail(e)}</span>
+                      ) : e.actor.kind === 'schedule' && e.detail ? (
                         <span className="asr-sched">
                           <Clock size={11} /> {e.detail}
                         </span>
@@ -512,7 +524,7 @@ function printHtml(rows: AsRunEntry[], filters: string[], tz: string, multiDay: 
       const vals = Object.entries(e.values ?? {})
         .map(([k, [b, a]]) => `${esc(k)}: ${b !== null && b !== a ? `${esc(b)} → ` : ''}${esc(a)}`)
         .join('<br>');
-      const label = `${g === 'undo' && e.detail ? `${esc(e.detail.toUpperCase())} ` : ''}${esc(e.label || '—')}${g === 'auto' ? ` · ${esc(autoLabel(e.action))}` : g !== 'undo' && e.detail ? ` · ${esc(e.detail)}` : ''}`;
+      const label = `${g === 'undo' && e.detail ? `${esc(e.detail.toUpperCase())} ` : ''}${esc(e.label || '—')}${g === 'auto' ? ` · ${esc(autoLabel(e.action))}` : g === 'camera' ? (cameraDetail(e) ? ` · ${esc(cameraDetail(e))}` : '') : g !== 'undo' && e.detail ? ` · ${esc(e.detail)}` : ''}`;
       return `<tr><td class="m">${clockText(tz, e.at, multiDay)}</td><td><b>${esc(badge(g))}</b></td><td>${label}${vals ? `<div class="v">${vals}</div>` : ''}</td><td>${esc(zoneOf(e)?.name || e.zone)}</td><td>${esc(e.channelName || e.channelId)}</td><td>${esc(e.actor.name || kindOne(e.actor.kind))}<div class="v">${esc(kindOne(e.actor.kind))}</div></td></tr>`;
     })
     .join('');
