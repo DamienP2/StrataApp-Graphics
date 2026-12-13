@@ -30,6 +30,7 @@ pub fn routes() -> Router<Shared> {
         .route("/strata/access", get(access))
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
+        .route("/strata/outputs", get(outputs))
         .route("/strata/mos/objects", get(mos_objects))
         .route("/strata/mos/channels", get(mos_channels))
         .route("/strata/mos/key", get(mos_key))
@@ -144,7 +145,14 @@ async fn storage_room(State(s): State<Shared>, CurrentUser(_): CurrentUser) -> J
 async fn changed(State(s): State<Shared>) -> StatusCode {
     s.auth.everyone_changed();
     s.access_changed.notify_one();
+    crate::dests::poke();
     StatusCode::NO_CONTENT
+}
+
+/// Each picture of each channel, a channel of the Core that takes its outputs
+/// there (read by the Core, from the machine).
+async fn outputs(State(s): State<Shared>) -> Json<Value> {
+    Json(json!({ "channels": crate::dests::channels(&s.config.load()) }))
 }
 
 fn w(fr: bool, en: &'static str, fr_text: &'static str) -> &'static str {

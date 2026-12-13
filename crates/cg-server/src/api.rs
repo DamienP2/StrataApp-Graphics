@@ -2921,6 +2921,8 @@ async fn put_system_config(
     require(me.is_admin())?;
     // The video inputs are the sources the Core gives (its Access tab), whatever the page sent.
     crate::access::apply_known(&mut cfg);
+    // The destinations of the Core are those it gives each picture, whatever the page sent.
+    crate::dests::apply_known(&mut cfg);
     cfg.normalize();
     // A camera just added: the delay at the mixer it would need at first, set.
     crate::cameras::set_mixer(&mut cfg, &crate::cameras::by_project(&*s.library.read().await));

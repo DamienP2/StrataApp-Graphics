@@ -86,7 +86,7 @@ Les images partent par MXL vers les destinations du Core : le Core doit avoir MX
 2. Une chaîne **`main`** (1080p50) est créée. Sa page HTML5 est servie par le Core, sans connexion : `<adresse de Graphics dans le Core>/output/main`.
 3. Dans **Projets › Exemples**, créez un projet à partir d'un des **21 exemples** : journal télévisé, info continue, football, soirée électorale, météo, bourse, talk-show, e-sport, grand prix, tennis, podcast, festival, documentaire, keynote, cérémonie, jeu télévisé, basket, cyclisme, matinale, live shopping, réseaux sociaux. Chacun est complet : modèles, conducteur, sources de données.
 4. Ouvrez le projet dans le **Designer** pour voir comment il est fait, puis dans l'**Opérateur** pour le jouer sur la chaîne.
-5. Dans **Diffusion › Sorties**, reliez la chaîne à une destination du Core (une sortie SDI, une paire 2110, un NDI, un flux).
+5. Dans le Core, *Réglages › Graphics › Sorties*, donnez une sortie (SDI, paire 2110, NDI, flux) à la chaîne (une image par canal : la chaîne, ou « chaîne · format »). Elle apparaît dans **Diffusion › Sorties**, où se règle sa key.
 
 ---
 
@@ -302,7 +302,7 @@ Une **chaîne** est un programme indépendant : son format vidéo, sa propre hor
 
 | Destination | Détail |
 | --- | --- |
-| **Core** | une destination de Strata Core (sortie SDI, paire ST 2110, NDI, flux SRT / RTMP / HLS / UDP) : Graphics lui donne le fill, la key et le son de l'image, en MXL ; le Core l'envoie |
+| **Core** | une destination de Strata Core (sortie SDI, paire ST 2110, NDI, flux SRT / RTMP / HLS / UDP), donnée à l'image dans le Core (`/strata/outputs`) : Graphics lui donne le fill, la key et le son de l'image, en MXL ; le Core l'envoie |
 | **HTML5** | page `/output/<chaîne>[/<format>]` servie par le Core sans connexion, fond transparent, noir ou vert, pour OBS, vMix, un lecteur web ou un écran |
 
 Quand aucun projet n'est chargé, la chaîne envoie une **mire** (ou du transparent). Une **avance de rendu** d'une ou deux images garde une cadence régulière. L'horloge des chaînes suit celle du serveur (grille TAI, PTP quand le Core est synchronisé).

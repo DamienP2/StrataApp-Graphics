@@ -4,8 +4,8 @@ import { Dropdown } from '../ui/Dropdown';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, can, coreSettingsUrl, useApp, useChanged } from '../store';
-import { KIND_COLOR, VIDEO_FORMATS, emptyOutputs, slateStyleOf, videoFormatIndex, type ChannelConfig, type CoreDestination, type CoreOutput, type CoreSource, type Html5Output, type InputConfig, type OutputState, type OutputsConfig, type ServerConfig, type SlateStyle, type SystemInfo } from './types';
-import { coreKindLabel, useCoreDestinations, useCoreSources, type CoreList } from './core';
+import { KIND_COLOR, VIDEO_FORMATS, emptyOutputs, slateStyleOf, videoFormatIndex, type ChannelConfig, type CoreOutput, type CoreSource, type Html5Output, type InputConfig, type OutputState, type OutputsConfig, type ServerConfig, type SlateStyle, type SystemInfo } from './types';
+import { coreKindLabel, useCoreDestinations, useCoreSources } from './core';
 import { AssetLibrary } from '../designer/AssetPicker';
 import { ResizeCorner, useCanvasView } from '../ui/canvasView';
 import { autoLayout, measureNodes } from '../ui/autoLayout';
@@ -41,13 +41,12 @@ const KIND: Record<Kind, { label: string; color: string; icon: typeof Play }> = 
 const OUTPUT_COLOR = KIND_COLOR.output;
 
 /** What the add menu of the canvas offers, by family. */
-type AddFamily = 'format' | 'output' | 'source' | 'dest';
-const ADD_FAMILIES: AddFamily[] = ['format', 'output', 'source', 'dest'];
+type AddFamily = 'format' | 'output' | 'source';
+const ADD_FAMILIES: AddFamily[] = ['format', 'output', 'source'];
 const ADD_LOOK: Record<AddFamily, { label: string; color: string; icon: typeof Play }> = {
   format: KIND.picture,
   output: { label: 'Output', color: KIND_COLOR.output, icon: MonitorPlay },
   source: KIND.source,
-  dest: { label: 'Destination', color: KIND.html5.color, icon: Globe },
 };
 /** A menu opened at the pointer moved back into the window when it overflows. */
 const keepInWindow = (el: HTMLElement | null) => {
@@ -255,8 +254,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   const [status, setStatus] = useState<Record<string, Record<string, OutputState>>>({});
   const coreDests = useCoreDestinations();
   const coreSrcs = useCoreSources();
-  // The modal choosing a new destination of the Core, for a format ("": none).
-  const [coreModal, setCoreModal] = useState<{ picture: string; at?: { x: number; y: number } } | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   // The selected node ("": none, the channel's own settings in the inspector).
   const [sel, setSel] = useState<string>('');
@@ -401,8 +398,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   const inputs = (cfg.inputs ?? []).filter((i) => i.kind !== 'tracking');
   const coreSourceOf = (i?: InputConfig) => (i ? coreSrcs.list?.find((s) => s.key === i.coreSource) : undefined);
   const coreDestOf = (o: CoreOutput) => coreDests.list?.find((x) => x.id === o.destination);
-  /** The destinations of the Core some core output already sends to (but `except`). */
-  const usedCore = (except?: string) => new Set(cfg.channels.flatMap((c) => [...pictures(c), unwiredOf(c)].flatMap((p) => (p.outputs.core ?? []).filter((o) => o.id !== except).map((o) => o.destination))));
   const srcIds = ch ? (ch.sources ?? []).filter((id) => inputs.some((i) => i.id === id)) : [];
   const inputOf = (id: string) => inputs.find((i) => i.id === id);
   const shift = srcIds.length ? NODE_W + 80 : 0;
@@ -583,27 +578,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   // ---- actions ----
   const selDest = allDests.find((d) => d.value.id === sel);
   const selPic = sel.startsWith('pic:') ? pics.find((p) => `pic:${p.id}` === sel) : undefined;
-  const takenIds = () => new Set(allDests.map((d) => d.value.id));
-
-  const freeId = (kind: DestKind) => {
-    const taken = takenIds();
-    let k = 1;
-    while (taken.has(`${kind}-${k}`)) k++;
-    return `${kind}-${k}`;
-  };
-  /** The modal's choice: a new destination of the Core. */
-  const saveCore = (v: Omit<CoreOutput, 'id'>, to = coreModal) => {
-    const m = to;
-    if (!m) return;
-    setCoreModal(null);
-    const id = freeId('core');
-    editCh((c) => {
-      const p = pictures(c).find((x) => x.id === m.picture);
-      (outputsOf(c, p ? p.id : '').core ??= []).push({ id, ...v });
-    });
-    placeAt(id, m.at);
-    setSel(id);
-  };
   /** A new node where the canvas was right-clicked (else in its column). */
   const placeAt = (node: string, at?: { x: number; y: number }) => at && setLayout((l) => ({ ...l, [ch.id]: { ...(l[ch.id] ?? {}), [node]: at } }));
 
@@ -664,6 +638,8 @@ export function Outputs({ mode }: { mode: Mode }) {
       return;
     }
     if (selDest) {
+      // The destinations of the Core are given in the Core.
+      if (selDest.kind === 'core') return;
       editCh((c) => {
         const list = listOf(outputsOf(c, selDest.picture), selDest.kind);
         list.splice(
@@ -683,7 +659,7 @@ export function Outputs({ mode }: { mode: Mode }) {
   const moveDest = (destId: string, to: string) =>
     editCh((c) => {
       const d = [...pictures(c).flatMap(dests), ...dests(unwiredOf(c))].find((x) => x.value.id === destId);
-      if (!d || d.picture === to) return;
+      if (!d || d.kind === 'core' || d.picture === to) return;
       if (to && !pictures(c).some((x) => x.id === to)) return;
       const list = listOf(outputsOf(c, d.picture), d.kind);
       const [item] = list.splice(
@@ -700,7 +676,6 @@ export function Outputs({ mode }: { mode: Mode }) {
       if (d) fn(d.value as T);
     });
   const editDest = <T,>(fn: (d: T) => void) => selDest && editDestById<T>(selDest.value.id, fn);
-  const setOn = (id: string, on: boolean) => editDestById<{ enabled?: boolean }>(id, (d) => void (d.enabled = on));
   const setSlate = (picture: string, src: string) =>
     editCh((c) => {
       const target = picture === 'main' ? c : (c.renditions ?? []).find((r) => r.id === picture);
@@ -874,24 +849,6 @@ export function Outputs({ mode }: { mode: Mode }) {
         </>
       );
     }
-    if (f === 'dest') {
-      // The destinations of the Core still free: sent to by no output here, and fed by nothing else.
-      const used = usedCore();
-      const free = (coreDests.list ?? []).filter((d) => !used.has(d.id) && !d.source);
-      if (!free.length)
-        return (
-          <button className="unavailable" disabled>
-            {coreDests.error ? t('Strata Core unreachable') : t('No free destination')}
-          </button>
-        );
-      const Icon = KIND.core.icon;
-      return free.map((d) => (
-        <button key={d.id} onClick={() => addRun(() => saveCore({ destination: d.id, name: d.name, key: d.alpha === true, enabled: true }, { picture: addMenu?.picture ?? '', at }))}>
-          <Icon size={14} color={KIND.core.color} /> {d.name}
-          <span className="oc-add-hint">{coreKindLabel(d.kind)}</span>
-        </button>
-      ));
-    }
     return null;
   };
   /** The « + » after a node's output: what follows it, wired to it. */
@@ -943,9 +900,6 @@ export function Outputs({ mode }: { mode: Mode }) {
         return;
       }
       if (target && !target.startsWith('pic:') && target !== 'program') moveDest(target, from);
-      else if (!target) {
-        openAdd({ x: ev.clientX, y: ev.clientY }, ['dest'], { picture: from, at: nodeAt(planePoint(ev)) });
-      }
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -1056,7 +1010,8 @@ export function Outputs({ mode }: { mode: Mode }) {
                             </g>
                           );
                         }
-                        if (!e.dest) return <path key={`${e.from}-${e.to}`} d={d} stroke={e.color} />;
+                        // The destinations of the Core follow their channel in the Core.
+                        if (!e.dest || allDests.find((x) => x.value.id === e.dest)?.kind === 'core') return <path key={`${e.from}-${e.to}`} d={d} stroke={e.color} />;
                         const dest = e.dest;
                         return (
                           <g key={`${e.from}-${e.to}`} className={`oc-wire-g ${allDests.find((x) => x.value.id === dest)?.value && !isOn(allDests.find((x) => x.value.id === dest)!) ? 'off' : ''}`}>
@@ -1124,7 +1079,6 @@ export function Outputs({ mode }: { mode: Mode }) {
                               </small>
                               <strong title={n.title}>{n.title}</strong>
                             </span>
-                            {n.on !== undefined && <OnSwitch on={n.on} mini onChange={(v) => setOn(n.id, v)} />}
                           </div>
                           <div className="oc-node-sub">{n.sub}</div>
                           {n.extra}
@@ -1135,7 +1089,8 @@ export function Outputs({ mode }: { mode: Mode }) {
                             </span>
                           </div>
                           {n.kind === 'picture' && <span className="oc-port in" />}
-                          {n.kind !== 'program' && n.kind !== 'picture' && n.kind !== 'source' && (
+                          {n.kind === 'core' && <span className="oc-port in" />}
+                          {n.kind === 'html5' && (
                             <span className="oc-port in grab" title={t('Drag to a format')} onPointerDown={(e) => startWire(e, allDests.find((d) => d.value.id === n.id)!.picture, n.id)} />
                           )}
                           {n.kind === 'program' && (srcIds.length > 0 ? <span className="oc-port out grab" title={t('Drag to a source or a format')} onPointerDown={(e) => startWire(e, 'program')} /> : <span className="oc-port out" />)}
@@ -1143,7 +1098,6 @@ export function Outputs({ mode }: { mode: Mode }) {
                           {n.kind === 'source' && <span className="oc-port out grab" title={t('Drag to a format')} onPointerDown={(e) => startWire(e, n.id)} />}
                           {n.kind === 'picture' && <span className="oc-port out grab" title={t('Drag to an output')} onPointerDown={(e) => startWire(e, n.id.slice(4))} />}
                           {n.kind === 'program' && plusAfter(['format', 'output', 'source'])}
-                          {n.kind === 'picture' && plusAfter(['dest'], n.id.slice(4))}
                           <ResizeCorner onPointerDown={(e) => cv.resize(e, (w) => setWidth(n.id, w))} />
                         </div>
                       );
@@ -1203,8 +1157,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                           {selNode.title}
                         </strong>
                       </div>
-                      {selDest && selDest.kind !== 'html5' && <OnSwitch on={isOn(selDest)} onChange={(v) => setOn(selDest.value.id, v)} label={isOn(selDest) ? tc('output', 'On') : tc('output', 'Off')} />}
-                      {(selDest || selSrc || (selPic && selPic.id !== 'main')) && (
+                      {(selDest?.kind === 'html5' || selSrc || (selPic && selPic.id !== 'main')) && (
                         <button className="icon-btn ghost" title={t('Remove')} onClick={removeSelected}>
                           <Trash2 size={15} />
                         </button>
@@ -1460,10 +1413,6 @@ export function Outputs({ mode }: { mode: Mode }) {
                       const cd = coreDestOf(o);
                       return (
                         <>
-                          <Field label={t('Destination')}>
-                            <Dropdown value={o.destination} title={t('Destination')} options={coreOptions(coreDests.list ?? [], usedCore(o.id), o)} onChange={(v) => editDest<CoreOutput>((d) => void Object.assign(d, { destination: v, name: coreDests.list?.find((x) => x.id === v)?.name ?? d.name }))} />
-                            {coreDests.error && <span className="set-error">{t('Strata Core unreachable')}</span>}
-                          </Field>
                           {cd?.alpha === true && (
                             <div className="set-field">
                               <span className="ux3-row">
@@ -1537,7 +1486,6 @@ export function Outputs({ mode }: { mode: Mode }) {
           )
       )}
 
-      {coreModal && <CoreDestModal dests={coreDests} used={usedCore()} onClose={() => setCoreModal(null)} onSave={saveCore} />}
 
       {slatePick !== null && ch && (
         <AssetLibrary
@@ -1574,69 +1522,6 @@ function ratioOf(w: number, h: number): string {
   return a <= 32 && b <= 32 ? `${a}:${b}` : `${(w / h).toFixed(2)}:1`;
 }
 
-
-/** The destinations of the Core as options, by kind; those another output sends to are taken. */
-function coreOptions(list: CoreDestination[], used: Set<string>, current?: CoreOutput) {
-  const known = !current || list.some((d) => d.id === current.destination);
-  return [
-    ...(!current ? [{ value: '', label: t('— choose —') }] : []),
-    ...(!known && current ? [{ value: current.destination, label: current.name || current.destination, note: t('Not in the Core') }] : []),
-    ...list.map((d) => ({ value: d.id, label: d.name, group: coreKindLabel(d.kind), note: used.has(d.id) ? t('in use') : d.url || undefined, disabled: used.has(d.id) && d.id !== current?.destination })),
-  ];
-}
-
-/** A new destination of the Core: which one, its key, on or off. */
-function CoreDestModal({ dests, used, onClose, onSave }: { dests: CoreList<CoreDestination>; used: Set<string>; onClose: () => void; onSave: (v: Omit<CoreOutput, 'id'>) => void }) {
-  const [destination, setDestination] = useState('');
-  const [key, setKey] = useState(true);
-  const [enabled, setEnabled] = useState(true);
-  const d = dests.list?.find((x) => x.id === destination);
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && (e.preventDefault(), onClose());
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [onClose]);
-  return createPortal(
-    <div className="modal-back" onPointerDown={onClose}>
-      <div className="modal wide oc-core-modal" role="dialog" aria-label={t('Core destination')} onPointerDown={(e) => e.stopPropagation()}>
-        <header>
-          <h2>{t('Core destination')}</h2>
-          <button type="button" className="icon-btn ghost" title={t('Refresh')} onClick={dests.reload}>
-            <RefreshCw size={14} />
-          </button>
-        </header>
-        {dests.error && (
-          <div className="oc-state warn">
-            <span className="oc-dot warn" />
-            <span className="grow" title={dests.error}>
-              {t('Strata Core unreachable')}
-            </span>
-          </div>
-        )}
-        <Field label={t('Destination')}>
-          <Dropdown value={destination} title={t('Destination')} options={coreOptions(dests.list ?? [], used)} onChange={setDestination} />
-        </Field>
-        {d?.alpha === true && (
-          <div className="set-field">
-            <OnSwitch on={key} onChange={setKey} label={tc('sdi', 'Key')} />
-          </div>
-        )}
-        <div className="set-field">
-          <OnSwitch on={enabled} onChange={setEnabled} label={t('Enabled')} />
-        </div>
-        <footer>
-          <button type="button" className="btn" onClick={onClose}>
-            {t('Cancel')}
-          </button>
-          <button type="button" className="btn primary" disabled={!d} onClick={() => d && onSave({ destination: d.id, name: d.name, key: d.alpha === true ? key : false, enabled })}>
-            {t('Add')}
-          </button>
-        </footer>
-      </div>
-    </div>,
-    document.body,
-  );
-}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (

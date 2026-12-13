@@ -7,7 +7,7 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.93, <1"
+core = ">=0.5.131, <1"
 
 [run]
 command = "bin/strata-graphics"
@@ -24,6 +24,7 @@ key = "/strata/mos/key"
 
 [outputs]
 name = "Sorties"
+channels = "/strata/outputs"
 
 # Les médias (images, vidéos, sons, polices, fichiers importés dans les projets) : le Core
 # donne le dossier (STRATA_STORAGE_MEDIA) et la limite ; Graphics refuse un ajout qui la dépasse.

@@ -64,7 +64,7 @@ Le serveur repose sur axum et tokio.
 - **Chaînes** : chaque chaîne a sa tâche d'horloge, cadencée au format de la chaîne, son `ChannelState` et son thread de rendu. Ses sorties ne reçoivent que ses frames. Quand l'image n'est pas prête à temps, la frame est abandonnée plutôt que d'accumuler de la latence. Les timelines sont avancées de `fps projet / fps chaîne` par tick, et le projet est mis à l'échelle au format de la chaîne.
 - **Projets** : la bibliothèque `data/projects/<id>.json` est écrite de façon atomique. Le projet chargé sur chaque chaîne est mémorisé dans `config.json`.
 - **Identité** : Strata Core relaie Graphics et donne la personne connectée par les en-têtes `X-Strata-*` (compte, admin, droits `graphics.*`, langue, thème) ; Graphics écoute en local seulement. Les clés d'API (`pcg_…`) restent dans Graphics, chacune avec son rôle. Chaque route vérifie le rôle de l'appelant et son périmètre de projets et de chaînes. Le WebSocket filtre les évènements selon ce que l'utilisateur peut voir.
-- **Sources et destinations** : les entrées suivent les sources du Core en MXL ; chaque image de chaîne est écrite en MXL (fill, key, son) et donnée aux destinations du Core choisies (`dests.rs`).
+- **Sources et destinations** : les entrées suivent les sources du Core en MXL ; chaque image de chaîne est écrite en MXL (fill, key, son) et donnée aux destinations du Core que le Core lui donne (chaque image est un canal, `/strata/outputs` ; `dests.rs`).
 - **Redémarrage à chaud** : une modification des réglages reconstruit les chaînes et le listener sans arrêter le processus.
 
 ## Feuille de route
