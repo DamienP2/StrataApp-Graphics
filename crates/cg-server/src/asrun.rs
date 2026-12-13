@@ -377,13 +377,7 @@ pub async fn get_asrun_csv(
     let fr = me.lang.starts_with("fr");
     let mut rows = query(&s, me, f, limit).await?;
     rows.reverse();
-    let cfg = s.config.load();
-    let tz_name = cfg.timezone.trim();
-    let tz = if tz_name.is_empty() {
-        jiff::tz::TimeZone::system()
-    } else {
-        jiff::tz::TimeZone::get(tz_name).unwrap_or_else(|_| jiff::tz::TimeZone::system())
-    };
+    let tz = jiff::tz::TimeZone::system();
     let name = format!(
         "asrun-{}.csv",
         rows.first()

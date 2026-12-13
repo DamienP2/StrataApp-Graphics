@@ -563,7 +563,7 @@ fn build_picture(
                 .spawn({
                     let assets = state.assets_dir();
                     let out = OutputFormat { width, height };
-                    let tz = state.config.load().timezone.clone();
+                    let tz = String::new();
                     let slate = cfg.slate_of(id);
                     let live = state.inputs.clone();
                     let (rx, done, stats) = (rx.clone(), done.clone(), stats.clone());
@@ -1236,7 +1236,7 @@ pub(crate) async fn advance(
                 changed = true;
             }
             // Countdowns at zero firing their trigger.
-            for name in st.zero_triggers(p, &state.config.load().timezone) {
+            for name in st.zero_triggers(p, "") {
                 crate::asrun::record(
                     state,
                     crate::asrun::Entry {
@@ -1258,7 +1258,7 @@ pub(crate) async fn advance(
             }
             // Pauses and on-air points waiting for an event that happened.
             let fired = {
-                let mut fired = st.event_resumes(p, &state.config.load().timezone);
+                let mut fired = st.event_resumes(p, "");
                 // The project's Logic, and the playlists a Logic resumes or stops (on their outputs).
                 let buses = |pl: &str| crate::state::list_buses(&ch.config.load(), p, pl);
                 fired.extend(st.run_project(p, &buses));

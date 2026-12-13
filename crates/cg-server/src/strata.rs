@@ -181,21 +181,6 @@ fn doc(
             "cards": [],
         },
         {
-            "id": "general",
-            "name": w(fr, "General", "Général"),
-            "icon": "settings",
-            "cards": [{
-                "title": w(fr, "Graphics", "Habillage"),
-                "icon": "layers",
-                "fields": [
-                    { "key": "timezone", "type": "text",
-                      "label": w(fr, "Time zone of the clocks", "Fuseau des horloges"),
-                      "placeholder": w(fr, "The server's", "Celui du serveur"),
-                      "value": cfg.timezone },
-                ],
-            }],
-        },
-        {
             "id": "control",
             "name": w(fr, "Control", "Contrôle"),
             "icon": "gamepad-2",
@@ -345,7 +330,6 @@ async fn put_settings(
     for (k, v) in &b.values {
         let text = || v.as_str().unwrap_or("").trim().to_string();
         match k.as_str() {
-            "timezone" => cfg.timezone = text(),
             "mos.projectId" => cfg.mos.project_id = text(),
             "media.maxFileGb" => {
                 cfg.media.max_file_gb = v

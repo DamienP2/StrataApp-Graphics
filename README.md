@@ -53,7 +53,7 @@ Linux. Installé, lancé, mis à jour et protégé par Strata Core : comptes, dr
 | **Diffusion** | Sorties · Entrées · Tracking | chaînes, formats, destinations du Core et HTML5 ; sources du Core ; tracking caméra |
 | **Automatisation** | Journal d'antenne · Postes · Clés d'API · API | as-run, postes de production, automation |
 
-Les réglages de Graphics (sorties publiques, fuseau, contrôle OSC / TCP) sont dans **Strata Core › Applications › Graphics** ; le projet des conducteurs, sur la ligne de Graphics dans **Strata Core › Rédaction › Connecteurs**.
+Les réglages de Graphics (sorties publiques, contrôle OSC / TCP) sont dans **Strata Core › Applications › Graphics** ; le projet des conducteurs, sur la ligne de Graphics dans **Strata Core › Rédaction › Connecteurs**.
 
 Un projet s'ouvre dans son propre onglet du navigateur et a ses pages : **Designer**, **Opérateur**, **Social**, **Données**, **Ressources** et **Paramètres**.
 

@@ -367,7 +367,7 @@ fn when_label(e: &Scheduled, tz: &TimeZone) -> String {
 
 impl AppState {
     fn tz(&self) -> TimeZone {
-        tz_of(&self.config.load().timezone)
+        tz_of("")
     }
 
     fn rate_of(&self, channel: &str) -> FrameRate {

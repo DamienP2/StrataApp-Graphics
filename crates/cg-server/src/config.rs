@@ -428,9 +428,6 @@ pub struct ServerConfig {
     /// it is reached (another PC, a reverse proxy), never needs to be here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trusted_origins: Vec<String>,
-    /// Default IANA time zone of clocks ("" = the server's zone).
-    #[serde(default)]
-    pub timezone: String,
     /// Sites of older versions: their channels, in their order, became the
     /// list of channels (read, never written).
     #[serde(default, skip_serializing)]
@@ -471,7 +468,6 @@ impl Default for ServerConfig {
             name: default_name(),
             public_outputs: true,
             trusted_origins: Vec::new(),
-            timezone: String::new(),
             locations: None,
             channels: Vec::new(),
             mos: MosConfig::default(),
@@ -654,11 +650,6 @@ impl ServerConfig {
         if self.name.trim().is_empty() {
             return Err("the server name cannot be empty".into());
         }
-        if !self.timezone.trim().is_empty()
-            && jiff::tz::TimeZone::get(self.timezone.trim()).is_err()
-        {
-            return Err(format!("unknown time zone `{}`", self.timezone));
-        }
         if self.channels.is_empty() {
             return Err("at least one channel is required".into());
         }
@@ -764,6 +755,16 @@ mod tests {
         .unwrap();
         assert_eq!(c.mos.project_id, "news");
         assert_eq!(serde_json::to_value(&c.mos).unwrap(), serde_json::json!({"projectId": "news"}));
+    }
+
+    #[test]
+    fn an_older_time_zone_is_dropped() {
+        // The clocks take the server's zone: a zone saved by an older version is no longer read.
+        let c: ServerConfig = serde_json::from_value(serde_json::json!({
+            "timezone": "Not/A_Zone"
+        }))
+        .unwrap();
+        assert!(serde_json::to_value(&c).unwrap().get("timezone").is_none());
     }
 
     #[test]

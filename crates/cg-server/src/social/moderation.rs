@@ -835,17 +835,6 @@ fn local_time(at: i64, tz: &jiff::tz::TimeZone) -> String {
         .unwrap_or_default()
 }
 
-fn timezone(s: &Shared) -> jiff::tz::TimeZone {
-    let cfg = s.config.load();
-    let name = cfg.timezone.trim();
-    if !name.is_empty() {
-        if let Ok(tz) = jiff::tz::TimeZone::get(name) {
-            return tz;
-        }
-    }
-    jiff::tz::TimeZone::system()
-}
-
 // ------------------------------------------------------------- desks ----
 
 /// Every project's desk.
@@ -997,7 +986,7 @@ fn ensure_source(s: &Shared, project: &str) {
 /// Writes the source's value; true when it changed. Graphics are only
 /// refreshed by `datasources::updated` (or a command) after.
 fn record(s: &Shared, project: &str) -> bool {
-    let tz = timezone(s);
+    let tz = jiff::tz::TimeZone::system();
     let now = now_ms();
     let (value, follows) = s.moderation.with(project, |d| {
         let v = d.value(now, &tz);

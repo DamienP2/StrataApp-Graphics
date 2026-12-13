@@ -272,10 +272,7 @@ pub(crate) fn require(ok: bool) -> ApiResult<()> {
 
 // ------------------------------------------------------------------ auth ----
 
-fn server_timezone(s: &Shared) -> String {
-    if !s.config.load().timezone.trim().is_empty() {
-        return s.config.load().timezone.trim().to_string();
-    }
+fn server_timezone(_: &Shared) -> String {
     jiff::tz::TimeZone::system()
         .iana_name()
         .unwrap_or("UTC")
@@ -2115,12 +2112,11 @@ async fn render_video(
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     let assets = s.assets_dir();
-    let tz = s.config.load().timezone.clone();
     let store = s.data.store();
     let started = std::time::Instant::now();
     let mov = tokio::task::spawn_blocking(move || {
         let progress = std::sync::atomic::AtomicU32::new(0);
-        crate::render::render_clip(&p, &req, assets, &tz, &store, &progress)
+        crate::render::render_clip(&p, &req, assets, "", &store, &progress)
     })
     .await
     .map_err(internal)?
@@ -2190,12 +2186,11 @@ async fn start_render(
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     let assets = s.assets_dir();
-    let tz = s.config.load().timezone.clone();
     let store = s.data.store();
     let user = me.username.clone();
     let id = crate::render::start_job(&me.username, name, move |progress| {
         let started = std::time::Instant::now();
-        let r = crate::render::render_clip(&p, &req, assets, &tz, &store, progress);
+        let r = crate::render::render_clip(&p, &req, assets, "", &store, progress);
         if let Ok(mov) = &r {
             tracing::info!(
                 user,
@@ -2624,12 +2619,11 @@ async fn channel_preview(
         width: slate.width,
         height: slate.height,
     };
-    let tz = s.config.load().timezone.clone();
     let st = s.clone();
     let bytes = tokio::task::spawn_blocking(move || {
         let mut r = st.renderer.lock().unwrap_or_else(|e| e.into_inner());
         match project {
-            Some(p) => r.render_channel(&p, &state, out, &tz).to_png(),
+            Some(p) => r.render_channel(&p, &state, out, "").to_png(),
             // What the outputs show while no project is loaded.
             None => r.render_idle(&slate, out).to_png(),
         }
