@@ -5,12 +5,15 @@
 //! - the clock aims at absolute deadlines (start + n × period), sleeping most
 //!   of the way and spinning the last fraction of a millisecond, so it
 //!   neither drifts nor bunches frames up;
-//! - each picture is rendered one tick ahead of when it is sent: at every tick
-//!   the outputs get the latest finished frame, the previous one again when a
-//!   render is late, so they keep an even cadence instead of skipping;
-//! - each output sends from its own thread, the newest frame winning: a slow
-//!   one (ffmpeg behind, a network hiccup) holds back neither the renderer nor
-//!   the other outputs. Frames are shared, never copied.
+//! - each picture is rendered ticks ahead of when it is sent, and each frame
+//!   goes out at its own instant (its grain in MXL): one rendered late is
+//!   waited for a little and written late rather than replaced by the next,
+//!   so what moves keeps an even pace; one that never comes leaves its
+//!   instant to the output (the previous picture again);
+//! - each output sends from its own thread, the frames in turn (a few kept
+//!   while it is behind, each written at its own instant, late rather than
+//!   lost): a slow one holds back neither the renderer nor the other
+//!   outputs. Frames are shared, never copied.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -151,11 +154,15 @@ type RenderJob = (u64, Option<Arc<Project>>, ChannelState, f64);
 /// A frame and the tick it is for.
 type Timed = (Arc<Frame>, SystemTime);
 
-/// The next frame for one output's thread: the newest wins.
+/// Frames an output's thread may be behind by: each goes out at its own
+/// instant, late (MXL keeps 200 ms); beyond, the oldest goes.
+const QUEUED: usize = 3;
+
+/// The next frames for one output's thread, in turn.
 #[derive(Default)]
 struct Mailbox {
-    /// The frame and its tick; closed.
-    slot: Mutex<(Option<Timed>, bool)>,
+    /// The frames and their ticks; closed.
+    slot: Mutex<(VecDeque<Timed>, bool)>,
     ready: Condvar,
 }
 
@@ -189,8 +196,10 @@ impl OutputThread {
 
     fn send(&self, frame: Arc<Frame>, at: SystemTime) {
         let mut slot = lock(&self.mailbox.slot);
-        // The previous one was never taken: the output is behind.
-        if slot.0.replace((frame, at)).is_some() {
+        slot.0.push_back((frame, at));
+        // Too far behind: the oldest is not written.
+        if slot.0.len() > QUEUED {
+            slot.0.pop_front();
             self.stats.dropped();
         }
         self.mailbox.ready.notify_one();
@@ -219,7 +228,7 @@ fn output_loop(
         let (frame, at) = {
             let mut slot = lock(&mailbox.slot);
             loop {
-                if let Some(f) = slot.0.take() {
+                if let Some(f) = slot.0.pop_front() {
                     break f;
                 }
                 if slot.1 {
@@ -231,6 +240,10 @@ fn output_loop(
         let t = Instant::now();
         let r = sink.push(&frame, at);
         stats.sent(t.elapsed(), r.is_ok());
+        if r.is_ok() {
+            stats.out_late(SystemTime::now().duration_since(at).unwrap_or_default());
+            stats.set_filled(sink.filled());
+        }
         match r {
             Ok(()) | Err(OutputError::Dropped) => {
                 if failing {
@@ -259,6 +272,10 @@ fn output_loop(
 
 // --------------------------------------------------------------- pictures --
 
+/// Ticks a frame not rendered at its tick is waited for (it then goes out
+/// late, at its own instant).
+const WAIT: u64 = 2;
+
 /// Frames finished by the render threads, by tick.
 type Done = Arc<Mutex<std::collections::BTreeMap<u64, Arc<Frame>>>>;
 
@@ -274,8 +291,12 @@ struct Picture {
     jobs: mpsc::SyncSender<RenderJob>,
     done: Done,
     ahead: u64,
-    /// The last frame sent (its tick), sent again when the next is late.
-    last: Option<(u64, Arc<Frame>)>,
+    /// The tick of the next frame to send.
+    next: Option<u64>,
+    /// Ticks whose frame was asked for and not sent yet.
+    asked: std::collections::BTreeSet<u64>,
+    /// One frame.
+    period: Duration,
     stats: Arc<PictureStats>,
     outputs: Vec<OutputThread>,
     /// The live source under the graphics (it then holds the outputs).
@@ -286,32 +307,56 @@ struct Picture {
 }
 
 impl Picture {
-    /// Gives every output the frame of this tick: the newest one rendered
-    /// for it or before, else the last one again.
+    /// Gives the outputs each frame rendered, in turn, at its own instant
+    /// (its grain in MXL: grain N carries the picture of tick N). One not
+    /// ready at its tick is waited for (`WAIT` ticks: the Core reads its
+    /// sources some way behind now) and goes out late, at its instant; one
+    /// that never comes (not asked for, the render threads busy; or too
+    /// late) is passed, its instant left to the output (MXL: the previous
+    /// picture again).
     fn dispatch(&mut self, tick: u64, at: SystemTime) {
         let Some(due) = tick.checked_sub(self.ahead) else {
             return;
         };
-        let newest = {
+        let mut out = Vec::new();
+        {
             let mut done = lock(&self.done);
-            let later = done.split_off(&(due + 1));
-            let ready = std::mem::replace(&mut *done, later);
-            ready.into_iter().next_back()
-        };
-        match newest {
-            Some((n, f)) if self.last.as_ref().is_none_or(|(m, _)| n > *m) => {
-                if n < due {
-                    self.stats.repeated();
-                }
-                self.last = Some((n, f));
+            // Passed, then rendered after all: too late.
+            if let Some(next) = self.next {
+                done.retain(|n, _| *n >= next);
             }
-            _ => {
-                if self.last.is_some() {
-                    self.stats.repeated();
+            loop {
+                // The tick after the last sent; at first, the first asked or rendered.
+                let first = done.keys().next().copied().into_iter().chain(self.asked.first().copied()).min();
+                let Some(k) = self.next.or(first) else {
+                    break;
+                };
+                if k > due {
+                    break;
+                }
+                if let Some(f) = done.remove(&k) {
+                    self.asked.remove(&k);
+                    out.push((k, f));
+                    self.next = Some(k + 1);
+                } else if self.asked.contains(&k) {
+                    // Not rendered yet: waited for, then passed.
+                    if due - k < WAIT {
+                        break;
+                    }
+                    self.asked.remove(&k);
+                    self.stats.passed();
+                    self.next = Some(k + 1);
+                } else {
+                    // Never asked (the clock skipped it): the next one there is.
+                    let later = done.keys().next().copied().into_iter().chain(self.asked.range(k..).next().copied()).min();
+                    self.next = Some(later.unwrap_or(due + 1).clamp(k + 1, due + 1));
                 }
             }
         }
-        if let Some((_, frame)) = &self.last {
+        for (k, frame) in out {
+            // Its own instant (the ticks are on a grid).
+            let back = self.period * (due - k).min(u64::from(u32::MAX)) as u32;
+            let at = at.checked_sub(back).unwrap_or(at);
             if let Some(m) = &self.mixer {
                 m.send(frame.clone(), at);
             }
@@ -322,8 +367,14 @@ impl Picture {
     }
 
     /// Asks for a frame; skipped when the render threads are that far behind.
-    fn request(&self, job: RenderJob) {
-        let _ = self.jobs.try_send(job);
+    fn request(&mut self, job: RenderJob) {
+        let n = job.0;
+        match self.jobs.try_send(job) {
+            Ok(()) => {
+                self.asked.insert(n);
+            }
+            Err(_) => self.stats.passed(),
+        }
     }
 
     fn close(self) {
@@ -386,7 +437,7 @@ impl Mixer {
         inputs: Arc<crate::inputs::Inputs>,
         outputs: Vec<OutputThread>,
     ) -> Self {
-        let (frames, rx) = mpsc::sync_channel::<(Arc<Frame>, SystemTime)>(2);
+        let (frames, rx) = mpsc::sync_channel::<(Arc<Frame>, SystemTime)>(QUEUED);
         let held = Arc::new(AtomicU64::new(0));
         let hold = held.clone();
         let thread = std::thread::Builder::new()
@@ -543,7 +594,7 @@ fn build_picture(
         .map_or((cfg.width, cfg.height), |p| (p.1, p.2));
     let rendition = cfg.renditions.iter().find(|r| r.id == id);
     let bus = rendition.map_or(0, |r| r.bus);
-    let stats = state.perf.picture(&cfg.id, id);
+    let stats = state.perf.picture(&cfg.id, id, cfg.frame_rate.frame_duration());
     let outputs = opened
         .into_iter()
         .map(|o| {
@@ -598,7 +649,9 @@ fn build_picture(
         jobs,
         done,
         ahead: ahead as u64,
-        last: None,
+        next: None,
+        asked: Default::default(),
+        period: cfg.frame_rate.frame_duration(),
         stats,
         outputs,
         mixer,
@@ -889,7 +942,7 @@ fn clock(
                 m.held.store((period * held).as_micros() as u64, Ordering::Relaxed);
             }
         }
-        for p in &pictures {
+        for p in &mut pictures {
             // Shown `ahead` ticks from now.
             let shown = at + period * p.ahead as u32;
             // Where the cameras its graphics follow look then (each its
@@ -1422,12 +1475,13 @@ mod tests {
         }
     }
 
-    /// A slow output gets the newest frame and never holds back the sender.
+    /// A slow output gets the frames in turn, the latest few, and never
+    /// holds back the sender.
     #[test]
-    fn a_slow_output_takes_the_newest_frame() {
+    fn a_slow_output_takes_the_latest_frames_in_turn() {
         let got = Arc::new(Mutex::new(Vec::new()));
         let perf = crate::perf::Perf::default();
-        let pic = perf.picture("c", "main");
+        let pic = perf.picture("c", "main", Duration::from_millis(20));
         let stats = pic.output("o");
         let o = OutputThread::start(
             Opened {
@@ -1450,28 +1504,31 @@ mod tests {
         assert!(sending < Duration::from_millis(100), "{sending:?}");
         o.close();
         let got = lock(&got).clone();
-        // The first, then whatever was newest each time it was free; the last one always.
+        // The first, then in turn those still waiting each time it was free
+        // (the oldest gone beyond `QUEUED`); the last ones always.
         assert_eq!(got.first(), Some(&1));
-        assert_eq!(got.last(), Some(&10));
+        assert_eq!(&got[got.len() - QUEUED..], &[8, 9, 10]);
         assert!(got.len() < 10 && got.windows(2).all(|w| w[0] < w[1]));
     }
 
-    /// Frames rendered ahead go out in tick order; a missing one repeats the last.
+    /// Frames rendered ahead go out in tick order, each at its own instant:
+    /// one late is waited for and goes out late; one never asked for is
+    /// passed (its instant left to the output).
     #[test]
-    fn frames_rendered_ahead_go_out_in_order() {
+    fn frames_go_out_in_order_at_their_own_instant() {
         let got = Arc::new(Mutex::new(Vec::new()));
-        struct Record(Arc<Mutex<Vec<u64>>>);
+        struct Record(Arc<Mutex<Vec<(u64, SystemTime)>>>);
         impl OutputSink for Record {
             fn name(&self) -> &str {
                 "rec"
             }
-            fn push(&mut self, f: &Arc<Frame>, _: SystemTime) -> Result<(), OutputError> {
-                lock(&self.0).push(f.width as u64);
+            fn push(&mut self, f: &Arc<Frame>, at: SystemTime) -> Result<(), OutputError> {
+                lock(&self.0).push((f.width as u64, at));
                 Ok(())
             }
         }
         let perf = crate::perf::Perf::default();
-        let stats = perf.picture("c", "main");
+        let stats = perf.picture("c", "main", Duration::from_millis(20));
         let out = OutputThread::start(
             Opened {
                 id: "o".into(),
@@ -1489,23 +1546,40 @@ mod tests {
             jobs,
             done: Default::default(),
             ahead: 2,
-            last: None,
+            next: None,
+            asked: [1, 2, 4, 5, 6].into(),
+            period: Duration::from_millis(20),
             stats,
             outputs: vec![out],
             mixer: None,
             renders: Vec::new(),
             bus: 0,
         };
-        // Frames of ticks 1, 2 and 4 (3 never came), each `width` wide = its tick.
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let at = |tick: u64| base + Duration::from_millis(20 * tick);
+        let frame = |t: u64| Arc::new(Frame::blank(t as u32, 1));
+        // Ticks 1, 2 and 4 rendered; 3 never asked for; 5 late (rendered
+        // after its tick, 7); 6 never comes.
         for t in [1u64, 2, 4] {
-            lock(&pic.done).insert(t, Arc::new(Frame::blank(t as u32, 1)));
+            lock(&pic.done).insert(t, frame(t));
         }
-        for tick in 3..=6 {
-            pic.dispatch(tick, SystemTime::now());
-            std::thread::sleep(Duration::from_millis(20));
+        for tick in 3..=10 {
+            if tick == 8 {
+                lock(&pic.done).insert(5, frame(5));
+            }
+            if tick == 9 {
+                lock(&pic.done).insert(7, frame(7));
+            }
+            pic.dispatch(tick, at(tick));
+            // A tick apart (the output's thread keeps up).
+            std::thread::sleep(Duration::from_millis(10));
         }
         pic.close();
-        assert_eq!(*lock(&got), vec![1, 2, 2, 4]);
+        let got = lock(&got).clone();
+        let ticks: Vec<u64> = got.iter().map(|g| g.0).collect();
+        assert_eq!(ticks, vec![1, 2, 4, 5, 7]);
+        // Each at the instant of its tick (shown `ahead` ticks on), late or not.
+        assert!(got.iter().all(|(n, t)| *t == at(n + 2)), "{got:?}");
     }
 
     #[test]

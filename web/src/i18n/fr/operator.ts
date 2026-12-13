@@ -501,4 +501,10 @@ export const operator: Record<string, string> = {
   'Shared playlist': 'Playlist partagée',
   'Personal playlist': 'Playlist personnelle',
   'Production station': 'Poste de production',
+  'Frames rendered': 'Images rendues',
+  '{n} late': '{n} en retard',
+  'Frames sent': 'Images émises',
+  'Frames repeated': 'Images répétées',
+  'Frames skipped': 'Images sautées',
+  'Output delay': 'Retard de sortie',
 };

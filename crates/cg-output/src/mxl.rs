@@ -39,6 +39,25 @@ const AHEAD: u64 = 2;
 /// placed again (PTP or NTP steering them; a step of the system clock).
 const DRIFT_NS: i128 = 1_000_000;
 
+/// Grains left empty between two frames (a tick skipped, a frame not
+/// written) filled with the previous picture, at most: the reader then
+/// finds one on each grain, a repeat rather than a gap. None older than
+/// `FILL_BACK` grains before now (it may have read past them already, and
+/// MXL keeps 200 ms).
+const FILL_MAX: u64 = 3;
+const FILL_BACK: u64 = 4;
+
+/// The empty grains before `index` to fill with the previous picture.
+fn holes(last: Option<u64>, index: u64, now: u64) -> std::ops::Range<u64> {
+    let Some(l) = last else {
+        return 0..0;
+    };
+    let from = (l + 1)
+        .max(now.saturating_sub(FILL_BACK))
+        .max(index.saturating_sub(FILL_MAX));
+    from..index.max(from)
+}
+
 /// The grain of the instant `t` (ns on MXL's clock), rounded as MXL rounds
 /// its own (`now`: the grain of now; `last`: the last one written).
 fn grain_of(t: i128, (num, den): (u64, u64), now: u64, last: Option<u64>) -> Option<u64> {
@@ -80,6 +99,8 @@ pub struct MxlOutput {
     /// Where the sound written so far ends (48 kHz samples).
     audio_end: Option<u64>,
     pcm: Vec<f32>,
+    /// Grains given the previous picture again (`holes`).
+    filled: u64,
 }
 
 impl MxlOutput {
@@ -141,6 +162,7 @@ impl MxlOutput {
             drift: None,
             audio_end: None,
             pcm: Vec::new(),
+            filled: 0,
         })
     }
 
@@ -220,6 +242,10 @@ impl OutputSink for MxlOutput {
         &self.name
     }
 
+    fn filled(&self) -> u64 {
+        self.filled
+    }
+
     fn push(&mut self, frame: &Arc<Frame>, at: SystemTime) -> Result<(), OutputError> {
         if frame.width as usize != self.width || frame.height as usize != self.height {
             return Err(OutputError::Message(format!(
@@ -230,6 +256,24 @@ impl OutputSink for MxlOutput {
         let Some(index) = self.index_of(at) else {
             return Err(OutputError::Dropped);
         };
+        // Empty grains before it: the previous picture again (each field its own).
+        for g in holes(self.fill.last_index(), index, self.fill.now_index()) {
+            let slot = if self.interlaced { (g % 2) as usize } else { 0 };
+            if self.last[slot].is_none() {
+                continue;
+            }
+            let (fill, key) = &self.v210[slot];
+            self.fill
+                .write_grain_v210_index(fill, self.stride, g)
+                .map_err(OutputError::Message)?;
+            self.key
+                .write_grain_v210_index(key, self.stride, g)
+                .map_err(OutputError::Message)?;
+            self.filled += 1;
+            if !self.interlaced || slot == 1 {
+                self.sound()?;
+            }
+        }
         // Interlaced, the grains are the fields: even the top one, odd the bottom.
         let field = if self.interlaced { (index % 2) as usize } else { 0 };
         self.convert(frame, field);
@@ -279,6 +323,18 @@ mod tests {
             .map(|k| grain_of(q(1_000_000 + k), (60_000, 1001), 1_000_010, None))
             .collect();
         assert!(g.windows(2).all(|w| w[1] == w[0].map(|i| i + 1)), "{g:?}");
+    }
+
+    #[test]
+    fn empty_grains_are_filled_a_few_back() {
+        // None after the one before, nor at the first.
+        assert_eq!(holes(Some(99), 100, 100), 100..100);
+        assert_eq!(holes(None, 100, 100), 0..0);
+        // A tick skipped: its grain.
+        assert_eq!(holes(Some(98), 100, 100), 99..100);
+        // A long gap: the last few, none far before now.
+        assert_eq!(holes(Some(80), 100, 100), 97..100);
+        assert_eq!(holes(Some(80), 100, 110), 106..106);
     }
 
     #[test]

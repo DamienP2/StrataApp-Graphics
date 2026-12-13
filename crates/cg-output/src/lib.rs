@@ -50,4 +50,9 @@ pub trait OutputSink: Send {
     fn work_time(&self) -> Option<std::time::Duration> {
         None
     }
+    /// Instants given the previous picture again so far (a frame missing
+    /// between two: the stream keeps its pace).
+    fn filled(&self) -> u64 {
+        0
+    }
 }

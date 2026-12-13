@@ -250,6 +250,37 @@ pub fn grain_v210_fill_key(
     if threads == 1 {
         return part(0, &mut fill[..lines * stride], &mut key[..lines * stride]);
     }
+    // A few rows changed (a crawl going by under still graphics): done
+    // here, no thread woken (on a busy machine, waiting for the last of
+    // them would make the frame late).
+    if let Some(o) = old {
+        let few = lines / 8;
+        let mut changed = Vec::with_capacity(few);
+        let mut many = false;
+        for i in 0..lines {
+            let y = first + i * step;
+            let Some(src) = rgba.get(y * row..(y + 1) * row) else {
+                continue;
+            };
+            if o[y * row..(y + 1) * row] != *src {
+                if changed.len() == few {
+                    many = true;
+                    break;
+                }
+                changed.push((i, y));
+            }
+        }
+        if !many {
+            for (i, y) in changed {
+                pack_line_v210_fill_key(
+                    &rgba[y * row..(y + 1) * row],
+                    &mut fill[i * stride..(i + 1) * stride],
+                    &mut key[i * stride..(i + 1) * stride],
+                );
+            }
+            return;
+        }
+    }
     let per = lines.div_ceil(threads);
     std::thread::scope(|s| {
         let mut parts = fill[..lines * stride]
@@ -521,6 +552,26 @@ mod tests {
         assert!(fill[..stride * 2].iter().all(|&b| b == 9));
         assert!(fill[stride * 2..stride * 3].iter().any(|&b| b != 9));
         assert!(fill[stride * 3..].iter().all(|&b| b == 9));
+    }
+
+    #[test]
+    fn a_few_rows_or_many_convert_alike() {
+        let (w, h) = (48, 64);
+        let stride = 128;
+        let old: Vec<u8> = (0..w * h * 4).map(|i| (i * 13 % 251) as u8).collect();
+        for changed in [3, 40] {
+            let mut new = old.clone();
+            for r in 0..changed {
+                new[w * 4 * r + 5] ^= 0x55;
+            }
+            let run = |threads: usize| {
+                let (mut fill, mut key) = (vec![0; stride * h], vec![0; stride * h]);
+                grain_v210_fill_key(&old, None, w * 4, (0, 1), &mut fill, &mut key, stride, 1);
+                grain_v210_fill_key(&new, Some(&old), w * 4, (0, 1), &mut fill, &mut key, stride, threads);
+                (fill, key)
+            };
+            assert!(run(4) == run(1), "{changed} rows changed");
+        }
     }
 
     #[test]

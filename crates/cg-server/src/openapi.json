@@ -6789,7 +6789,7 @@
        },
        "repeated": {
         "type": "integer",
-        "description": "Ticks that sent a frame again (the next one was not ready), since the channel started"
+        "description": "Instants the outputs gave the previous frame again (its own did not come), since the channel started"
        },
        "dropped": {
         "type": "integer",
@@ -6802,6 +6802,21 @@
        "skipped": {
         "type": "integer",
         "description": "Ticks the channel clock skipped to catch up"
+       },
+       "frames": {
+        "type": "object",
+        "description": "The main picture's frames on their way out, since the channel started; times over the last few seconds",
+        "properties": {
+         "rendered": { "type": "integer" },
+         "renderedLate": { "type": "integer", "description": "Rendered in longer than a frame period" },
+         "renderP50Us": { "type": ["integer", "null"], "description": "Render time, median, µs" },
+         "renderP99Us": { "type": ["integer", "null"], "description": "Render time, 99th percentile, µs" },
+         "sent": { "type": "integer", "description": "Written to the outputs (MXL)" },
+         "repeated": { "type": "integer", "description": "Instants the outputs gave the previous frame again (its own did not come)" },
+         "skipped": { "type": "integer", "description": "Frames that never went out: not rendered (the render threads busy) or too late, not taken by an output, ticks the clock skipped" },
+         "outLateP50Us": { "type": ["integer", "null"], "description": "How long after the instant of its frame each was written, median, µs" },
+         "outLateP99Us": { "type": ["integer", "null"], "description": "How long after the instant of its frame each was written, 99th percentile, µs" }
+        }
        },
        "camera": {
         "type": "array",

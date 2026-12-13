@@ -1,5 +1,6 @@
 //! Render bench: every example project on air at 1080p, ms per frame.
 //! cargo run --release -p cg-render --example bench -- crates/cg-server/examples [filter] [frames] [renderers]
+//! SOLO=1: each template alone; ONLY=<id>: that template alone.
 use cg_core::playout::{ChannelState, Command};
 use cg_core::Project;
 use cg_render::FrameCache;
@@ -56,7 +57,14 @@ fn main() {
             }
             v
         };
-        let sets: Vec<Vec<(String, String)>> = if solo {
+        let only = std::env::var("ONLY").ok();
+        let sets: Vec<Vec<(String, String)>> = if let Some(id) = &only {
+            p.templates
+                .iter()
+                .filter(|t| t.id == *id)
+                .map(|t| vec![(t.zone.clone(), t.id.clone())])
+                .collect()
+        } else if solo {
             p.templates
                 .iter()
                 .map(|t| vec![(t.zone.clone(), t.id.clone())])
@@ -112,7 +120,8 @@ fn main() {
             sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
             let p50 = sorted[sorted.len() / 2];
             let p90 = sorted[sorted.len() * 9 / 10];
-            let label = if solo {
+            let p99 = sorted[sorted.len() * 99 / 100];
+            let label = if solo || only.is_some() {
                 let t = p.template(&set[0].1).unwrap();
                 format!("{name} / {} [{}]", t.name, t.layers.len())
             } else {
@@ -123,7 +132,7 @@ fn main() {
                 (a + m, b + f)
             });
             println!(
-                "{label}: avg {avg:.1} ms  p50 {p50:.1}  p90 {p90:.1}  max {max:.1}  same {same}/{frames}  sprites {made} made {found} laid  ({:.0}% of {:.1} ms)",
+                "{label}: avg {avg:.1} ms  p50 {p50:.1}  p90 {p90:.1}  p99 {p99:.1}  max {max:.1}  same {same}/{frames}  sprites {made} made {found} laid  ({:.0}% of {:.1} ms)",
                 avg / (1000.0 / fps) * 100.0,
                 1000.0 / fps
             );

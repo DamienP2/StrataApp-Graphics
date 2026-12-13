@@ -147,6 +147,165 @@ fn a_roll_is_the_same_kept_or_not() {
     assert!(f1.data != f2.data, "the roll moves");
 }
 
+/// Brightness along `axis` (x: columns, else rows) over the band `band`
+/// across it, from `from` on.
+fn profile(f: &cg_render::Frame, x_axis: bool, band: std::ops::Range<u32>, from: u32) -> Vec<f64> {
+    let len = if x_axis { f.width } else { f.height };
+    (from..len)
+        .map(|i| {
+            band.clone()
+                .map(|j| {
+                    let (x, y) = if x_axis { (i, j) } else { (j, i) };
+                    let o = ((y * f.width + x) * 4) as usize;
+                    f.data[o..o + 3].iter().map(|&c| f64::from(c)).sum::<f64>()
+                })
+                .sum()
+        })
+        .collect()
+}
+
+/// How far `b` is moved against `a`, px (to a fortieth).
+fn shift(a: &[f64], b: &[f64]) -> f64 {
+    let at = |v: &[f64], x: f64| {
+        let i = x.floor();
+        let (k, f) = (i as isize, x - i);
+        let get = |k: isize| v.get(k.max(0) as usize).copied().unwrap_or(0.0);
+        get(k) * (1.0 - f) + get(k + 1) * f
+    };
+    let e: Vec<(f64, f64)> = (-40..=40)
+        .map(|k| f64::from(k) / 40.0)
+        .map(|s| (s, (2..a.len() - 2).map(|x| (a[x] - at(b, x as f64 + s)).powi(2)).sum()))
+        .collect();
+    let best = e.iter().copied().min_by(|p, q| p.1.total_cmp(&q.1)).unwrap_or((0.0, 0.0));
+    // Nothing to tell where it is (next to nothing in the band): not moved.
+    let (at0, far) = (e[40].1, (e[0].1 + e[80].1) / 2.0);
+    if at0 - best.1 <= 0.02 * (far - best.1) {
+        return 0.0;
+    }
+    best.0
+}
+
+/// The pixels of two frames that differ by more than 2 (a channel).
+fn differ(a: &cg_render::Frame, b: &cg_render::Frame) -> usize {
+    let (a, b) = (a.data.as_chunks::<4>().0, b.data.as_chunks::<4>().0);
+    a.iter()
+        .zip(b)
+        .filter(|(x, y)| x.iter().zip(y.iter()).any(|(p, q)| p.abs_diff(*q) > 2))
+        .count()
+}
+
+/// Each frame (shift, pixels that differ, moved), and the sprites (made, laid).
+type Seen = (Vec<(f64, usize, bool)>, (u64, u64));
+
+/// Rows going by in `template` drawn with sprites and straight, frame by
+/// frame: where they are (shift, px), how different the frames are, and
+/// whether they moved since the frame before; the sprites made and laid.
+fn rows_kept_and_straight(
+    p: &Arc<Project>,
+    st: &mut ChannelState,
+    frames: usize,
+    x_axis: bool,
+    band: std::ops::Range<u32>,
+    from: u32,
+) -> Seen {
+    let dir = assets();
+    let (mut kept, mut straight) = (Renderer::new(&dir), Renderer::new(&dir));
+    straight.set_sprites(false);
+    let mut out = Vec::new();
+    let mut before: Option<cg_render::Frame> = None;
+    let mut ms = 1_800_000_000_000.0;
+    for _ in 0..frames {
+        let a = kept.render_channel_at(p, st, OUT, "UTC", ms);
+        let b = straight.render_channel_at(p, st, OUT, "UTC", ms);
+        let s = shift(&profile(&b, x_axis, band.clone(), from), &profile(&a, x_axis, band.clone(), from));
+        let moved = before.as_ref().is_some_and(|f| f.data != b.data);
+        out.push((s, differ(&a, &b), moved));
+        before = Some(b);
+        st.tick(1.0);
+        ms += 20.0;
+    }
+    (out, kept.sprite_counts())
+}
+
+/// A crawl: each row drawn once, then carried along, laid at the fraction
+/// of its place: where it is drawn straight, to a quarter pixel. The same
+/// frames kept or not.
+#[test]
+fn a_crawl_is_drawn_once_and_carried_along() {
+    let p = Arc::new(sample::demo_project());
+    let mut st = ChannelState::default();
+    take(&mut st, &p, "ticker", 5);
+    for _ in 0..60 {
+        st.tick(1.0);
+    }
+    let mut frames = Vec::new();
+    let mut s2 = st.clone();
+    for i in 0..12 {
+        frames.push((s2.clone(), 1_800_000_000_000.0 + f64::from(i) * 20.0));
+        s2.tick(1.0);
+    }
+    same_everywhere(&p, &frames);
+    let (got, (made, laid)) = rows_kept_and_straight(&p, &mut st, 40, true, 322..350, 90);
+    assert!(got.iter().skip(1).all(|g| g.2), "the crawl moves");
+    for (i, (s, _, _)) in got.iter().enumerate() {
+        assert!(s.abs() <= 0.25, "frame {i}: {s} px off");
+    }
+    // The rows (and the still layers) drawn once, not on each frame.
+    assert!(made <= 24 && laid >= 40 * 8, "{made} made, {laid} laid");
+}
+
+/// Pages (one box of rows at a time) and a single pass: at rest, the
+/// frames drawn straight (sharp); sliding, to a quarter pixel.
+#[test]
+fn pages_and_a_single_pass_rest_sharp() {
+    let mut p = sample::demo_project();
+    let t = p.templates.iter_mut().find(|t| t.id == "credits").unwrap();
+    let roll = t.layers.iter_mut().find(|l| l.id == "cr-roll").unwrap();
+    let r = roll.roll.as_mut().unwrap();
+    r.mode = cg_core::RollMode::One;
+    r.pause = 0.5;
+    let t = p.templates.iter_mut().find(|t| t.id == "ticker").unwrap();
+    let crawl = t.layers.iter_mut().find(|l| l.id == "tk-crawl").unwrap();
+    let r = crawl.roll.as_mut().unwrap();
+    r.by = cg_core::RollBy::Duration;
+    r.duration = 2.0;
+    let p = Arc::new(p);
+
+    let mut st = ChannelState::default();
+    take_in(&mut st, &p, "credits", None, Some("full-screen"));
+    for _ in 0..60 {
+        st.tick(1.0);
+    }
+    // Two pages: 0.5 s at rest, 0.6 s sliding.
+    let (got, _) = rows_kept_and_straight(&p, &mut st, 110, false, 160..480, 4);
+    let (still, moving): (Vec<_>, Vec<_>) = got.iter().skip(1).partition(|g| !g.2);
+    assert!(still.len() >= 30 && moving.len() >= 30, "{} still, {} moving", still.len(), moving.len());
+    for (s, _, _) in &got {
+        assert!(s.abs() <= 0.25, "{s} px off");
+    }
+    for (_, d, _) in still {
+        assert!(d == 0, "at rest: {d} pixels off");
+    }
+
+    let mut st = ChannelState::default();
+    take(&mut st, &p, "ticker", 5);
+    for _ in 0..25 {
+        st.tick(1.0);
+    }
+    // Once by (2 s), then at rest (a few pixels at the edge of its clip).
+    let (got, _) = rows_kept_and_straight(&p, &mut st, 110, true, 322..350, 90);
+    let moving = got.iter().filter(|g| g.2).count();
+    assert!((50..=80).contains(&moving), "{moving} frames moving");
+    for (i, (s, d, moved)) in got.iter().enumerate() {
+        if *moved {
+            assert!(s.abs() <= 0.25, "frame {i}: {s} px off");
+        }
+        if i > 90 {
+            assert!(!moved && *d <= 8, "frame {i} at rest: {d} pixels off");
+        }
+    }
+}
+
 /// A small picture shown large in a rounded frame, sliding in then at
 /// rest: scaled once at rest, the same pixels as scaled each frame.
 #[test]

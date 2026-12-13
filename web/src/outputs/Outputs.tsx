@@ -16,6 +16,7 @@ import { InputsMode, SourceLogo } from './Inputs';
 import { TrackingMode } from './Tracking';
 import { useInputs } from '../engine/liveInputs';
 import { OnSwitch } from './OnSwitch';
+import { FrameCounts } from './FrameCounts';
 import './streams.css';
 
 /*
@@ -1278,6 +1279,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                           onChange={(v) => editCh((c) => void (c.renderAhead = Number(v)))}
                         />
                       </Field>
+                      {liveCh && <FrameCounts channel={ch.id} />}
                     </>
                   )}
 

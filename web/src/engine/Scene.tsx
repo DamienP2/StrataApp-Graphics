@@ -97,8 +97,9 @@ function layerStyle(layer: Layer, frame: number, data: Data, hold: number, logic
   const w = num(r.width);
   const h = num(r.height);
   // The position is a transform, not left/top: moving does not lay the page out again each
-  // frame, and goes by fractions of a pixel. A layer that moves gets a layer of its own.
-  const moves = (['x', 'y', 'rotation', 'scaleX', 'scaleY'] as const).some((p) => (layer.tracks[p]?.length ?? 0) > 1);
+  // frame, and goes by fractions of a pixel. A layer that moves gets a layer of its own (rows going
+  // by too: drawn once, carried along; cg-render: geometry_moving).
+  const moves = layer.motion?.kind === 'crawl' || layer.motion?.kind === 'step' || (['x', 'y', 'rotation', 'scaleX', 'scaleY'] as const).some((p) => (layer.tracks[p]?.length ?? 0) > 1);
   const style: CSSProperties = {
     position: 'absolute',
     left: 0,

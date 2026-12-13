@@ -125,16 +125,42 @@ pub struct Health {
     pub outputs_ok: usize,
     /// "output: message" of those that fail.
     pub errors: Vec<String>,
-    /// Since the channel started: ticks that sent a frame again, frames
+    /// Since the channel started: instants given the previous frame again, frames
     /// the outputs did not take, the latest tick of the clock (µs), ticks
     /// it skipped.
     pub repeated: u64,
     pub dropped: u64,
     pub late_max_us: u64,
     pub skipped: u64,
+    /// Its output, frame by frame (main picture).
+    pub frames: Frames,
     /// What goes wrong with the cameras its graphics on air follow (none
     /// on air: those of its project; `crate::camwatch`).
     pub camera: Vec<crate::camwatch::Cause>,
+}
+
+/// A channel's frames on their way out (main picture), since it started;
+/// times over the last few seconds.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frames {
+    /// Rendered, and of those rendered longer than a frame period.
+    pub rendered: u64,
+    pub rendered_late: u64,
+    /// Render time, µs: median and 99th percentile.
+    pub render_p50_us: Option<u64>,
+    pub render_p99_us: Option<u64>,
+    /// Written to the outputs (MXL).
+    pub sent: u64,
+    /// Instants the outputs gave the previous frame again (theirs did not come).
+    pub repeated: u64,
+    /// Frames that never went out: not rendered in time, passed, not
+    /// taken by an output, ticks the clock skipped.
+    pub skipped: u64,
+    /// How long after the instant of its frame each was written, µs:
+    /// median and 99th percentile.
+    pub out_late_p50_us: Option<u64>,
+    pub out_late_p99_us: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -389,6 +415,17 @@ fn health(s: &Shared, channel: &str, st: &ChannelState) -> Health {
         dropped: c.dropped,
         late_max_us: c.late_max_us,
         skipped: c.skipped,
+        frames: Frames {
+            rendered: c.rendered,
+            rendered_late: c.rendered_late,
+            render_p50_us: c.render_us.map(|p| p.0),
+            render_p99_us: c.render_us.map(|p| p.1),
+            sent: c.sent,
+            repeated: c.filled,
+            skipped: c.passed + c.dropped + c.skipped,
+            out_late_p50_us: c.out_late_us.map(|p| p.0),
+            out_late_p99_us: c.out_late_us.map(|p| p.1),
+        },
         camera,
     }
 }

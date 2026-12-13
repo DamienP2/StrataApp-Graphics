@@ -170,6 +170,10 @@ pub struct Renderer {
     root_scale: f32,
     /// Drawing a sprite (no sprite inside one, pictures at their best).
     in_sprite: bool,
+    /// Asking how the picture of a layer's step depends on time, for its
+    /// sprite: the crawl or step moving it (or a group it is in) only places
+    /// that picture (`slides`).
+    sprite_root: Option<String>,
     /// Drawing a mask folder's mask alone (its layer id): only it is drawn among the folder's children.
     mask_only: Option<String>,
     /// Sprites off: every layer drawn straight (to compare, to measure).
@@ -627,6 +631,7 @@ impl Renderer {
             sprites: Default::default(),
             root_scale: 1.0,
             in_sprite: false,
+            sprite_root: None,
             mask_only: None,
             sprites_on: true,
             behind: None,
@@ -1863,6 +1868,11 @@ impl Renderer {
         if loops(ctx.template, r.layer, ctx.camera.is_some(), ctx.people.is_some() || ctx.people_lost) {
             return (Motion::Moving, None);
         }
+        // Rows going by (a crawl, pages): placed anew on each frame; for its
+        // sprite, only a movement inside the step's layer counts.
+        if slides(ctx.template, r.layer, self.sprite_root.as_deref()) {
+            return (Motion::Moving, None);
+        }
         if cg_core::wid::widget_id(&r.layer.kind).is_some() {
             if let Some((a, b)) = self.widget(pm, ctx, r, tf, opacity, None, wid::split_motions) {
                 return (a, Some(b));
@@ -1909,7 +1919,10 @@ impl Renderer {
         split: bool,
     ) -> (cache::Motion, Option<cache::Motion>) {
         use cache::Motion;
-        if self.steps.whole == 0 && !self.steps.ops.is_empty() {
+        // Going by in a crawl or pages: moving for the plan, the picture
+        // itself perhaps not (asked now, its movement left out).
+        let slid = slides(ctx.template, r.layer, None);
+        if !slid && self.steps.whole == 0 && !self.steps.ops.is_empty() {
             let at = self.steps.at.wrapping_sub(1);
             return match self.steps.ops.get(at) {
                 Some(op) => (
@@ -1925,10 +1938,12 @@ impl Renderer {
             };
         }
         let outer = self.steps.plan.replace(Vec::new());
+        let root = self.sprite_root.replace(r.layer.id.clone());
         let (own, then) = self.layer_motion(pm, ctx, r, tf, opacity);
         if subtree {
             self.draw_children(pm, ctx, Some(&r.layer.id), tf, 1.0, None);
         }
+        self.sprite_root = root;
         let inner = std::mem::replace(&mut self.steps.plan, outer).unwrap_or_default();
         (inner.iter().fold(own, |m, o| m.and(o.motion)), then)
     }
@@ -2095,7 +2110,7 @@ impl Renderer {
         shadow: Option<Option<(f32, f32)>>,
         base_only: bool,
     ) -> bool {
-        let moving = geometry_moving(ctx.template, r.layer, ctx.frame);
+        let moving = geometry_moving(ctx, r.layer);
         // The sprite's space: device pixels less the whole-pixel part of the
         // position; while the geometry moves, the output scale only (one
         // sprite for the whole move, laid through the transform).
@@ -2580,7 +2595,7 @@ impl Renderer {
             .item
             .and_then(|i| i.widgets.get(&r.layer.id))
             .unwrap_or(&null);
-        let moving = !self.in_sprite && geometry_moving(ctx.template, r.layer, ctx.frame);
+        let moving = !self.in_sprite && geometry_moving(ctx, r.layer);
         let mut d = wid::Draw {
             rd: self,
             pm,
@@ -3427,7 +3442,8 @@ fn loops(t: &Template, layer: &cg_core::Layer, tracked: bool, people: bool) -> b
     let mut at = Some(layer);
     for _ in 0..64 {
         let Some(l) = at else { break };
-        if l.motion.is_some() || (l.anchor.is_some() && tracked) || (people && l.is_behind()) {
+        let repeats = l.motion.as_ref().is_some_and(|m| !slide(m));
+        if repeats || (l.anchor.is_some() && tracked) || (people && l.is_behind()) {
             return true;
         }
         at = l
@@ -3438,10 +3454,68 @@ fn loops(t: &Template, layer: &cg_core::Layer, tracked: bool, people: bool) -> b
     false
 }
 
+/// A movement that only carries the layer along its axis (a list's rows
+/// going by: a crawl, pages): its picture stays the same.
+fn slide(m: &cg_core::Motion) -> bool {
+    matches!(m.kind, cg_core::MotionKind::Crawl | cg_core::MotionKind::Step)
+}
+
+/// The layer or one of its parents goes by in a crawl or pages
+/// (`Layer::motion`), below `upto` (that layer and its parents left out:
+/// they move the whole sprite of `upto`, not what is in it).
+fn slides(t: &Template, layer: &cg_core::Layer, upto: Option<&str>) -> bool {
+    let mut at = Some(layer);
+    for _ in 0..64 {
+        let Some(l) = at else { break };
+        if upto == Some(l.id.as_str()) {
+            return false;
+        }
+        if l.motion.as_ref().is_some_and(slide) {
+            return true;
+        }
+        at = l
+            .parent
+            .as_deref()
+            .and_then(|id| t.layers.iter().find(|x| x.id == id));
+    }
+    false
+}
+
+/// The crawl or pages of `l` move it on this frame (not paused, not at
+/// rest on a page, nor at the end of a single pass).
+fn slide_moves(ctx: &Ctx, l: &cg_core::Layer, m: &cg_core::Motion) -> bool {
+    let Some(item) = ctx.item else {
+        return false;
+    };
+    let paused = match item.clocks.get(cg_core::lists::clock_id(&l.id)) {
+        Some(c) => c.paused_at.is_some(),
+        None => l.manual_start,
+    };
+    if paused {
+        return false;
+    }
+    let fps = ctx.fps.max(1.0);
+    // As `anim::apply_motion` places it.
+    let at = |frame: f64, age: f64| {
+        if frame < m.from || m.period <= 0.0 {
+            0.0
+        } else {
+            cg_core::anim::travel(m, (age - m.from / fps).max(0.0))
+        }
+    };
+    // Moving from the frame before to the next (a frame at rest beside one
+    // that moves, at the start or the end of a page's slide, stays sharp).
+    let (age, dt) = (ctx.time_for(l).age_secs, 1.0 / fps);
+    let here = at(ctx.frame, age);
+    here != at(ctx.frame + 1.0, age + dt) && here != at(ctx.frame - 1.0, (age - dt).max(0.0))
+}
+
 /// The layer or one of its parents moves, turns or changes size between
-/// `frame` and the next (keyframes): pictures are then scaled with a
-/// cheaper filter (bilinear) than at rest (bicubic).
-fn geometry_moving(t: &Template, layer: &cg_core::Layer, frame: f64) -> bool {
+/// this frame and the next (keyframes, a crawl or pages going by):
+/// pictures are then scaled with a cheaper filter (bilinear) than at rest
+/// (bicubic), and its sprite is laid at the fraction of its position.
+fn geometry_moving(ctx: &Ctx, layer: &cg_core::Layer) -> bool {
+    let (t, frame) = (ctx.template, ctx.frame);
     const GEOMETRY: [Prop; 9] = [
         Prop::X,
         Prop::Y,
@@ -3463,7 +3537,7 @@ fn geometry_moving(t: &Template, layer: &cg_core::Layer, frame: f64) -> bool {
                         != cg_core::anim::sample_track(k, frame + 1.0)
             })
         });
-        if moves {
+        if moves || l.motion.as_ref().is_some_and(|m| slide(m) && slide_moves(ctx, l, m)) {
             return true;
         }
         at = l

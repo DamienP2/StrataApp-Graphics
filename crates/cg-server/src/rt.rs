@@ -5,8 +5,12 @@
 //!
 //! - macOS: the "user interactive" class (no timer coalescing, performance
 //!   cores), the class of the frontmost app's interface.
-//! - Linux: the clock gets a real-time slot when the service may have one
-//!   (root, CAP_SYS_NICE); the others keep the service's raised priority.
+//! - Linux: the threads that keep the pace (the clock, the outputs writing
+//!   to MXL) get a real-time slot when the service may have one (root,
+//!   CAP_SYS_NICE): at the priority the Core gives its plugins
+//!   (`STRATA_RT_PRIORITY`), else the clock alone at 10. Rendering keeps
+//!   the service's priority (a thread computing for a second without a
+//!   wait would have the Core restart the app).
 //! - Windows: higher thread priorities (time-critical for the clock).
 
 /// What a thread does.
@@ -29,16 +33,42 @@ pub fn prioritize(work: Work) {
     }
     #[cfg(target_os = "linux")]
     {
-        if matches!(work, Work::Clock) {
+        let given = rt_priority(std::env::var("STRATA_RT_PRIORITY").ok().as_deref());
+        let priority = match work {
+            Work::Clock => Some(given.unwrap_or(10)),
+            Work::Output => given,
+            Work::Render => None,
+        };
+        if let Some(p) = priority {
             // SAFETY: a plain C struct (musl's has more fields than glibc's),
             // then the calling thread's own scheduling; fails without the right.
             unsafe {
                 let mut param: libc::sched_param = std::mem::zeroed();
-                param.sched_priority = 10;
+                param.sched_priority = p;
                 libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param);
             }
         }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = work;
+}
+
+/// The real-time priority the Core gives (`STRATA_RT_PRIORITY`, 1 to 99).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn rt_priority(v: Option<&str>) -> Option<i32> {
+    v?.trim().parse::<i32>().ok().filter(|p| (1..=99).contains(p))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_cores_priority_is_taken_when_sound() {
+        use super::rt_priority as p;
+        assert_eq!(p(Some("5")), Some(5));
+        assert_eq!(p(Some(" 5\n")), Some(5));
+        assert_eq!(p(None), None);
+        assert_eq!(p(Some("0")), None);
+        assert_eq!(p(Some("120")), None);
+        assert_eq!(p(Some("high")), None);
+    }
 }
