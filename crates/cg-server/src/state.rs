@@ -559,6 +559,8 @@ impl AppState {
 
     pub async fn save_project(&self, mut project: Project) -> anyhow::Result<Arc<Project>> {
         project.ensure_zones();
+        // An older project (a file imported, a version restored): its tracking the project's.
+        crate::cameras::migrate_project(&mut project, &self.config.load().inputs);
         // Written (compact) off the library lock, saves in turn; the
         // library is locked only to swap the project in.
         let _saving = self.saving.lock().await;
@@ -581,7 +583,15 @@ impl AppState {
             None => Event::Project { project: p.clone() },
         };
         let _ = self.events.send(event);
+        self.settle_cuts();
         Ok(p)
+    }
+
+    /// The cameras cut out as the projects the channels play say (each the
+    /// one last taken on air with it, `cameras::Leads`).
+    pub fn settle_cuts(&self) {
+        let playing: Vec<Arc<Project>> = self.channels.values().filter_map(|c| c.loaded.get()).collect();
+        self.people.settle(playing.iter().map(|p| &**p));
     }
 
     pub async fn delete_project(&self, id: &str) -> anyhow::Result<bool> {
@@ -600,6 +610,7 @@ impl AppState {
                 }
             }
             self.persist_loaded_projects().await;
+            self.settle_cuts();
             let _ = self.events.send(Event::ProjectDeleted { id: id.into() });
             let _ = self.events.send(Event::Channels {
                 channels: self.channel_infos().await,
@@ -636,6 +647,7 @@ impl AppState {
             st.tracking_off = false;
             st.cut_off = false;
         }
+        self.settle_cuts();
         self.persist_loaded_projects().await;
         self.broadcast_channel(ch).await;
         let _ = self.events.send(Event::Channels {
@@ -824,6 +836,7 @@ impl AppState {
                 Command::Take { rundown_id, .. } => rundown_id.clone(),
                 _ => None,
             };
+            let is_take = matches!(cmd, Command::Take { .. });
             let mut cmd = cmd;
             // Values set by hand for some seconds: until when, on the server's clock.
             if let Command::Update { data, .. }
@@ -868,6 +881,10 @@ impl AppState {
             }
             st.apply_routed(&project, cmd, &buses)
                 .map_err(|e| e.to_string())?;
+            // Taken on air (not in a preview): its camera cuts out as this project says.
+            if is_take && self.channels.contains_key(channel_id) {
+                self.people.took(&project);
+            }
             bind_state(&project, &mut st, &store, None, taken.as_deref(), false);
             if actor.kind != crate::antenna::ActorKind::Auto {
                 ch.ops.push_undo(crate::antenna::UndoStep {
@@ -1519,20 +1536,18 @@ mod tests {
         let id = s.channels.keys().next().unwrap().clone();
         let pid = s.summaries().await[0].id.clone();
         let me = Actor { kind: ActorKind::User, id: "u1".into(), name: "Ann".into() };
-        // No template following a camera: nothing to drive.
+        // The project's tracking off: nothing to drive.
         s.load_project(&id, Some(pid.clone())).await.unwrap();
         assert!(s.command(&id, Command::Tracking { on: false }, &me).await.is_err());
-        // Each template its camera.
+        // On, with Caméra 1, for all its templates.
         let mut p = (*s.project(&pid).await.unwrap()).clone();
         let zone = p.zones[0].id.clone();
         let first = p.templates.iter().position(|t| t.zone == zone).unwrap();
-        p.templates[first].camera = Some("cam-1".into());
-        let other = (0..p.templates.len()).find(|&i| i != first).unwrap();
-        p.templates[other].camera = Some("cam-2".into());
+        p.tracking = cg_core::ProjectTracking { on: true, camera: Some("cam-1".into()), ..Default::default() };
         s.save_project(p.clone()).await.unwrap();
         s.load_project(&id, Some(pid.clone())).await.unwrap();
         let ch = s.channel(&id).unwrap().clone();
-        assert_eq!(ch.cameras().into_iter().collect::<Vec<_>>(), vec!["cam-1".to_string(), "cam-2".into()]);
+        assert_eq!(ch.cameras().into_iter().collect::<Vec<_>>(), vec!["cam-1".to_string()]);
         let mut events = s.events.subscribe();
         let mut asrun = || {
             let mut out = Vec::new();
@@ -1548,7 +1563,7 @@ mod tests {
         let take = Command::take(&zone, &p.templates[first].id);
         s.command(&id, take, &me).await.unwrap();
         let layers = ch.state.read().await.layers.clone();
-        // On air: the camera of the graphic on air only.
+        // On air: the project's camera.
         assert_eq!(ch.cameras_on_air(&ch.state.read().await.clone()).into_iter().collect::<Vec<_>>(), vec!["cam-1".to_string()]);
         asrun();
 
@@ -1585,9 +1600,9 @@ mod tests {
         let st = ch.state.read().await.clone();
         assert!(!st.cut_off);
         asrun();
-        // Nothing on air: named after the cameras of the project.
+        // Nothing on air: named after the camera of the project.
         s.command(&id, Command::Tracking { on: false }, &me).await.unwrap();
-        assert_eq!(asrun(), vec![entry("tracking", "Caméra 1, Caméra 2", "off")]);
+        assert_eq!(asrun(), vec![entry("tracking", "Caméra 1", "off")]);
 
         // Driven by those who drive the channel: an operator, not a viewer.
         let user = |rights: &str| {
@@ -1602,6 +1617,63 @@ mod tests {
         let actor = Actor::user(&operator);
         assert!(crate::api::authorize_drive(&s, &operator, &actor, true, &id).await.is_ok());
         assert!(crate::api::authorize_drive(&s, &viewer, &Actor::user(&viewer), true, &id).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two channels play two projects with the same camera: it cuts out as
+    /// the project last taken on air says (a preview never counts); a
+    /// publish of that project is followed at once.
+    #[tokio::test]
+    async fn the_project_last_taken_on_air_decides_how_a_camera_cuts_out() {
+        use crate::antenna::{Actor, ActorKind};
+        let dir = std::env::temp_dir().join(format!("lead-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = test_state(&dir, |c| {
+            c.inputs.push(serde_json::from_value(serde_json::json!({"id": "cam-1", "name": "Caméra 1", "kind": "tracking"})).unwrap());
+            let mut two = c.channels[0].clone();
+            two.id = "two".into();
+            two.name = "Two".into();
+            c.channels.push(two);
+        });
+        let me = Actor { kind: ActorKind::User, id: "u1".into(), name: "Ann".into() };
+        let base = (*s.project(&s.summaries().await[0].id).await.unwrap()).clone();
+        let made = |id: &str, method: cg_core::CutMethod| {
+            let mut p = base.clone();
+            p.id = id.into();
+            p.tracking = cg_core::ProjectTracking {
+                on: true,
+                camera: Some("cam-1".into()),
+                cut: cg_core::ProjectCut { on: true, method, ..Default::default() },
+            };
+            p
+        };
+        s.save_project(made("news", cg_core::CutMethod::Fine)).await.unwrap();
+        s.save_project(made("sport", cg_core::CutMethod::Plate)).await.unwrap();
+        let ids: Vec<String> = s.channels.keys().cloned().collect();
+        s.load_project(&ids[0], Some("news".into())).await.unwrap();
+        s.load_project(&ids[1], Some("sport".into())).await.unwrap();
+        let lead = || s.people.lead("cam-1").map(|(p, c)| (p, c.method));
+        // Nothing taken yet: the first channel's.
+        assert_eq!(lead(), Some(("news".into(), cg_core::CutMethod::Fine)));
+        let take = |p: &Project| {
+            let t = &p.templates[0];
+            Command::take(&t.zone, &t.id)
+        };
+        let sport = s.project("sport").await.unwrap();
+        s.command(&ids[1], take(&sport), &me).await.unwrap();
+        assert_eq!(lead(), Some(("sport".into(), cg_core::CutMethod::Plate)));
+        // Still sport's while both play, and as sport publishes it.
+        s.settle_cuts();
+        let mut sport2 = (*sport).clone();
+        sport2.tracking.cut.method = cg_core::CutMethod::Auto;
+        s.save_project(sport2).await.unwrap();
+        assert_eq!(lead(), Some(("sport".into(), cg_core::CutMethod::Auto)));
+        let news = s.project("news").await.unwrap();
+        s.command(&ids[0], take(&news), &me).await.unwrap();
+        assert_eq!(lead(), Some(("news".into(), cg_core::CutMethod::Fine)));
+        // News unloaded: sport's again.
+        s.load_project(&ids[0], None).await.unwrap();
+        assert_eq!(lead(), Some(("sport".into(), cg_core::CutMethod::Auto)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -135,7 +135,7 @@ pub fn import(json: &Json, opts: &Options) -> Result<Imported, String> {
     cx.comp(layers, root.as_deref(), (0.0, 0.0), time);
 
     let mut template = Template {
-        camera: None,
+        old_camera: None,
         id: new_id(),
         name,
         duration,

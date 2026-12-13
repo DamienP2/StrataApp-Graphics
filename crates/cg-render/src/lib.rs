@@ -431,13 +431,13 @@ struct Ctx<'a> {
     /// hashed (`item_key`), for the sprites.
     item_index: usize,
     item_key: u64,
-    /// Where the template's tracked camera looks, and the picture its
+    /// Where the project's tracked camera looks, and the picture its
     /// layers are laid out in (anchored layers follow it).
     camera: Option<(cg_core::tracking::CameraSample, f64, f64)>,
     /// The people that camera sees (the layers anchored behind them are cut).
     people: Option<&'a cg_core::tracking::People>,
-    /// They should be found and cannot be now: the layers behind them do as
-    /// each says (`Layer::uncut`).
+    /// They cannot be found now (lost, or the project's cut out off) and the
+    /// project hides the layers behind them meanwhile (`ProjectCut::uncut`).
     people_lost: bool,
 }
 
@@ -1005,22 +1005,22 @@ impl Renderer {
                     lang: &project.language,
                     item_index: $i,
                     item_key: *a.key.get_or_init(|| item_key(a.item)),
-                    // Its template's camera; without one, nobody cut out
-                    // (the layers behind the people do as each says).
-                    camera: t
-                        .camera
-                        .as_ref()
+                    // The project's camera; its tracking off, none: the
+                    // layers behind the people drawn as any layer.
+                    camera: project
+                        .camera()
                         .and_then(|c| state.cameras.get(c))
                         .map(|c| (*c, dw as f64, dh as f64)),
-                    people: t
-                        .camera
-                        .as_ref()
+                    people: project
+                        .camera()
+                        .filter(|_| project.cuts())
                         .and_then(|c| state.people.get(c))
                         .map(|p| &**p),
-                    people_lost: t
-                        .camera
-                        .as_ref()
-                        .is_none_or(|c| state.people_lost.contains(c)),
+                    // Nobody found (lost, or its cut out off): as the project says.
+                    people_lost: project.tracking.cut.uncut == cg_core::Uncut::Hide
+                        && project
+                            .camera()
+                            .is_some_and(|c| !project.cuts() || state.people_lost.contains(c)),
                 }
             }};
         }
@@ -1625,9 +1625,9 @@ impl Renderer {
                     held = self.behind_people(pm, people, mask);
                     Some(&held)
                 }
-                // They cannot be found now: hidden (cut everywhere), or
-                // whole in front of them, as it says.
-                None if ctx.people_lost && layer.is_behind() && layer.uncut == cg_core::Uncut::Hide && !planning => {
+                // They cannot be found now and the project hides them: cut
+                // everywhere (else whole, in front of them).
+                None if ctx.people_lost && layer.is_behind() && !planning => {
                     held = Mask::new(pm.width(), pm.height()).expect("valid size");
                     Some(&held)
                 }

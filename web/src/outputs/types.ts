@@ -1,4 +1,4 @@
-import type { FrameRate, Track } from '../engine/types';
+import type { FrameRate, ProjectCut, Track } from '../engine/types';
 
 /** Mirrors crates/cg-server/src/config.rs, inputs.rs and strata.rs. */
 
@@ -232,8 +232,10 @@ export interface InputInfo {
   alerts?: CamAlert[];
   /** A tracked camera: the channels following it with graphics on air. */
   onAir?: string[];
-  /** A tracked camera: the projects whose templates follow it. */
+  /** A tracked camera: the projects that follow it (their tracking on, published or waiting for Publish). */
   usedBy?: string[];
+  /** A tracked camera: the project it cuts its people out for now (the one last taken on air with it), and how. */
+  lead?: { project: string; cut: ProjectCut };
   /** A FreeD camera: its zoom as the lens counts it. */
   rawZoom?: number;
   /** A tracked camera with a picture: the people found in it. */

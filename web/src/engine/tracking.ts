@@ -3,7 +3,7 @@ import { clientNow, useApp } from '../store';
 import { useFrameNow } from './frameClock';
 import { create } from 'zustand';
 import type { Resolved } from './evaluate';
-import type { CameraSample, Distortion, Layer, Track } from './types';
+import type { CameraSample, Distortion, Layer, Project, ProjectTracking, Template, Track } from './types';
 
 /**
  * Camera tracking (mirror of cg_core::tracking): a layer anchored to the
@@ -192,6 +192,15 @@ export const FrozenCamera = createContext<Record<string, CameraSample> | null>(n
 export const CutOff = createContext<boolean | Record<string, boolean>>(false);
 /** A monitor showing the graphics without the tracking: each anchored layer stays where it was placed. */
 export const TrackingShown = createContext(true);
+/** The project's choice while the people cannot be found (ProjectCut.uncut): the layers behind them drawn in front, else hidden. */
+export const UncutFront = createContext(false);
+
+/** The project's tracking, when on. */
+export const trackingOf = (p: Project | null | undefined): ProjectTracking | undefined => (p?.tracking?.on ? p.tracking : undefined);
+/** The camera a template of the project follows: the project's; none while its tracking is off. */
+export const cameraOf = (p: Project | null | undefined, tpl: Template | null | undefined): string | undefined => (tpl ? trackingOf(p)?.camera : undefined);
+/** The project cuts the people out (its tracking on, its cut out on). */
+export const cutOn = (p: Project | null | undefined) => !!trackingOf(p)?.cut?.on;
 
 /** Where the camera of the template drawn looks when this frame is shown (re-renders the caller on each frame); none: not anchored or no camera. */
 export function useTrackedCamera(layer: Layer): { cam: CameraSample; w: number; h: number } | null {

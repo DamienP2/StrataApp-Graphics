@@ -18,7 +18,7 @@ import { fitText, type Fitted } from './textFit';
 import { applyMotion } from './motion';
 import { expandLists, ROLL, rollClock } from './lists';
 import { applyAnims, hasAnims } from './widgetAnims';
-import { applyTrack, CutOff, isBehind, TemplateCamera, useTrackedCamera } from './tracking';
+import { applyTrack, CutOff, isBehind, TemplateCamera, UncutFront, useTrackedCamera } from './tracking';
 import { useFonts } from './fonts';
 import { widgetOf } from '../widgets';
 import { shownText } from '../widgets/text';
@@ -418,16 +418,18 @@ const LayerNode = memo(function LayerNode({ layer, childrenOf, frame, data, hold
   const logic = tracked ? applyTrack(moved ?? resolveLayer(layer, frame, data, hold), layer.anchor!, tracked.cam, tracked.w, tracked.h) : moved;
   const framed = useContext(FramedContext);
   const logics = useContext(LogicContext);
-  // Behind the people, the channel without its cut out: hidden, or drawn whole in front (Layer.uncut).
+  // Behind the people, the channel without its cut out: hidden, or drawn whole in front (ProjectCut.uncut).
   const cutCtx = useContext(CutOff);
   const camId = useContext(TemplateCamera);
-  const cutOff = typeof cutCtx === 'boolean' ? cutCtx : !camId || !!cutCtx[camId];
+  const uncutFront = useContext(UncutFront);
+  // On air without a camera (the project's tracking off): drawn as any layer.
+  const cutOff = typeof cutCtx === 'boolean' ? cutCtx && camId !== '' : !!camId && !!cutCtx[camId];
   const behind = isBehind(layer);
   const motion = useContext(ValueMotionContext);
   const moving = motion?.layers.get(layer.id);
   // The old values' pass of a value sliding or turning over: only the layers showing it.
   if (motion?.old && !moving && layer.type !== 'group') return null;
-  if (behind && cutOff && layer.uncut !== 'front') return null;
+  if (behind && cutOff && !uncutFront) return null;
   // Outside its span on the timeline: not shown (mirror of model::Layer::shown_at).
   if (layer.span && !(frame >= layer.span.from && frame < layer.span.to)) return null;
   const self = layer;
@@ -681,19 +683,15 @@ function SceneBody({ template, frame, data, interactive, clock, tweaks }: SceneP
     return out;
   }, [template, frame, data, hold, fontsReady, clock.secs, tweaks]); // eslint-disable-line react-hooks/exhaustive-deps
   const rich = useMemo(() => typedKeys(template), [template.fields]);
-  // The camera around it (the channel's on air, the Designer's preview), else the one a template of an older version chose.
-  const outerCamera = useContext(TemplateCamera);
   return (
     <RichKeys.Provider value={rich}>
       <SceneLayers.Provider value={template.layers}>
       <LogicContext.Provider value={logic}>
       <FramedContext.Provider value={framed}>
-      <TemplateCamera.Provider value={outerCamera ?? template.camera}>
         {(childrenOf.get(null) ?? []).map((l) => (
           // A layer that does not change with the playhead (nor anything inside it) is drawn once, not on each frame of the timeline.
           <LayerNode key={l.id} layer={l} childrenOf={childrenOf} frame={framed.has(l.id) ? frame : hold} data={data} hold={hold} interactive={interactive} />
         ))}
-      </TemplateCamera.Provider>
       </FramedContext.Provider>
       </LogicContext.Provider>
       </SceneLayers.Provider>

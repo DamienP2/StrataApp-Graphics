@@ -1,6 +1,6 @@
 import { AlertTriangle, Crosshair, Eye, EyeOff, Users, Video, VideoOff } from 'lucide-react';
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { cameraAt, isBehind, lagOf, useCameras } from '../engine/tracking';
+import { cameraAt, cameraOf, cutOn, isBehind, lagOf, trackingOf, useCameras } from '../engine/tracking';
 import { can, useApp, type Live } from '../store';
 import { t, tc, tn } from '../i18n';
 import { busItems } from '../engine/buses';
@@ -10,8 +10,8 @@ import type { CameraSample, ChannelInfo, Command, Project } from '../engine/type
 import type { InputInfo } from '../outputs/types';
 
 /*
- * The camera in the Operator: the one of the graphics on air (each
- * template's, chosen in the Designer), how it goes (its tracking, its
+ * The camera in the Operator: the project's (Designer › All templates ›
+ * Tracking; its tracking off: nothing of it here), how it goes (its tracking, its
  * picture, its cut out, the delay set at the mixer), the tracking and the
  * cut out cut or put back (a state of the channel, never the delay), and
  * one alert at a time. No camera is chosen here.
@@ -79,15 +79,14 @@ export interface CamState {
   cutOff: boolean;
 }
 
-const methodLabel = (m?: string) => (m === 'fine' ? tc('cut', 'AI') : m === 'plate' ? tc('cut', 'Plate') : m === 'none' ? tc('cut', 'None') : m ? t('Auto') : undefined);
+const methodLabel = (m?: string) => (m === 'fine' ? tc('cut', 'Fine AI') : m === 'plate' ? tc('cut', 'Plate') : m === 'none' ? tc('cut', 'None') : m ? t('Automatic') : undefined);
 
-/** The camera a template follows (chosen in the Designer, on the template). */
-export const cameraOfTemplate = (project: Project | null | undefined, templateId: string) => project?.templates.find((x) => x.id === templateId)?.camera;
+/** The camera a template follows: the project's (Designer › All templates), or its own; none while the project's tracking is off. */
+export const cameraOfTemplate = (project: Project | null | undefined, templateId: string) => cameraOf(project, project?.templates.find((x) => x.id === templateId));
 
 /**
- * The cameras of the graphics on air (the antenne), the last taken first:
- * each graphic follows its template's camera; several on air can follow
- * different ones (each its own, one cut out a camera).
+ * The camera of the graphics on air (the antenne): the project's, while
+ * one is on air (none while the project's tracking is off).
  */
 export function camerasOnAir(project: Project | null | undefined, live: Live | undefined): string[] {
   const items = busItems(live?.state.layers ?? {}, 0).sort(([la, a], [lb, b]) => (a.age ?? 0) - (b.age ?? 0) || Number(lb) - Number(la));
@@ -102,11 +101,11 @@ export function camState(id: string, all: InputInfo[], live: Live | undefined, p
   const image: Tone = !info?.image ? 'idle' : pic?.live && !alerts.includes('picture') ? 'ok' : 'warn';
   const tracking: Tone = st?.trackingOff ? 'off' : alerts.includes('tracking') ? 'warn' : info?.live ? 'ok' : 'idle';
   // The cut out only matters to the layers behind the people of the templates of this camera: in the project, then on air.
-  const mine = project?.templates.filter((x) => x.camera === id) ?? [];
+  const mine = project?.templates.filter((x) => cameraOf(project, x) === id) ?? [];
   const hasBehind = mine.some((x) => x.layers.some(isBehind));
   const onAir = busItems(st?.layers ?? {}, 0).some(([, item]) => mine.some((x) => x.id === item.templateId && x.layers.some(isBehind)));
   // Without a picture, nobody to find: waiting too.
-  const cut: Tone | undefined = !hasBehind ? undefined : st?.cutOff ? 'off' : !onAir || image === 'idle' ? 'idle' : image === 'warn' || alerts.includes('cut') ? 'warn' : 'ok';
+  const cut: Tone | undefined = !cutOn(project) ? undefined : !hasBehind ? 'idle' : st?.cutOff ? 'off' : !onAir || image === 'idle' ? 'idle' : image === 'warn' || alerts.includes('cut') ? 'warn' : 'ok';
   const delay = info?.mixerDelay;
   const need = info?.mixerNeed;
   const short = delay != null && need != null && delay < need;
@@ -116,7 +115,7 @@ export function camState(id: string, all: InputInfo[], live: Live | undefined, p
     : short ? t('Delay {set} < {need}', { set: delay, need })
     : cut === 'warn' ? t('Cut out fallback')
     : undefined;
-  return { name: info?.name ?? id, image, tracking, cut, method: methodLabel(info?.people?.method), delay, need, alert, cutOff: !!st?.cutOff || image === 'warn' };
+  return { name: info?.name ?? id, image, tracking, cut, method: methodLabel(info?.lead ? (info.lead.cut.on ? info.lead.cut.method : 'none') : trackingOf(project)?.cut?.method), delay, need, alert, cutOff: !!st?.cutOff || image === 'warn' };
 }
 
 /**
@@ -131,7 +130,7 @@ export function useChannelCamera(live: Live | undefined, project: Project | null
   const ids = camerasOnAir(project, live);
   const id = ids[0] ?? (next ? cameraOfTemplate(project, next) : undefined);
   const frozen = useFrozen(ids, !!live?.state.trackingOff);
-  const cutOff = Object.fromEntries((project?.templates ?? []).filter((x) => x.camera).map((x) => [x.camera!, camState(x.camera!, all, live, project).cutOff]));
+  const cutOff = Object.fromEntries((project?.templates ?? []).map((x) => cameraOf(project, x)).filter((c): c is string => !!c).map((c) => [c, camState(c, all, live, project).cutOff]));
   return { id, ids, state: id ? camState(id, all, live, project) : undefined, frozen, cutOff };
 }
 
@@ -176,7 +175,8 @@ export function MonitorKeys({ live, project, ids, next, shown: display, onShown,
   const states = ids.map((c) => camState(c, all, live, project));
   const tracking: Tone = !s ? 'idle' : live?.state.trackingOff ? 'off' : waiting ? 'idle' : states.some((x) => x.tracking === 'warn') ? 'warn' : 'ok';
   const cuts = states.map((x) => x.cut).filter((x): x is Tone => !!x);
-  const anyCut = project.templates.some((x) => x.camera && x.layers.some(isBehind));
+  // The cut out key: only when the project cuts the people out.
+  const anyCut = cutOn(project);
   const cut: Tone | undefined = !anyCut ? undefined : live?.state.cutOff ? 'off' : cuts.includes('warn') ? 'warn' : cuts.includes('ok') ? 'ok' : 'idle';
   return (
     <div className="opc-keys">

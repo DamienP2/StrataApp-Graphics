@@ -256,7 +256,7 @@ export function Stage({ project: _project, size, showZones, background, bgInput 
   const ghostTemplates = template && ghostPick.on ? designTemplates(_project).filter((tpl) => tpl.id !== template.id && (ghostPick.ids === null || ghostPick.ids.includes(tpl.id))) : [];
   const ghostOn = ghostTemplates.length > 0;
   const ghostOpacity = ghostPick.opacity;
-  // Anchored layers: where they are drawn, or where the template's camera
+  // Anchored layers: where they are drawn, or where the project's camera
   // looks (received, or moved by hand).
   const { sim, live, cam: previewCam } = useTrackPreview();
   const trackStage = useMemo(() => (previewCam && (sim || live) ? { w: size.width, h: size.height, sim: sim ?? undefined } : null), [size.width, size.height, sim, live, previewCam]);

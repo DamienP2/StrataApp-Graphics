@@ -342,12 +342,21 @@ fn a_scaled_picture_is_the_same_kept() {
 
 /// A layer anchored to the scene follows the camera: drawn where the
 /// camera sees it, kept or not, and on the other side when it pans.
+/// The project's tracking on, with `camera`, its people cut out.
+fn tracked(p: &mut Project, camera: &str) {
+    p.tracking = cg_core::ProjectTracking {
+        on: true,
+        camera: Some(camera.into()),
+        cut: cg_core::ProjectCut { on: true, ..Default::default() },
+    };
+}
+
 #[test]
 fn an_anchored_layer_follows_the_camera() {
-    // The template's camera.
+    // The project's camera.
     let t: cg_core::Template = serde_json::from_value(serde_json::json!({
         "id": "tag", "name": "Tag", "duration": 10.0, "zone": "", "fields": [],
-        "markers": [], "camera": "fr7",
+        "markers": [],
         "layers": [{
             "id": "box", "name": "Box", "type": "rect",
             "anchor": {"pan": 0.0, "tilt": 0.0, "focal": 35.0, "sensor": 35.6},
@@ -357,6 +366,7 @@ fn an_anchored_layer_follows_the_camera() {
     .unwrap();
     let mut p = sample::demo_project();
     p.templates.push(t);
+    tracked(&mut p, "fr7");
     let p = Arc::new(p);
     let mut st = ChannelState::default();
     take_in(&mut st, &p, "tag", None, Some("full-screen"));
@@ -409,7 +419,7 @@ fn an_anchored_layer_follows_the_camera() {
 fn a_layer_behind_the_people_is_cut_where_they_are() {
     let t: cg_core::Template = serde_json::from_value(serde_json::json!({
         "id": "wall", "name": "Wall", "duration": 10.0, "zone": "", "fields": [],
-        "markers": [], "camera": "fr7",
+        "markers": [],
         "layers": [{
             "id": "panel", "name": "Panel", "type": "rect",
             "anchor": {"pan": 0.0, "tilt": 0.0, "focal": 35.0, "sensor": 35.6, "behind": true},
@@ -419,6 +429,7 @@ fn a_layer_behind_the_people_is_cut_where_they_are() {
     .unwrap();
     let mut p = sample::demo_project();
     p.templates.push(t);
+    tracked(&mut p, "fr7");
     let p = Arc::new(p);
     let mut st = ChannelState::default();
     take_in(&mut st, &p, "wall", None, Some("full-screen"));
@@ -475,13 +486,13 @@ fn a_layer_behind_the_people_is_cut_where_they_are() {
 }
 
 /// Behind the people without being fixed to the set, and without any
-/// tracking: the template's camera and its people are enough (the layer
-/// stays where it is drawn, cut where they are).
+/// sample of where it looks: the project's camera and its people are
+/// enough (the layer stays where it is drawn, cut where they are).
 #[test]
 fn a_layer_on_the_screen_goes_behind_the_people_without_tracking() {
     let t: cg_core::Template = serde_json::from_value(serde_json::json!({
         "id": "band", "name": "Band", "duration": 10.0, "zone": "", "fields": [],
-        "markers": [], "camera": "am7",
+        "markers": [],
         "layers": [{
             "id": "panel", "name": "Panel", "type": "rect", "behind": true,
             "props": {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0, "fill": [0.2, 0.4, 0.9, 1.0]}
@@ -490,13 +501,14 @@ fn a_layer_on_the_screen_goes_behind_the_people_without_tracking() {
     .unwrap();
     let mut p = sample::demo_project();
     p.templates.push(t);
+    tracked(&mut p, "am7");
     let p = Arc::new(p);
     let mut st = ChannelState::default();
     take_in(&mut st, &p, "band", None, Some("full-screen"));
     for _ in 0..12 {
         st.tick(1.0);
     }
-    // The template's camera: no sample of where it looks, only its people (the left half).
+    // The project's camera: no sample of where it looks, only its people (the left half).
     let (w, h) = (32u32, 18u32);
     let data: Vec<u8> = (0..w * h).map(|i| if i % w < w / 2 { 255 } else { 0 }).collect();
     let mut frames = Vec::new();
@@ -529,14 +541,15 @@ fn a_layer_on_the_screen_goes_behind_the_people_without_tracking() {
     assert_eq!(f.data[((OUT.height / 2 * OUT.width + 40) * 4 + 3) as usize], 255);
 }
 
-/// The people cannot be found (the picture lost, the cut out failing): a
-/// layer behind them is hidden, or drawn whole in front of them as it
-/// says; never cut by nothing in between.
+/// The people cannot be found (the picture lost, the cut out failing or
+/// off): a layer behind them is hidden, or drawn whole in front of them as
+/// the project says; never cut by nothing in between. The project's
+/// tracking off: drawn as any layer.
 #[test]
 fn a_layer_behind_the_people_does_as_it_says_when_they_are_lost() {
     let t: cg_core::Template = serde_json::from_value(serde_json::json!({
         "id": "band", "name": "Band", "duration": 10.0, "zone": "", "fields": [],
-        "markers": [], "camera": "am7",
+        "markers": [],
         "layers": [{
             "id": "panel", "name": "Panel", "type": "rect", "behind": true,
             "props": {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0, "fill": [0.2, 0.4, 0.9, 1.0]}
@@ -545,6 +558,7 @@ fn a_layer_behind_the_people_does_as_it_says_when_they_are_lost() {
     .unwrap();
     let mut p = sample::demo_project();
     p.templates.push(t);
+    tracked(&mut p, "am7");
     let p = Arc::new(p);
     let mut st = ChannelState::default();
     take_in(&mut st, &p, "band", None, Some("full-screen"));
@@ -575,16 +589,21 @@ fn a_layer_behind_the_people_does_as_it_says_when_they_are_lost() {
     // Lost: hidden by default.
     assert_eq!(alpha(&p, &frames[2].0, OUT.width - 40), 0, "lost: hidden");
     assert_eq!(alpha(&p, &frames[2].0, 40), 0);
-    // Lost, in front as it says: whole.
+    // Lost, in front as the project says: whole.
     let mut front = (*p).clone();
-    front.templates.last_mut().unwrap().layers[0].uncut = cg_core::Uncut::Front;
+    front.tracking.cut.uncut = cg_core::Uncut::Front;
     assert_eq!(alpha(&front, &frames[2].0, 40), 255, "lost: whole in front");
     // Not lost, no people sent (no picture for this camera): whole, as before.
     assert_eq!(alpha(&p, &st, 40), 255);
-    // A template without a camera has no cut out: hidden, or in front, as it says.
-    let mut none = (*p).clone();
-    none.templates.last_mut().unwrap().camera = None;
-    assert_eq!(alpha(&none, &frames[0].0, OUT.width - 40), 0, "no camera: hidden");
-    none.templates.last_mut().unwrap().layers[0].uncut = cg_core::Uncut::Front;
-    assert_eq!(alpha(&none, &frames[0].0, 40), 255, "no camera: whole in front");
+    // The project's cut out off: nobody, hidden, or in front, as it says.
+    let mut uncut = (*p).clone();
+    uncut.tracking.cut.on = false;
+    assert_eq!(alpha(&uncut, &frames[0].0, OUT.width - 40), 0, "cut out off: hidden");
+    uncut.tracking.cut.uncut = cg_core::Uncut::Front;
+    assert_eq!(alpha(&uncut, &frames[0].0, 40), 255, "cut out off: whole in front");
+    // The project's tracking off: drawn as any layer, people or not.
+    let mut off = (*p).clone();
+    off.tracking.on = false;
+    assert_eq!(alpha(&off, &frames[0].0, 40), 255, "tracking off: whole");
+    assert_eq!(alpha(&off, &frames[2].0, OUT.width - 40), 255, "tracking off: whole");
 }

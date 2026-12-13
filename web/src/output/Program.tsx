@@ -10,7 +10,7 @@ import { areaClip, zoneArea } from '../engine/zones';
 import type { CameraSample, Layer, PlayoutItem, Project, Template } from '../engine/types';
 import type { Live } from '../store';
 import { busItems } from '../engine/buses';
-import { CutOff, FrozenCamera, TrackContext, TrackingShown } from '../engine/tracking';
+import { cameraOf, cutOn, CutOff, FrozenCamera, TemplateCamera, trackingOf, TrackContext, TrackingShown, UncutFront } from '../engine/tracking';
 
 /**
  * Composites every playout layer of a channel into a `width` × `height`
@@ -70,7 +70,9 @@ export const Program = memo(function Program({ project, live, width, height, max
   return (
     <TrackContext.Provider value={stage}>
     <FrozenCamera.Provider value={frozen}>
-    <CutOff.Provider value={cutOff}>
+    {/* The project's cut out off: no people, the layers behind them do as the project says. */}
+    <CutOff.Provider value={trackingOf(project) && !cutOn(project) ? true : cutOff}>
+    <UncutFront.Provider value={trackingOf(project)?.cut?.uncut === 'front'}>
     <TrackingShown.Provider value={tracking}>
     <div
       style={{
@@ -108,15 +110,18 @@ export const Program = memo(function Program({ project, live, width, height, max
         const laid = (l: { alpha: number; dx: number; dy: number }) => ({ position: 'absolute' as const, inset: 0, ...(l.alpha < 1 ? { opacity: l.alpha } : {}), ...(l.dx || l.dy ? { transform: `translate(${l.dx * 100}%, ${l.dy * 100}%)` } : {}) });
         return (
           // Only what is inside the zone shows on air.
-          <div key={layer} data-cam={t.camera} style={{ position: 'absolute', inset: 0, ...areaClip(zoneOf(Number(layer))) }}>
+          <div key={layer} data-cam={cameraOf(project, t)} style={{ position: 'absolute', inset: 0, ...areaClip(zoneOf(Number(layer))) }}>
             {going && goingT && goingAlpha > 0 && (
               <div style={laid(goingLook)}>
+                <TemplateCamera.Provider value={cameraOf(project, goingT) ?? ''}>
                 <LayerTime item={going.item} template={goingT} ageSecs={(going.item.age ?? 0) / fps} since={live?.at ?? now} now={now} maxFps={maxFps} fps={fps} lang={project.language}>
                   <Scene template={goingT} frame={going.item.frame} data={going.item.data} />
                 </LayerTime>
+                </TemplateCamera.Provider>
               </div>
             )}
             <div style={laid(look)}>
+            <TemplateCamera.Provider value={cameraOf(project, t) ?? ''}>
             <LayerTime item={item} template={t} ageSecs={age} since={live?.at ?? now} now={now} maxFps={maxFps} fps={fps} lang={project.language}>
               {/*
                * A row or an Update fading: the graphic with the new values fades in while the one with
@@ -149,12 +154,14 @@ export const Program = memo(function Program({ project, live, width, height, max
                 );
               })()}
             </LayerTime>
+            </TemplateCamera.Provider>
             </div>
           </div>
         );
       })}
     </div>
     </TrackingShown.Provider>
+    </UncutFront.Provider>
     </CutOff.Provider>
     </FrozenCamera.Provider>
     </TrackContext.Provider>

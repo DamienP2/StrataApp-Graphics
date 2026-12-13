@@ -803,8 +803,8 @@ impl Tracking {
         s
     }
 
-    /// The cameras a channel's graphics follow (each template its own,
-    /// `Template::camera`), for a frame shown at `shown` (its frames `frame`
+    /// The camera a channel's graphics follow (the project's,
+    /// `Project::camera`), for a frame shown at `shown` (its frames `frame`
     /// long). One no longer received, or not yet again: where it was last seen.
     pub fn for_project(
         &self,
@@ -819,10 +819,8 @@ impl Tracking {
         let running = lock(&self.inner.running);
         let frozen = lock(&self.inner.frozen);
         let mut out = BTreeMap::new();
-        for id in p.templates.iter().filter_map(|t| t.camera.as_deref()) {
-            if out.contains_key(id) {
-                continue;
-            }
+        // The project's camera (its tracking off: none).
+        if let Some(id) = p.camera() {
             let seen = running.get(id).and_then(|r| {
                 r.cam.lead.fetch_max(lead, Ordering::Relaxed);
                 r.cam.frame.store(frame.as_micros() as u64, Ordering::Relaxed);
@@ -1702,7 +1700,7 @@ mod tests {
     #[test]
     fn graphics_stay_where_a_camera_was_last_seen() {
         let mut p = cg_core::sample::demo_project();
-        p.templates[0].camera = Some("fr7".into());
+        p.tracking = cg_core::ProjectTracking { on: true, camera: Some("fr7".into()), ..Default::default() };
         let frame = Duration::from_millis(20);
         let t = Tracking::default();
         let mut c = input(free_port(), 0);

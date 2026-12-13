@@ -331,13 +331,26 @@ pub struct InputStatus {
     /// A tracked camera: the channels with graphics on air following it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on_air: Vec<String>,
-    /// A tracked camera: the projects whose templates follow it (published
-    /// or drafts; signed in only).
+    /// A tracked camera: the projects that follow it (their tracking on,
+    /// published or waiting for Publish; signed in only).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub used_by: Vec<String>,
+    /// A tracked camera: the project it cuts its people out for now (the one
+    /// last taken on air with it, `crate::cameras::Leads`), and how.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead: Option<Lead>,
     /// A FreeD camera: its zoom as the lens counts it (the calibration).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_zoom: Option<u32>,
+}
+
+/// The project a tracked camera cuts its people out for (`InputStatus::lead`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lead {
+    /// Its name.
+    pub project: String,
+    pub cut: cg_core::ProjectCut,
 }
 
 /// Pictures waiting for their time, and the one on show.
@@ -656,14 +669,22 @@ pub async fn list(
     status.extend(s.tracking.status());
     let mut alerts = crate::camwatch::all(&s);
     let on_air = crate::camwatch::on_air(&s).await;
-    // The projects whose templates follow each camera (by name).
+    // The projects that follow each camera (by name), and the one each cuts out for.
     let mut used: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    let mut leads: std::collections::BTreeMap<String, Lead> = Default::default();
     if me.is_some() {
-        for p in s.library.read().await.list() {
-            let cams: std::collections::BTreeSet<&String> =
-                p.templates.iter().chain(&p.drafts).filter_map(|t| t.camera.as_ref()).collect();
+        let lib = s.library.read().await;
+        for p in lib.list() {
+            let pending = p.pending.as_ref().and_then(|d| d.tracking.as_ref()).filter(|t| t.on).and_then(|t| t.camera.as_deref());
+            let cams: std::collections::BTreeSet<&str> = p.camera().into_iter().chain(pending).collect();
             for c in cams {
-                used.entry(c.clone()).or_default().push(p.name.clone());
+                used.entry(c.to_string()).or_default().push(p.name.clone());
+            }
+        }
+        for c in s.config.load().inputs.iter().filter(|c| c.kind == InputKind::Tracking) {
+            if let Some((pid, cut)) = s.people.lead(&c.id) {
+                let project = lib.get(&pid).map_or(pid, |p| p.name.clone());
+                leads.insert(c.id.clone(), Lead { project, cut });
             }
         }
     }
@@ -687,6 +708,7 @@ pub async fn list(
                 image: if c.kind == InputKind::Tracking { c.image.clone() } else { String::new() },
                 status: InputStatus {
                     used_by: used.get(&c.id).cloned().unwrap_or_default(),
+                    lead: leads.get(&c.id).cloned(),
                     ..status
                         .iter()
                         .find(|x| x.id == c.id)

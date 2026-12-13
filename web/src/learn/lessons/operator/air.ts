@@ -235,7 +235,7 @@ export const lessons: Lesson[] = [
     setup: { kind: 'operator', example: 'ex-01-journal-televise' },
     steps: [
       {
-        say: { fr: 'Sous À l’antenne : la caméra du graphique à l’antenne (choisie sur son modèle, dans l’éditeur ; +1 en orange si d’autres sont à l’antenne). Rien à l’antenne : celle du graphique sélectionné, en gris.', en: 'Under On air: the camera of the graphic on air (chosen on its template, in the Designer; +1 in orange when others are on air). Nothing on air: the selected graphic’s, greyed.' },
+        say: { fr: 'Sous À l’antenne : la caméra du projet (choisie dans l’éditeur, Tous les modèles › Tracking). Rien à l’antenne : en gris. Tracking coupé dans le projet : rien de tout cela.', en: 'Under On air: the project’s camera (chosen in the Designer, All templates › Tracking). Nothing on air: greyed. The project’s tracking off: none of this.' },
         at: () => shown('.opc-cam') ?? shown('.opx-mon-head'),
         done: 'next',
       },
@@ -245,7 +245,7 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: 'Découpe, si le projet a des calques derrière les personnes : coupée, ils sont masqués (ou devant, comme réglé dans l’éditeur). En attente : aucun n’est à l’antenne.', en: 'Cut out, when the project has layers behind the people: cut, they are hidden (or in front, as set in the Designer). Waiting: none is on air.' },
+        say: { fr: 'Découpe, si le projet découpe les personnes : coupée, les calques derrière elles sont masqués (ou devant, comme réglé dans l’éditeur). En attente : aucun n’est à l’antenne.', en: 'Cut out, when the project cuts the people out: cut, the layers behind them are hidden (or in front, as set in the Designer). Waiting: none is on air.' },
         at: () => shown('.opc-key:nth-of-type(2)') ?? shown('.opx-mon-head'),
         done: 'next',
       },

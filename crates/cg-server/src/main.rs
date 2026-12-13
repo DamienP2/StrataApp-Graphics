@@ -199,6 +199,10 @@ pub async fn serve(
         if let Err(e) = cameras::migrate(&mut config, &mut library, &data_dir) {
             tracing::warn!("cameras of the channels not put on their templates: {e}");
         }
+        // The templates' cameras of older versions: the project's, once.
+        if let Err(e) = cameras::migrate_tracking(&config, &mut library) {
+            tracing::warn!("tracking of the projects not moved from their templates: {e}");
+        }
         // The delays at the mixer of older settings: set to what was applied.
         if cameras::set_mixer(&mut config, &cameras::by_project(&library)) {
             if let Err(e) = config.save(&data_dir) {
@@ -266,6 +270,8 @@ pub async fn serve(
             &shared.inputs,
             &shared.tracking,
         );
+        // Each camera cuts out as the project a channel plays with it says.
+        shared.settle_cuts();
         shared.data.set_cameras(&shared.config.load().inputs);
         shared
             .renderer

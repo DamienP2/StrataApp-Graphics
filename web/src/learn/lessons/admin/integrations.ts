@@ -83,8 +83,8 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: 'Découpe : IA, ou Plateau (balayez le plateau vide, à la main ou par la tourelle en VISCA). Les graphiques qui suivent la caméra se choisissent dans l’éditeur, sur le modèle.', en: 'Cut out: AI, or Plate (sweep the empty set, by hand or by the head over VISCA). Which graphics follow the camera is chosen in the Designer, on the template.' },
-        at: () => shown('.tk2-modes') ?? withText('.sys-tabs button', tc('trkview', 'Cut out')),
+        say: { fr: 'Découpe : le plateau vide de la caméra (balayé à la main ou par la tourelle en VISCA) et ce qui passe devant. Le tracking, la méthode et ses réglages se choisissent dans l’éditeur, pour tout le projet (Tous les modèles).', en: 'Cut out: the camera’s empty set (swept by hand or by the head over VISCA) and what passes in front. The tracking, the method and its settings are chosen in the Designer, for the whole project (All templates).' },
+        at: () => shown('.tk2-used') ?? withText('.sys-tabs button', tc('trkview', 'Cut out')),
         done: 'next',
       },
       {

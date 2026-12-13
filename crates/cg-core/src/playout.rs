@@ -3264,6 +3264,7 @@ mod tests {
     fn project() -> Project {
         Project {
             pending: None,
+            tracking: Default::default(),
             guides: Default::default(),
             design_order: Vec::new(),
             language: "fr".into(),
@@ -3279,7 +3280,7 @@ mod tests {
             height: 1080,
             frame_rate: FrameRate::default(),
             templates: vec![Template {
-                camera: None,
+                old_camera: None,
                 logic: Default::default(),
                 triggers: Default::default(),
                 dataflow: None,

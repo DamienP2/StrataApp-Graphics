@@ -721,18 +721,20 @@ pub struct Layer {
     /// Loop): it runs on the layer's age, also once the template holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<Motion>,
-    /// Fixed to the set: follows the camera of its template
-    /// ([`Template::camera`]); top-level layers only.
+    /// Fixed to the set: follows the project's camera
+    /// ([`ProjectTracking::camera`]); top-level layers only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<crate::tracking::Track>,
-    /// Behind the people its template's camera sees: cut where they are,
+    /// Behind the people the project's camera sees: cut where they are,
     /// fixed to the set or not ([`Layer::is_behind`]); top-level layers only
-    /// (a template without a camera: as `uncut` says).
+    /// (while they cannot be found: as [`ProjectCut::uncut`] says; the
+    /// project's tracking off: drawn as any layer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
-    /// Behind the people while they cannot be found (the camera's picture
-    /// lost, its cut out failing): hidden, or drawn whole in front of them.
-    #[serde(default, skip_serializing_if = "Uncut::is_hide")]
+    /// Older versions: what it did while the people could not be found (now
+    /// the project's, [`ProjectCut::uncut`]); read once by
+    /// [`Project::migrate_tracking`], never written.
+    #[serde(default, skip_serializing)]
     pub uncut: Uncut,
     /// A widget built with the Builder: this folder holds the elements
     /// generated from its definition ([`crate::built`]).
@@ -1057,6 +1059,85 @@ impl Uncut {
     fn is_hide(&self) -> bool {
         *self == Self::Hide
     }
+}
+
+/// The project's tracking (Designer › All templates): on or off for every
+/// template, the camera they all follow, how its people are cut out.
+/// Off (or no camera): no tracking, no cut out, the layers behind the
+/// people drawn as any layer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectTracking {
+    pub on: bool,
+    /// The tracked camera (an input of kind `tracking`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<String>,
+    pub cut: ProjectCut,
+}
+
+impl ProjectTracking {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// How the people are cut out, for every template of the project (the
+/// camera keeps what is its own: its empty set, what was painted on it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectCut {
+    pub on: bool,
+    pub method: CutMethod,
+    /// The layers behind the people while they cannot be found (the
+    /// picture lost, the cut out failing or off): hidden, or in front.
+    #[serde(skip_serializing_if = "Uncut::is_hide")]
+    pub uncut: Uncut,
+    pub processor: CutProcessor,
+    /// The edge moved out (+) or in (−), points of a 1920-wide picture (−10 to 10).
+    pub contour: f32,
+    /// The edge's softness, 0 (sharp) to 100.
+    pub edge: f32,
+    /// How much a still edge is steadied, 0 to 100.
+    pub steady: f32,
+    /// The people of a picture this many frames after (+) or before (−) (−3 to 3).
+    pub shift: i32,
+}
+
+impl Default for ProjectCut {
+    fn default() -> Self {
+        Self {
+            on: false,
+            method: CutMethod::Auto,
+            uncut: Uncut::Hide,
+            processor: CutProcessor::Auto,
+            contour: 0.0,
+            edge: 40.0,
+            steady: 60.0,
+            shift: 0,
+        }
+    }
+}
+
+/// What finds the people: the built-in model, a finer one, the picture
+/// against the empty set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CutMethod {
+    #[default]
+    Auto,
+    Fine,
+    Plate,
+}
+
+/// Where the people are found: the graphics card when there is one, or
+/// the one asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CutProcessor {
+    #[default]
+    Auto,
+    Gpu,
+    Cpu,
 }
 
 impl Layer {
@@ -1706,12 +1787,11 @@ pub struct Template {
     /// templates are converted by [`Template::normalize_markers`].
     #[serde(default)]
     pub marker_model: u8,
-    /// The tracked camera it follows (an input of kind `tracking`): its
-    /// layers fixed to the set move with it, those behind the people are cut
-    /// where it sees them. None: no tracking, no cut out (its layers behind
-    /// the people do as each says, `Layer::uncut`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub camera: Option<String>,
+    /// Older versions: the tracked camera it followed (now the project's,
+    /// [`ProjectTracking::camera`]); read once by
+    /// [`Project::migrate_tracking`], never written.
+    #[serde(default, rename = "camera", skip_serializing)]
+    pub old_camera: Option<String>,
 }
 
 impl Template {
@@ -1724,7 +1804,7 @@ impl Template {
     pub fn blank_secs(name: &str, zone: &str, fps: f64, secs: f64) -> Self {
         let len = (fps * secs.clamp(0.1, 600.0)).round().max(2.0);
         Template {
-            camera: None,
+            old_camera: None,
             id: new_id(),
             name: name.into(),
             duration: len,
@@ -2463,6 +2543,9 @@ pub struct Project {
     /// Operator and the outputs use the fields above until Publish.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<Box<Pending>>,
+    /// Tracking, for all its templates: on or off, its camera, its cut out.
+    #[serde(default, skip_serializing_if = "ProjectTracking::is_default")]
+    pub tracking: ProjectTracking,
 }
 
 /// The project settings the Designer changed and that wait for Publish
@@ -2485,6 +2568,8 @@ pub struct Pending {
     /// Templates deleted, by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracking: Option<ProjectTracking>,
 }
 
 /// A flow of logic kept in the Library (Library › Logic): nodes, their
@@ -2593,6 +2678,68 @@ impl Project {
             self.template(&item.template_id)
                 .and_then(|t| self.zone(&t.zone))
         })
+    }
+
+    /// The tracked camera all its templates follow: none while its tracking is off.
+    pub fn camera(&self) -> Option<&str> {
+        self.tracking.camera.as_deref().filter(|_| self.tracking.on)
+    }
+
+    /// Its people are cut out: its tracking on, a camera, its cut out on.
+    pub fn cuts(&self) -> bool {
+        self.camera().is_some() && self.tracking.cut.on
+    }
+
+    /// Older versions chose the camera on each template, and what a layer
+    /// behind the people did without them on each layer: now the project's,
+    /// once. A project whose templates followed a camera gets its tracking
+    /// on, with the camera most of them followed (the first one on a tie)
+    /// and how that camera cut its people out (`cut_of`; none: the built-in
+    /// model); « in front » if a layer said so. The templates' cameras and
+    /// the layers' choices are then forgotten. Whether anything changed.
+    pub fn migrate_tracking(&mut self, cut_of: impl Fn(&str) -> Option<ProjectCut>) -> bool {
+        let all = || self.templates.iter().chain(self.drafts.iter());
+        let stale = all().any(|t| t.old_camera.is_some() || t.layers.iter().any(|l| l.uncut != Uncut::Hide));
+        if !stale {
+            return false;
+        }
+        // By template (its draft over its published one), in their order.
+        let mut by_template: Vec<(&str, Option<&str>)> = Vec::new();
+        for t in all() {
+            match by_template.iter_mut().find(|(id, _)| *id == t.id) {
+                Some(e) => e.1 = t.old_camera.as_deref(),
+                None => by_template.push((&t.id, t.old_camera.as_deref())),
+            }
+        }
+        let mut count: Vec<(&str, usize)> = Vec::new();
+        for c in by_template.iter().filter_map(|(_, c)| *c) {
+            match count.iter_mut().find(|(x, _)| *x == c) {
+                Some(e) => e.1 += 1,
+                None => count.push((c, 1)),
+            }
+        }
+        let mut best: Option<(&str, usize)> = None;
+        for (c, n) in count {
+            if best.is_none_or(|(_, m)| n > m) {
+                best = Some((c, n));
+            }
+        }
+        let front = all().flat_map(|t| &t.layers).any(|l| l.uncut == Uncut::Front);
+        let camera = best.map(|(c, _)| c.to_string());
+        if let Some(camera) = camera.filter(|_| self.tracking == ProjectTracking::default()) {
+            let mut cut = cut_of(&camera).unwrap_or(ProjectCut { on: true, ..ProjectCut::default() });
+            if front {
+                cut.uncut = Uncut::Front;
+            }
+            self.tracking = ProjectTracking { on: true, camera: Some(camera), cut };
+        }
+        for t in self.templates.iter_mut().chain(self.drafts.iter_mut()) {
+            t.old_camera = None;
+            for l in &mut t.layers {
+                l.uncut = Uncut::Hide;
+            }
+        }
+        true
     }
 
     /// Gives every rundown item and template a zone. Pre-zone projects get
@@ -2818,6 +2965,9 @@ impl Project {
         if p.size == Some((self.width, self.height, self.frame_rate)) {
             p.size = None;
         }
+        if p.tracking.as_ref() == Some(&self.tracking) {
+            p.tracking = None;
+        }
         p.removed.retain(|id| self.template(id).is_some());
         p.removed.dedup();
         self.pending = (p != Pending::default()).then(|| Box::new(p));
@@ -2849,6 +2999,9 @@ impl Project {
         }
         if let Some((w, h, r)) = p.size {
             (self.width, self.height, self.frame_rate) = (w, h, r);
+        }
+        if let Some(t) = p.tracking {
+            self.tracking = t;
         }
         let names: Vec<String> = p
             .removed
@@ -3330,5 +3483,33 @@ mod setting_tests {
         q.save_draft(s.clone());
         assert_eq!(q.drop_empty_starter(), None);
         assert!(q.starter.is_none() && q.template(&s.id).is_some());
+    }
+
+    /// The project's tracking waits for Publish like its other settings;
+    /// the Operator and the outputs keep the published one until then.
+    #[test]
+    fn the_tracking_waits_for_publish() {
+        let mut p = crate::sample::demo_project();
+        assert_eq!(p.camera(), None);
+        let on = ProjectTracking {
+            on: true,
+            camera: Some("am7".into()),
+            cut: ProjectCut { on: true, method: CutMethod::Fine, ..Default::default() },
+        };
+        p.edit_pending(|d| d.tracking = Some(on.clone()));
+        assert_eq!(p.camera(), None);
+        assert!(p.has_unpublished());
+        // Not written while off, written once on.
+        assert!(serde_json::to_value(&p).unwrap().get("tracking").is_none());
+        p.publish_pending();
+        assert_eq!((p.camera(), p.cuts()), (Some("am7"), true));
+        assert!(p.pending.is_none());
+        assert_eq!(serde_json::to_value(&p).unwrap()["tracking"]["cut"]["method"], "fine");
+        // The same as published: nothing waits.
+        p.edit_pending(|d| d.tracking = Some(on.clone()));
+        assert!(p.pending.is_none());
+        // Off: no camera, nobody cut out.
+        p.tracking.on = false;
+        assert_eq!((p.camera(), p.cuts()), (None, false));
     }
 }

@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, Box, Brush, ChevronDown, ChevronRight, Crosshair, Eraser, Move3d, Plus, RotateCcw, ScanLine, Sparkles, Square, Trash2, User, Users, Video, VideoOff, X } from 'lucide-react';
+import { AlertTriangle, Box, Brush, ChevronDown, ChevronRight, Crosshair, Eraser, Move3d, Plus, ScanLine, Square, Trash2, User, Users, Video, VideoOff, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../store';
 import { t, tc, tn } from '../i18n';
@@ -7,6 +7,7 @@ import { confirmDialog } from '../ui/dialogs';
 import { NumberField } from '../ui/fields';
 import { anchorFrom, follow, useCameras } from '../engine/tracking';
 import { num } from '../perf/format';
+import type { ProjectCut } from '../engine/types';
 import { CUT_DEFAULTS, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type CamAlert, type Cut, type FoundTracker, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Stroke, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
 import { OnSwitch } from './OnSwitch';
 import { inputState, useInputStatus, type Tone } from './Inputs';
@@ -20,11 +21,13 @@ import './tracking.css';
  * pages); the chosen one on the right: its state and alerts under its name,
  * its picture (its cut out, the graphics over it), and its settings: its
  * picture, its position (a tracking system heard on the network, the head
- * driven over VISCA), how its people are cut out, the delay set at the
- * mixer. Which camera a graphic follows is the template's (Designer), not
- * set here. Saved with the rest of the settings (the save bar); the cut out
- * is tried at once (the saved one back when the camera is left). What
- * changes the antenne is confirmed while a graphic of the camera is on air.
+ * driven over VISCA), what is its own in the cut out (its empty set, what
+ * passes in front), the delay set at the mixer. Which camera a project
+ * follows and how its people are cut out is the project's (Designer › All
+ * templates › Tracking), not set here. Saved with the rest of the settings
+ * (the save bar); what is painted is tried at once (the saved one back when
+ * the camera is left). What changes the antenne is confirmed while a
+ * graphic of the camera is on air.
  */
 
 type Edit = (fn: (x: InputConfig) => void) => void;
@@ -54,13 +57,6 @@ const PROTOCOLS: Record<TrackProtocol, string> = { opentrackio: 'OpenTrackIO', f
 /** The head driven over VISCA over IP, the defaults where missing. */
 const viscaOf = (i?: InputConfig): ViscaCfg => ({ ...VISCA_DEFAULTS, ...i?.visca });
 const HEADS: Record<ViscaCfg['model'], string> = { auto: '', am7: 'BRC-AM7', fr7: 'ILME-FR7' };
-
-/** Three ways to cut the people out: none, the AI (the finer model, else the built-in one), the empty set. */
-type Mode = 'none' | 'ai' | 'plate';
-const modeOf = (c: Cut): Mode => (c.method === 'none' ? 'none' : c.method === 'plate' ? 'plate' : 'ai');
-const METHOD_OF: Record<Mode, Cut['method']> = { none: 'none', ai: 'fine', plate: 'plate' };
-/** The model each takes, and its licence. */
-const MODELS: Partial<Record<Mode, string>> = { ai: 'MODNet · Apache-2.0', plate: 'BGMv2 · MIT' };
 
 /** The tracking systems heard on the network (asked again every 2 s). */
 function useFound(): FoundTracker[] | null {
@@ -100,11 +96,11 @@ function lightsOf(i: InputConfig, cfg: ServerConfig, saved: ServerConfig, status
   return {
     image: !i.image ? 'idle' : picState?.live ? 'ok' : 'warn',
     position: own?.live ? 'ok' : own && i.enabled !== false ? 'warn' : 'idle',
-    cut: cut.method === 'none' || !i.image ? 'idle' : p?.fallback || p?.fetch || own?.alerts?.includes('cut') ? 'warn' : 'ok',
+    // As its project cuts out now (none: as its own settings say).
+    cut: (own?.lead ? !own.lead.cut.on : cut.method === 'none') || !i.image ? 'idle' : p?.fallback || p?.fetch || own?.alerts?.includes('cut') ? 'warn' : 'ok',
   };
 }
 
-const cutLabel = (m: Mode) => (m === 'ai' ? tc('cut', 'AI') : m === 'plate' ? tc('cut', 'Plate') : t('No cut out'));
 
 /** A camera in the list: on, failing, off. */
 function navStatus(i: InputConfig, l: Lights, info?: InputInfo): 'ok' | 'warn' | 'off' {
@@ -143,7 +139,7 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
     const info = status.find((x) => x.id === id);
     // Templates still follow it (they would follow a missing camera): said.
     const used = info?.usedBy ?? [];
-    if (used.length && !(await confirmDialog({ title: t('Templates follow this camera. Remove it?'), message: used.join(', '), confirm: t('Remove'), danger: true }))) return;
+    if (used.length && !(await confirmDialog({ title: tn(used.length, 'A project follows this camera. Remove it?', '{n} projects follow this camera. Remove it?'), message: used.join(', '), confirm: t('Remove'), danger: true }))) return;
     await guarded(info?.onAir, () => {
       const at = cams.findIndex((c) => c.id === id);
       edit((c) => void (c.inputs = (c.inputs ?? []).filter((i) => i.id !== id)));
@@ -296,7 +292,7 @@ function Camera({
     ['image', tc('trkview', 'Picture')],
     ['cut', tc('trkview', 'Cut out')],
     ['result', tc('trkview', 'Result')],
-    ...(cut.method === 'plate' ? ([['plate', tc('trkview', 'Empty set')]] as [View, string][]) : []),
+    ['plate', tc('trkview', 'Empty set')],
   ];
   const shown = views.some(([v]) => v === view) ? view : 'result';
   const hz = info?.live && info.fps ? Math.round(info.fps) : null;
@@ -304,7 +300,6 @@ function Camera({
   const mixer = i.mixer ?? info?.mixerDelay;
   const short = mixer != null && need > mixer;
   const mixerTone: Tone = mixer == null ? 'idle' : short ? 'warn' : 'ok';
-  const mode = modeOf(cut);
   // On air now: the channels whose graphics follow it.
   const airing = (onAir ?? []).map((id) => channels.find((c) => c.id === id)?.name ?? id);
   const alerts = [
@@ -362,7 +357,7 @@ function Camera({
     </div>
   );
   const positionPart = <Position input={i} info={info} edit={edit} guard={guard} found={found} others={others} />;
-  const cutPart = <CutStep input={i} saved={savedInput} edit={edit} cut={cut} setCut={setCut} setMethod={(m) => void guarded(onAir, () => setCut({ method: m }))} info={info} tool={tool} setTool={setTool} />;
+  const cutPart = <CutStep input={i} saved={savedInput} edit={edit} cut={cut} setCut={setCut} info={info} tool={tool} setTool={setTool} />;
 
   const worst = (...tones: Tone[]): Tone => (tones.includes('warn') ? 'warn' : tones.includes('ok') ? 'ok' : 'idle');
   const parts: { id: Part; icon: React.ReactNode; label: string; tone: Tone; body: React.ReactNode }[] = [
@@ -379,7 +374,7 @@ function Camera({
       ),
     },
     { id: 'position', icon: <Crosshair size={15} />, label: t('Position'), tone: lights.position, body: positionPart },
-    { id: 'cut', icon: <Users size={15} />, label: tc('trkview', 'Cut out'), tone: mode === 'none' ? 'idle' : lights.cut, body: cutPart },
+    { id: 'cut', icon: <Users size={15} />, label: tc('trkview', 'Cut out'), tone: lights.cut, body: cutPart },
   ];
   const open = parts.find((p) => p.id === part) ?? parts[0];
   // What it takes, in a line: its picture, its tracking system, its cut out, its delay at the mixer.
@@ -387,7 +382,6 @@ function Camera({
   const summary = [
     pictures.find((p) => p.id === i.image)?.name ?? tc('picture', 'None'),
     tracker ? (tracker.name ?? tracker.address) : PROTOCOLS[protocolOf(i)],
-    mode === 'none' ? t('No cut out') : cutLabel(mode),
     ...(mixer != null ? [tn(mixer, '{n} frame', '{n} frames')] : []),
   ];
 
@@ -664,52 +658,35 @@ function ZoomEnd({ label, raw, mm, now, set }: { label: string; raw: number; mm:
   );
 }
 
-const signed = (v: number, unit: string) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${num(Math.abs(v))} ${unit}`;
 
-/** What finds the people: "GPU · CUDA · 4 ms", "CPU · 2 cores · 18 ms". */
-function deviceText(p?: InputInfo['people']): string | null {
-  const d = p?.device;
-  if (!d) return null;
-  const ms = p?.ms != null ? ` · ${num(p.ms, 0)} ms` : '';
-  if (d.kind === 'gpu') return `GPU · ${d.provider ?? ''}${ms}`;
-  return `CPU · ${tn(d.threads ?? 1, '{n} core', '{n} cores')}${ms}`;
-}
-
-function CutStep({ input: i, saved, edit, cut, setCut, setMethod, info, tool, setTool }: { input: InputConfig; saved?: InputConfig; edit: Edit; cut: Cut; setCut: (p: Partial<Cut>) => void; setMethod: (m: Cut['method']) => void; info?: InputInfo; tool: Tool; setTool: (t: Tool) => void }) {
-  const mode = modeOf(cut);
+/**
+ * Cut out: how the people are cut out is the project's (Designer › All
+ * templates › Tracking). The camera keeps what is its own: its empty set
+ * (the Plate method) and who passes in front (painted on its picture).
+ */
+function CutStep({ input: i, saved, edit, cut, setCut, info, tool, setTool }: { input: InputConfig; saved?: InputConfig; edit: Edit; cut: Cut; setCut: (p: Partial<Cut>) => void; info?: InputInfo; tool: Tool; setTool: (t: Tool) => void }) {
   const p = info?.people;
-  const modes = [
-    ['none', tc('cut', 'None'), Ban],
-    ['ai', tc('cut', 'AI'), Sparkles],
-    ['plate', tc('cut', 'Plate'), ScanLine],
-  ] as const;
-  const slider = (k: 'contour' | 'edge' | 'steady' | 'shift', label: string, min: number, max: number, show: (v: number) => string) => (
-    <label className="tk2-sl">
-      <span>{label}</span>
-      <input type="range" min={min} max={max} step={1} value={cut[k]} aria-label={label} onChange={(e) => setCut({ [k]: Number(e.target.value) })} />
-      <b>{show(cut[k])}</b>
-      <button type="button" className={`tk-reset ${cut[k] !== CUT_DEFAULTS[k] ? 'on' : ''}`} title={t('Default value')} onClick={() => setCut({ [k]: CUT_DEFAULTS[k] })}>
-        <RotateCcw size={11} />
-      </button>
-    </label>
-  );
-  // The one asked for cannot run: the built-in model meanwhile, and why (one line).
   const fetch = p?.fetch;
-  const fallback = mode !== 'none' && p?.method === 'auto' && cut.method !== 'auto' && !!p.fallback;
-  const device = i.image && mode !== 'none' ? deviceText(p) : null;
-  // The built-in model by default (the finer one when AI is chosen).
-  const model = cut.method === 'auto' ? 'MediaPipe · Apache-2.0' : MODELS[mode];
+  const fallback = p?.method === 'auto' && !!p.fallback;
+  const used = info?.usedBy ?? [];
+  // The one it cuts out for now (the last taken on air), and how.
+  const lead = info?.lead;
+  const how = (c: ProjectCut) => (!c.on ? t('No cut out') : c.method === 'fine' ? tc('cut', 'Fine AI') : c.method === 'plate' ? tc('cut', 'Plate') : tc('cut', 'Automatic'));
   return (
     <>
-      <div className="tk2-modes">
-        {modes.map(([m, label, Icon]) => (
-          <button key={m} type="button" className={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => cut.method !== METHOD_OF[m] && setMethod(METHOD_OF[m])}>
-            <Icon size={17} />
-            {label}
-          </button>
-        ))}
-      </div>
-      {model && <div className="tk2-note">{model}</div>}
+      <Field label={t('Projects')}>
+        <div className="tk2-used">
+          {used.length ? (
+            used.map((n) => (
+              <span key={n} className={lead?.project === n ? 'on' : ''}>
+                {lead?.project === n ? `${n} · ${how(lead.cut)}` : n}
+              </span>
+            ))
+          ) : (
+            <em>—</em>
+          )}
+        </div>
+      </Field>
       {fetch?.state === 'coming' && <div className="tk2-note warn">{t('Downloading')} · {num(fetch.done * 100, 0)} %</div>}
       {fetch?.state === 'failed' && (
         <div className="tk2-note warn" title={fetch.error}>
@@ -721,26 +698,15 @@ function CutStep({ input: i, saved, edit, cut, setCut, setMethod, info, tool, se
           {t('Automatic')} · {t(p!.fallback!)}
         </div>
       )}
-      {mode === 'plate' && i.image && <Plate input={i} saved={saved} edit={edit} />}
-      {mode !== 'none' && (
-        <Fold label={t('Refine')}>
-          {slider('contour', t('Contour'), -10, 10, (v) => signed(v, 'px'))}
-          {slider('edge', tc('cut', 'Edge'), 0, 100, (v) => `${v} %`)}
-          {slider('steady', t('Steadiness'), 0, 100, (v) => `${v} %`)}
-          {slider('shift', tc('cut', 'Shift'), -3, 3, (v) => signed(v, tc('frames', 'fr.')))}
-          <label>
-            <span>{t('Compute')}</span>
-            <div className="seg vs-seg">
-              {(['auto', 'gpu', 'cpu'] as const).map((x) => (
-                <button key={x} type="button" className={cut.processor === x ? 'on' : ''} title={x === 'auto' ? (device ?? undefined) : undefined} onClick={() => setCut({ processor: x })}>
-                  {x === 'auto' ? t('Auto') : x.toUpperCase()}
-                </button>
-              ))}
-            </div>
-          </label>
-          <Foreground cut={cut} setCut={setCut} items={p?.items ?? []} tool={tool} setTool={setTool} />
-        </Fold>
+      {i.image && (
+        <div className="set-field">
+          <span className="set-label">{tc('cut', 'Empty set')}</span>
+          <Plate input={i} saved={saved} edit={edit} />
+        </div>
       )}
+      <div className="tk2-rows">
+        <Foreground cut={cut} setCut={setCut} items={p?.items ?? []} tool={tool} setTool={setTool} />
+      </div>
     </>
   );
 }

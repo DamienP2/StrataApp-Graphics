@@ -43,12 +43,33 @@ const placeButton = () => {
   const s = setSection();
   return s && !s.classList.contains('open') ? s.querySelector('header') : (s?.querySelector('.tpv-place') ?? null);
 };
-/** The template's camera (its properties, no layer selected). */
-const templateCamera: Lesson['steps'][number] = {
-  say: { fr: 'Modèle (aucun calque choisi) : Caméra. À l’antenne, ses calques suivent cette caméra et sa découpe.', en: 'Template (no layer selected): Camera. On air, its layers follow this camera and its cut out.' },
-  at: () => dd(shown('.tpl-cam')) ?? shown('.tpl-props'),
-  done: () => !!template()?.camera,
-};
+/** The project's tracking: All templates (no template open), Tracking on (and its cut out). */
+const projectTracking = (cut = false): Lesson['steps'][number][] => [
+  {
+    say: { fr: 'Cliquez dans le vide sous les modèles : à droite, Tous les modèles.', en: 'Click the empty space under the templates: on the right, All templates.' },
+    at: '.template-list',
+    done: () => !template(),
+  },
+  {
+    say: { fr: 'Tracking : activez-le et choisissez la caméra. Tous les modèles du projet la suivent (à l’antenne après Publier).', en: 'Tracking: switch it on and choose the camera. Every template of the project follows it (on air after Publish).' },
+    at: () => shown('.ptk > header .wk-tog'),
+    done: () => !!project()?.tracking?.on,
+  },
+  ...(cut
+    ? [
+        {
+          say: { fr: 'Découpe : activez-la. Sans découpe : masqués, ou devant les personnes, pour tous les calques derrière elles.', en: 'Cut out: switch it on. Without cut out: hidden, or in front of the people, for every layer behind them.' },
+          at: () => withText('.ptk-row', tc('trkview', 'Cut out'))?.querySelector('.wk-tog') ?? null,
+          done: () => !!project()?.tracking?.cut?.on,
+        },
+      ]
+    : []),
+  {
+    say: { fr: 'Rouvrez un modèle.', en: 'Open a template again.' },
+    at: '.template-list .template-item',
+    done: () => !!template(),
+  },
+];
 /** A simulated camera, chosen over the stage. */
 const simulated: Lesson['steps'][number] = {
   say: { fr: 'Au-dessus de l’aperçu : choisissez « Simulée ». Pas besoin de la vraie.', en: 'Above the preview: choose « Simulated ». No need for the real one.' },
@@ -166,11 +187,11 @@ export const lessons: Lesson[] = [
     title: { fr: 'Fixé au décor', en: 'Fixed to the set' },
     setup: { kind: 'designer' },
     steps: [
-      templateCamera,
+      ...projectTracking(),
       simulated,
       addRect,
       {
-        say: { fr: 'Décor : Fixé au décor. À l’antenne, il suit la caméra du modèle (son nom à côté ; en orange s’il a été posé avec une autre).', en: 'Set: Fixed to the set. On air, it follows the template’s camera (its name beside; orange when placed with another).' },
+        say: { fr: 'Décor : Fixé au décor. À l’antenne, il suit la caméra du projet (son nom à côté ; en orange s’il a été posé avec une autre).', en: 'Set: Fixed to the set. On air, it follows the project’s camera (its name beside; orange when placed with another).' },
         before: reveal(() => setSection()),
         at: () => setRow('Fixed to the set'),
         done: () => selected().some((l) => !!l.anchor),
@@ -189,18 +210,13 @@ export const lessons: Lesson[] = [
     title: { fr: 'Derrière les personnes', en: 'Behind the people' },
     setup: { kind: 'designer' },
     steps: [
+      ...projectTracking(true),
       addRect,
       {
-        say: { fr: 'Décor : Derrière les personnes. Le calque passe derrière les gens filmés par la caméra du modèle (Tracking › Découpe), fixé au décor ou non.', en: 'Set: Behind the people. The layer goes behind the people the template’s camera films (Tracking › Cut out), fixed to the set or not.' },
+        say: { fr: 'Décor : Derrière les personnes. Le calque passe derrière les gens filmés par la caméra du projet, fixé au décor ou non (la découpe se règle dans Tous les modèles › Tracking).', en: 'Set: Behind the people. The layer goes behind the people the project’s camera films, fixed to the set or not (the cut out is set in All templates › Tracking).' },
         before: reveal(() => setRow('Behind the people')),
         at: () => setRow('Behind the people'),
         done: () => layers().some(isBehind),
-      },
-      {
-        say: { fr: 'Sans découpe : si l’image de la caméra est perdue, le calque est masqué (ou affiché devant les personnes, au choix).', en: 'Without cut out: when the camera’s picture is lost, the layer is hidden (or shown in front of the people, as chosen).' },
-        before: reveal(() => setRow('Without cut out')),
-        at: () => setRow('Without cut out'),
-        done: 'next',
       },
       {
         say: { fr: 'Placer sur le plateau, puis cliquez le sol dans l’aperçu : il s’y pose, à la bonne distance.', en: 'Place on the set, then click the floor in the preview: it lands there, at the right distance.' },

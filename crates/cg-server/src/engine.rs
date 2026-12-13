@@ -1006,8 +1006,8 @@ impl Held {
 }
 
 /// The channel's cut out cut by the operator: nobody found with the
-/// cameras of its project, the layers behind them do as each says
-/// (`Layer::uncut`).
+/// camera of its project, the layers behind them do as the project says
+/// (`ProjectCut::uncut`).
 pub(crate) fn cut_off(st: &mut ChannelState, project: &cg_core::Project) {
     for c in crate::cameras::of_project(project) {
         st.people.remove(&c);
@@ -1022,7 +1022,7 @@ fn mixer_frames(inputs: &[crate::inputs::InputConfig], id: &str) -> u32 {
 
 /// Video frames the live source keyed under the graphics (`background`)
 /// is delayed: as at the mixer for the tracked camera whose picture it is,
-/// else the most of the cameras the project's templates follow.
+/// else as the project's camera.
 fn keyed_frames(inputs: &[crate::inputs::InputConfig], background: Option<&str>, project: Option<&cg_core::Project>) -> u32 {
     let tracked = || inputs.iter().filter(|i| i.kind == crate::inputs::InputKind::Tracking);
     if let Some(c) = background.and_then(|b| tracked().find(|i| !i.image.is_empty() && i.image == b)) {
@@ -1444,7 +1444,7 @@ mod tests {
         assert_eq!(hold.poses(false, at(6.0)), at(6.0));
         assert_eq!(hold.poses(true, at(8.0)), at(8.0));
         let mut p = cg_core::sample::demo_project();
-        p.templates[0].camera = Some("cam".into());
+        p.tracking = cg_core::ProjectTracking { on: true, camera: Some("cam".into()), ..Default::default() };
         let mut st = ChannelState::default();
         st.people.insert("cam".into(), Default::default());
         cut_off(&mut st, &p);
@@ -1456,7 +1456,7 @@ mod tests {
         ];
         assert_eq!(keyed_frames(&inputs, Some("sdi-1"), None), 4);
         assert_eq!(keyed_frames(&inputs, Some("sdi-9"), Some(&p)), 4);
-        p.templates[1].camera = Some("cam2".into());
+        p.tracking.camera = Some("cam2".into());
         assert_eq!(keyed_frames(&inputs, None, Some(&p)), 6);
         assert_eq!(keyed_frames(&inputs, Some("sdi-1"), Some(&p)), 4);
         assert_eq!(keyed_frames(&inputs, None, None), 0);

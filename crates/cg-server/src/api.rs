@@ -97,6 +97,7 @@ pub fn router() -> Router<Shared> {
         )
         .route("/api/projects/{id}/playlists", put(put_playlists))
         .route("/api/projects/{id}/formats", put(put_formats))
+        .route("/api/projects/{id}/tracking", put(put_tracking))
         .route("/api/projects/{id}/guides", put(put_guides))
         .route("/api/projects/{id}/logic", put(put_logic))
         .route("/api/projects/{id}/design-order", put(put_design_order))
@@ -476,6 +477,7 @@ async fn create_project(
         }
         None => Project {
             pending: None,
+            tracking: Default::default(),
             guides: Default::default(),
             design_order: Vec::new(),
             language: "fr".into(),
@@ -864,6 +866,7 @@ async fn import_create(
     ))?;
     let mut p = Project {
         pending: None,
+        tracking: Default::default(),
         guides: Default::default(),
         design_order: Vec::new(),
         language: "fr".into(),
@@ -1319,6 +1322,7 @@ async fn publish_project(
             || d.logic.is_some()
             || d.language.is_some()
             || d.size.is_some()
+            || d.tracking.is_some()
     });
     let removed = p.publish_pending();
     let moves = zone_moves(&zones_before, &p.zones);
@@ -1452,6 +1456,8 @@ async fn restore_version(
         .map_err(internal)?;
     // Back as drafts and settings waiting for Publish: nothing changes on air.
     old.id = id;
+    // A version of before the project's tracking: its templates' camera, the project's.
+    crate::cameras::migrate_project(&mut old, &s.config.load().inputs);
     let mut p = (*current).clone();
     p.drafts.clear();
     p.pending = None;
@@ -1470,6 +1476,7 @@ async fn restore_version(
         d.logic = Some(old.logic.clone());
         d.language = Some(old.language.clone());
         d.size = Some((old.width, old.height, old.frame_rate));
+        d.tracking = Some(old.tracking.clone());
         d.removed = gone;
     });
     p.name = old.name;
@@ -1978,6 +1985,30 @@ async fn put_formats(
         }
     }
     p.edit_pending(|d| d.formats = Some(formats));
+    s.save_project(p).await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The project's tracking: on or off for every template, its camera, how
+/// its people are cut out. On air at Publish.
+async fn put_tracking(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    Path(id): Path<String>,
+    Json(mut t): Json<cg_core::ProjectTracking>,
+) -> ApiResult<StatusCode> {
+    let _edit = s.edits.lock().await;
+    require(me.can_design(&id))?;
+    if t.camera.as_ref().is_some_and(|c| c.trim().is_empty()) {
+        t.camera = None;
+    }
+    let c = &mut t.cut;
+    if ![c.contour, c.edge, c.steady].iter().all(|v| v.is_finite()) {
+        return Err(bad("invalid cut out settings"));
+    }
+    (c.contour, c.edge, c.steady, c.shift) = (c.contour.clamp(-10.0, 10.0), c.edge.clamp(0.0, 100.0), c.steady.clamp(0.0, 100.0), c.shift.clamp(-3, 3));
+    let mut p = (*visible_project(&s, &me, &id).await?).clone();
+    p.edit_pending(|d| d.tracking = Some(t));
     s.save_project(p).await.map_err(internal)?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -217,7 +217,7 @@ pub fn lower_third() -> Template {
     );
 
     Template {
-        camera: None,
+        old_camera: None,
         logic: Default::default(),
         triggers: Default::default(),
         dataflow: None,
@@ -354,7 +354,7 @@ pub fn score_bug() -> Template {
     );
     score.props.insert(AnchorX, n(0.5));
     Template {
-        camera: None,
+        old_camera: None,
         logic: Default::default(),
         triggers: Default::default(),
         dataflow: None,
@@ -503,7 +503,7 @@ pub fn clock() -> Template {
     );
     fade(&mut time, 4.0, 30.0);
     Template {
-        camera: None,
+        old_camera: None,
         logic: Default::default(),
         triggers: Default::default(),
         dataflow: None,
@@ -618,7 +618,7 @@ pub fn ticker() -> Template {
     .expect("ticker layers");
     crawl[0].tracks.insert(Y, bar.tracks[&Y].clone());
     Template {
-        camera: None,
+        old_camera: None,
         logic: Default::default(),
         triggers: Default::default(),
         dataflow: None,
@@ -679,7 +679,7 @@ pub fn credits() -> Template {
     .expect("credits layers");
     fade(&mut roll[0], 0.0, 60.0);
     Template {
-        camera: None,
+        old_camera: None,
         logic: Default::default(),
         triggers: Default::default(),
         dataflow: None,
@@ -712,7 +712,7 @@ pub fn credits() -> Template {
 
 fn simple(id: &str, name: &str, duration: f64, fields: Vec<Field>, layers: Vec<Layer>) -> Template {
     Template {
-        camera: None,
+        old_camera: None,
         logic: Default::default(),
         triggers: Default::default(),
         dataflow: None,
@@ -1094,6 +1094,7 @@ fn demo_project_layers() -> Project {
     data.insert("title".to_string(), "Physicist & chemist".to_string());
     Project {
         pending: None,
+        tracking: Default::default(),
         guides: Default::default(),
         design_order: Vec::new(),
         language: "fr".into(),

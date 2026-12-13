@@ -99,12 +99,10 @@ export type Layer = LayerKind & {
   span?: { from: number; to: number };
   /** A movement repeated while the layer is on air (Designer › Animations › Loop); runs on the layer's age, also once the template holds. */
   motion?: Motion;
-  /** Fixed to the set: follows the camera of its template (Template.camera; or the Designer's preview camera); top-level layers only (a folder carries its layers). */
+  /** Fixed to the set: follows the project's camera (Project.tracking; or the Designer's preview camera); top-level layers only (a folder carries its layers). */
   anchor?: Track;
-  /** Behind the people its template's camera sees (server outputs), fixed to the set or not; top-level layers only (older versions: `anchor.behind`). */
+  /** Behind the people the project's camera sees (server outputs), fixed to the set or not; top-level layers only (older versions: `anchor.behind`); while they cannot be found, as the project says (ProjectCut.uncut). */
   behind?: boolean;
-  /** Behind the people while they cannot be found (picture lost, cut out failing): hidden when missing, or drawn whole in front. */
-  uncut?: 'front';
   /** A widget built with the Builder: this folder holds the elements generated from its definition (Project.widgets; engine/built.ts). */
   widget?: WidgetInstance;
   /** A copy made by a Repeater: drawn in full while the number in `data[key]` is above `index`, else at `off` of its opacity. */
@@ -367,8 +365,6 @@ export interface Template {
   revision?: number;
   /** Marker model (MARKER_MODEL); older templates are converted by the server. */
   markerModel?: number;
-  /** The tracked camera it follows (a tracking input): its layers fixed to the set move with it, those behind the people are cut where it sees them; none: no tracking, no cut out. */
-  camera?: string;
   /** The Builder: this is a widget being made (its definition but its layers, which are the template's); never saved as a template. */
   builder?: Omit<WidgetDef, 'layers'>;
   /** The Widget Builder: the internal animation whose keyframes the layers' tracks hold now (none: the drawing). */
@@ -634,6 +630,7 @@ export interface Pending {
   size?: [number, number, FrameRate];
   /** Templates deleted (still in the Operator until Publish). */
   removed?: string[];
+  tracking?: ProjectTracking;
 }
 
 /** The project as the Designer works on it: its settings waiting for Publish over the published ones. */
@@ -646,6 +643,7 @@ export function designView(p: Project): Project {
     formats: d.formats ?? p.formats,
     logic: d.logic ?? p.logic,
     language: d.language ?? p.language,
+    tracking: d.tracking ?? p.tracking,
     ...(d.size ? { width: d.size[0], height: d.size[1], frameRate: d.size[2] } : {}),
   };
 }
@@ -684,6 +682,29 @@ export interface Project {
   guides?: Guides;
   /** The Designer's order of the templates (ids); the others follow. */
   designOrder?: string[];
+  /** Tracking, for all its templates (Designer › All templates; waits for Publish); none or off: no camera, no cut out. */
+  tracking?: ProjectTracking;
+}
+
+/** The project's tracking: on or not, its camera, how the people are cut out (every template). */
+export interface ProjectTracking {
+  on: boolean;
+  /** The tracking input all its templates follow. */
+  camera?: string;
+  cut?: ProjectCut;
+}
+
+/** How the people are cut out, for every template of the project. */
+export interface ProjectCut {
+  on: boolean;
+  method: 'auto' | 'fine' | 'plate';
+  /** While the people cannot be found: the layers behind them hidden, or drawn whole in front. */
+  uncut?: 'front';
+  contour?: number;
+  edge?: number;
+  steady?: number;
+  shift?: number;
+  processor?: 'auto' | 'gpu' | 'cpu';
 }
 
 /** Guides, safe areas and areas to keep clear; fractions of the picture (0..1). */

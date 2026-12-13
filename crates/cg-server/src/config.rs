@@ -251,9 +251,9 @@ pub struct ChannelConfig {
     /// not started.
     #[serde(default, skip_serializing_if = "OutputsConfig::is_empty")]
     pub unwired: OutputsConfig,
-    /// Older versions: the tracked camera its graphics followed (now each
-    /// template's, `Template::camera`): read, put on the templates of the
-    /// project it plays (`crate::cameras::migrate`), never written.
+    /// Older versions: the tracked camera its graphics followed (now the
+    /// project's, `Project::camera`): read, put on the project it plays
+    /// (`crate::cameras::migrate`), never written.
     #[serde(default, rename = "camera", skip_serializing)]
     pub old_camera: Option<String>,
 }

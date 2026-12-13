@@ -1,25 +1,27 @@
-import { Anchor, EyeOff, Folder, MousePointerClick, Users, Video } from 'lucide-react';
+import { Anchor, ChevronDown, ChevronRight, EyeOff, Folder, Timer, MousePointerClick, RotateCcw, ScanLine, Sparkles, Users, Video, Wand2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { api } from '../store';
-import { t, tc } from '../i18n';
+import { api, can, useApp } from '../store';
+import { navigate } from '../router';
+import { t, tc, tn } from '../i18n';
+import { Segmented } from '../ui/fields';
 import { Dropdown } from '../ui/Dropdown';
-import { anchorFrom, floorDistance, follow, isBehind, useCameras } from '../engine/tracking';
-import type { CameraSample, Layer, Template } from '../engine/types';
+import { anchorFrom, cameraOf, cutOn, floorDistance, follow, isBehind, useCameras } from '../engine/tracking';
+import type { CameraSample, Layer, Project, ProjectCut, ProjectTracking, Template } from '../engine/types';
 import type { InputInfo } from '../outputs/types';
 import { Section as SpecSection } from '../widgets/kit';
 import { findLayer, useDesigner } from './designerStore';
 import './tracking.css';
 
 /**
- * The set in the Designer: the camera the template follows (chosen on the
- * template: on air, its layers fixed to the set move with that camera, and
- * its layers behind the people are cut where that camera sees them), the
+ * The set in the Designer: the project's tracking (All templates: on or
+ * off, the camera every template follows, how the people are cut out and
+ * what the layers behind them do without them; on air at Publish), the
  * stage showing that camera (received, or moved by hand), and a layer fixed
  * to the set, placed on its floor, behind the people. An anchor holds for
  * the camera it was placed with (kept, shown: placed with another one, it
- * moves wrong); a layer behind the people says what it does while they
- * cannot be found (hidden, or in front).
+ * moves wrong). The project's tracking off: nothing of the set on its
+ * layers; its cut out off: none behind the people.
  */
 
 /**
@@ -60,33 +62,153 @@ export function useShownCamera(): CameraSample | undefined {
   return sim ?? received;
 }
 
-/** The preview turned off by hand (the template's camera is shown otherwise). */
+/** The preview turned off by hand (the project's camera is shown otherwise). */
 let previewOff = false;
 
-/** The template's camera: none, or one of the tracked cameras (its dot: received). */
-export function TemplateCameraField({ template }: { template: Template }) {
-  const update = useDesigner((s) => s.update);
+/** As the server makes them (cg_core::ProjectCut). */
+const CUT: Required<Omit<ProjectCut, 'uncut'>> = { on: false, method: 'auto', contour: 0, edge: 40, steady: 60, shift: 0, processor: 'auto' };
+const signed = (v: number, unit: string) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} ${unit}`;
+
+/** The project's tracking, waiting for Publish (as its other settings). */
+function saveTracking(project: Project, next: ProjectTracking) {
+  void api('PUT', `/api/projects/${encodeURIComponent(project.id)}/tracking`, next).catch((e) => useApp.getState().toast((e as Error).message, 'error'));
+}
+
+/**
+ * Designer › All templates › Tracking: on or off for the whole project, its
+ * camera (its delay at the mixer, set on the camera), how the people are
+ * cut out, and what the layers behind them do while they cannot be found.
+ */
+export function ProjectTrackingSection({ project }: { project: Project }) {
   const inputs = useTrackingInputs();
-  if (!inputs.length && !template.camera) return null;
+  const admin = useApp((s) => can.admin(s.auth?.user));
+  const [fine, setFine] = useState(false);
+  const trk: ProjectTracking = project.tracking ?? { on: false };
+  const cut = { ...CUT, ...trk.cut };
+  const set = (patch: Partial<ProjectTracking>) => saveTracking(project, { ...trk, ...patch });
+  const setCut = (patch: Partial<ProjectCut>) => set({ cut: { ...cut, ...patch } });
+  const cam = inputs.find((i) => i.id === trk.camera);
   const dot = (on: boolean) => <span className={`tpl-cam-dot ${on ? 'on' : ''}`} />;
-  const options = [
-    { value: '', label: tc('camera', 'None') },
-    ...inputs.map((i) => ({ value: i.id, label: i.name, icon: dot(i.live) })),
-    ...(template.camera && !inputs.some((i) => i.id === template.camera) ? [{ value: template.camera, label: t('(missing: {source})', { source: template.camera }), icon: dot(false) }] : []),
-  ];
+  const toggle = (on: boolean, onClick: () => void, label: string) => (
+    <button type="button" className={`wk-tog ${on ? 'on' : ''}`} aria-pressed={on} aria-label={label} onClick={onClick}>
+      <i />
+    </button>
+  );
+  const delay = cam?.mixerDelay;
+  const need = cam?.mixerNeed;
+  const short = delay != null && need != null && delay < need;
+  const methods = [
+    ['auto', tc('cut', 'Automatic'), Wand2],
+    ['fine', tc('cut', 'Fine AI'), Sparkles],
+    ['plate', tc('cut', 'Plate'), ScanLine],
+  ] as const;
+  const slider = (k: 'contour' | 'edge' | 'steady' | 'shift', label: string, min: number, max: number, show: (v: number) => string) => (
+    <label className="ptk-sl">
+      <span>{label}</span>
+      <input type="range" min={min} max={max} step={1} value={cut[k]} aria-label={label} onChange={(e) => setCut({ [k]: Number(e.target.value) })} />
+      <b>{show(cut[k])}</b>
+      <button type="button" className={`ptk-reset ${cut[k] !== CUT[k] ? 'on' : ''}`} title={t('Default value')} onClick={() => setCut({ [k]: CUT[k] })}>
+        <RotateCcw size={11} />
+      </button>
+    </label>
+  );
   return (
-    <div className="tpl-field">
-      <span className="tpl-label">{t('Camera')}</span>
-      <Dropdown value={template.camera ?? ''} title={t('Camera')} options={options} className="tpl-cam" onChange={(v) => update((tt) => void (v ? (tt.camera = v) : delete tt.camera))} />
-    </div>
+    <section className="insp-section ptk">
+      <header>
+        <span>{tc('camera', 'Tracking')}</span>
+        {toggle(trk.on, () => set({ on: !trk.on, ...(!trk.on && !trk.camera && inputs[0] ? { camera: inputs[0].id } : {}) }), tc('camera', 'Tracking'))}
+      </header>
+      {trk.on && (
+        <div className="ptk-body">
+          <div className="ptk-row">
+            <Video size={14} />
+            <span>{t('Camera')}</span>
+            <Dropdown
+              value={trk.camera ?? ''}
+              title={t('Camera')}
+              className="ptk-dd"
+              options={[
+                ...(trk.camera ? [] : [{ value: '', label: '—' }]),
+                ...inputs.map((i) => ({ value: i.id, label: i.name, icon: dot(i.live) })),
+                ...(trk.camera && !inputs.some((i) => i.id === trk.camera) ? [{ value: trk.camera, label: t('(missing: {source})', { source: trk.camera }), icon: dot(false) }] : []),
+              ]}
+              onChange={(v) => v && set({ camera: v })}
+            />
+          </div>
+          {cam && (
+            <div className="ptk-row">
+              <Timer size={14} />
+              <span>{t('Delay at the mixer')}</span>
+              <button type="button" className={`ptk-ro ${short ? 'warn' : ''}`} disabled={!admin} title={t('Camera settings')} onClick={() => navigate(`/tracking/${encodeURIComponent(cam.id)}`)}>
+                {delay != null ? tn(delay, '{n} frame', '{n} frames') : '—'}
+                {short && need != null && <em>≥ {need}</em>}
+              </button>
+            </div>
+          )}
+          <div className="ptk-sep" />
+          <div className="ptk-row">
+            <Users size={14} />
+            <span>{tc('trkview', 'Cut out')}</span>
+            {toggle(cut.on, () => setCut({ on: !cut.on }), tc('trkview', 'Cut out'))}
+          </div>
+          {cut.on && (
+            <>
+              <div className="ptk-modes" role="radiogroup">
+                {methods.map(([m, label, Icon]) => (
+                  <button key={m} type="button" role="radio" aria-checked={cut.method === m} className={cut.method === m ? 'on' : ''} onClick={() => setCut({ method: m })}>
+                    <Icon size={16} />
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="ptk-row">
+                <EyeOff size={14} />
+                <span>{t('Without cut out')}</span>
+                <Segmented
+                  className="ptk-seg"
+                  value={cut.uncut === 'front' ? 'front' : 'hide'}
+                  options={[
+                    { value: 'hide', label: t('Hide') },
+                    { value: 'front', label: tc('trk', 'In front') },
+                  ]}
+                  onChange={(v) => setCut({ uncut: v === 'front' ? 'front' : undefined })}
+                />
+              </div>
+              <button type="button" className="ptk-fold" aria-expanded={fine} onClick={() => setFine(!fine)}>
+                {fine ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                {t('Refine')}
+              </button>
+              {fine && (
+                <div className="ptk-fine">
+                  {slider('contour', t('Contour'), -10, 10, (v) => signed(v, 'px'))}
+                  {slider('edge', tc('cut', 'Edge'), 0, 100, (v) => `${v} %`)}
+                  {slider('steady', t('Steadiness'), 0, 100, (v) => `${v} %`)}
+                  {slider('shift', tc('cut', 'Shift'), -3, 3, (v) => signed(v, tc('frames', 'fr.')))}
+                  <label className="ptk-sl">
+                    <span>{t('Compute')}</span>
+                    <Segmented
+                      className="ptk-seg"
+                      value={cut.processor}
+                      options={(['auto', 'gpu', 'cpu'] as const).map((x) => ({ value: x, label: x === 'auto' ? t('Auto') : x.toUpperCase() }))}
+                      onChange={(v) => setCut({ processor: v })}
+                    />
+                  </label>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
-/** Over the stage: the template's camera (direct or simulated), its pan, tilt and focal length when simulated. */
+/** Over the stage: the project's camera (direct or simulated), its pan, tilt and focal length when simulated. */
 export function PreviewCamera({ template }: { template: Template }) {
   const { cam, sim, rest } = useTrackPreview();
-  const id = template.camera ?? null;
-  // The stage shows the template's camera (none: no camera).
+  const project = useApp((s) => s.project);
+  const id = cameraOf(project, template) ?? null;
+  // The stage shows the project's camera (none: no camera).
   useEffect(() => {
     if (useTrackPreview.getState().cam === (previewOff ? null : id)) return;
     useTrackPreview.setState({ cam: previewOff ? null : id, live: !!id && !previewOff, sim: null, rest: null, placing: null });
@@ -170,12 +292,14 @@ export function LayerAnchor({ layer, template }: { layer: Layer; template: Templ
   const select = useDesigner((s) => s.select);
   const cam = useShownCamera();
   const placing = useTrackPreview((s) => s.placing);
+  const project = useApp((s) => s.project);
   const top = topOf(template, layer);
   const inner = top.id !== layer.id;
   const edit = (fn: (l: Layer) => void) => update((tt) => fn(findLayer(tt, layer.id)!));
   const anchor = top.anchor;
-  // The template's camera: none, nothing to fix to the set.
-  const own = template.camera;
+  // The project's camera (or the template's own): none, nothing to fix to the set.
+  const own = cameraOf(project, template);
+  const cutting = cutOn(project);
   const none = !own ? t('No camera') : cam ? undefined : t('Nothing received from the camera');
   // The camera it was placed with; another than the template's: said.
   const inputs = useTrackingInputs();
@@ -189,6 +313,8 @@ export function LayerAnchor({ layer, template }: { layer: Layer; template: Templ
       <i />
     </button>
   );
+  // The project's tracking off: nothing of the set.
+  if (!own) return null;
   if (inner)
     return (
       <SpecSection id="layer-tracking" title={tc('layer', 'Set')}>
@@ -235,33 +361,16 @@ export function LayerAnchor({ layer, template }: { layer: Layer; template: Templ
         <div className="tpv-row">
           <Users size={14} />
           <span>{t('Behind the people')}</span>
-          {toggle(isBehind(layer), undefined, () =>
+          {toggle(isBehind(layer) && cutting, cutting ? undefined : t('No cut out'), () =>
             edit((l) => {
               // Fixed to the set or not: only the camera's picture is needed.
               if (isBehind(l)) {
                 delete l.behind;
-                delete l.uncut;
                 if (l.anchor) delete l.anchor.behind;
               } else l.behind = true;
             }),
           )}
         </div>
-        {isBehind(layer) && (
-          <div className="tpv-row">
-            <EyeOff size={14} />
-            <span>{t('Without cut out')}</span>
-            <Dropdown
-              value={layer.uncut ?? 'hide'}
-              title={t('Without cut out')}
-              className="tpv-dd"
-              options={[
-                { value: 'hide', label: t('Hide the layer') },
-                { value: 'front', label: t('Show in front') },
-              ]}
-              onChange={(v) => edit((l) => void (v === 'front' ? (l.uncut = 'front') : delete l.uncut))}
-            />
-          </div>
-        )}
       </div>
     </SpecSection>
   );

@@ -572,3 +572,23 @@
   border-color: var(--line-2);
   outline: none;
 }
+.tk2-used {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tk2-used span {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+.tk2-used span.on {
+  color: var(--text);
+  border-color: var(--line-2);
+}
+.tk2-used em {
+  color: var(--text-3);
+  font-style: normal;
+}

@@ -392,6 +392,7 @@ pub async fn host(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiR
     if s.project(HOST).await.is_none() {
         s.save_project(Project {
             pending: None,
+            tracking: Default::default(),
             guides: Default::default(),
             design_order: Vec::new(),
             language: "fr".into(),

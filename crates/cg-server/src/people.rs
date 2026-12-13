@@ -154,6 +154,10 @@ pub struct People {
     set: Mutex<BTreeSet<String>>,
     /// The server's data (models fetched, the empty sets).
     data: PathBuf,
+    /// By camera, how its own settings cut out (what it painted, older
+    /// settings), and the project it cuts out for (`crate::cameras::Leads`).
+    own: Mutex<HashMap<String, Cut>>,
+    leads: Mutex<crate::cameras::Leads>,
 }
 
 struct Cam {
@@ -369,7 +373,53 @@ impl People {
             cams: Mutex::default(),
             set: Mutex::default(),
             data,
+            own: Mutex::default(),
+            leads: Mutex::default(),
         }
+    }
+
+    /// How camera `id` cuts out now: its own settings, as its project says.
+    fn cut_of(&self, id: &str, own: &Cut) -> Cut {
+        crate::cameras::with_project(own, lock(&self.leads).get(id))
+    }
+
+    /// The cameras cut out again as their projects say.
+    fn recut(&self) {
+        let leads = lock(&self.leads).clone();
+        let own = lock(&self.own).clone();
+        for (id, cam) in lock(&self.cams).iter() {
+            if let Some(o) = own.get(id) {
+                cam.set_cut(crate::cameras::with_project(o, leads.get(id)));
+            }
+        }
+    }
+
+    /// A graphic of project `p` taken on air: its camera cuts out as it says.
+    pub fn took(&self, p: &cg_core::Project) {
+        let changed = lock(&self.leads).took(p);
+        if changed {
+            self.recut();
+        }
+    }
+
+    /// The projects the channels play now (in their order): each camera
+    /// keeps the project last taken on air with it, else the first one's.
+    pub fn settle<'a>(&self, playing: impl IntoIterator<Item = &'a cg_core::Project>) {
+        let changed = lock(&self.leads).settle(playing);
+        if changed {
+            self.recut();
+        }
+    }
+
+    /// The project camera `id` cuts out for, and how.
+    pub fn lead(&self, id: &str) -> Option<(String, cg_core::ProjectCut)> {
+        let leads = lock(&self.leads);
+        Some((leads.project(id)?.to_string(), leads.get(id)?.clone()))
+    }
+
+    /// What finds camera `id`'s people now (`Method::None`: nobody cut out).
+    pub fn method(&self, id: &str) -> Option<Method> {
+        Some(lock(&lock(&self.cams).get(id)?.cut).method)
     }
 
     /// Where a camera's empty set is kept.
@@ -389,10 +439,17 @@ impl People {
             .filter(|c| c.kind == InputKind::Tracking && !c.image.is_empty())
             .map(|c| c.id.clone())
             .collect();
+        *lock(&self.own) = configs
+            .iter()
+            .filter(|c| c.kind == InputKind::Tracking)
+            .map(|c| (c.id.clone(), c.cut.clone()))
+            .collect();
+        // Each as its project says.
+        let cuts: BTreeMap<&str, Cut> = configs.iter().map(|c| (c.id.as_str(), self.cut_of(&c.id, &c.cut))).collect();
         let wanted: BTreeMap<&str, (&str, &Cut, u32)> = configs
             .iter()
             .filter(|c| c.enabled && c.kind == InputKind::Tracking && !c.image.is_empty())
-            .map(|c| (c.id.as_str(), (c.image.as_str(), &c.cut, c.mixer.unwrap_or(0))))
+            .map(|c| (c.id.as_str(), (c.image.as_str(), &cuts[c.id.as_str()], c.mixer.unwrap_or(0))))
             .collect();
         let mut cams = lock(&self.cams);
         cams.retain(|id, cam| {
@@ -450,44 +507,43 @@ impl People {
             .duration_since(SystemTime::now())
             .map_or(0.0, |d| d.as_secs_f64());
         let at = instant_of(shown);
-        for t in &p.templates {
-            // Its template's camera (none: no cut out).
-            let Some(id) = t.camera.as_deref() else {
-                continue;
-            };
-            let cam = cams.get(id);
-            if let Some(cam) = cam {
-                let mut l = lock(&cam.lead);
-                if lead > *l {
-                    *l = lead;
-                    drop(l);
-                    cam.update_need();
-                }
+        // The project's camera (its tracking off: none, no cut out).
+        let Some(id) = p.camera() else {
+            return (out, lost);
+        };
+        let cam = cams.get(id);
+        if let Some(cam) = cam {
+            let mut l = lock(&cam.lead);
+            if lead > *l {
+                *l = lead;
+                drop(l);
+                cam.update_need();
             }
-            // Behind the people, fixed to the set or not: the picture alone is enough.
-            let behind = t.layers.iter().any(|l| l.is_behind());
-            if !behind || out.contains_key(id) || lost.contains(id) {
-                continue;
-            }
-            match cam {
-                Some(cam) => {
-                    cam.ask();
-                    match cam.for_frame(at) {
-                        Seen::Found(f) => {
-                            out.insert(id.to_string(), f);
-                        }
-                        Seen::Nobody => {}
-                        Seen::Lost => {
-                            lost.insert(id.to_string());
-                        }
+        }
+        // Behind the people, fixed to the set or not: the picture alone is
+        // enough; its cut out off: nobody (as the project says).
+        let behind = p.templates.iter().any(|t| t.layers.iter().any(|l| l.is_behind()));
+        if !behind || !p.cuts() {
+            return (out, lost);
+        }
+        match cam {
+            Some(cam) => {
+                cam.ask();
+                match cam.for_frame(at) {
+                    Seen::Found(f) => {
+                        out.insert(id.to_string(), f);
+                    }
+                    Seen::Nobody => {}
+                    Seen::Lost => {
+                        lost.insert(id.to_string());
                     }
                 }
-                // Its picture set, the camera off.
-                None if set.contains(id) => {
-                    lost.insert(id.to_string());
-                }
-                None => {}
             }
+            // Its picture set, the camera off.
+            None if set.contains(id) => {
+                lost.insert(id.to_string());
+            }
+            None => {}
         }
         (out, lost)
     }
@@ -625,7 +681,9 @@ impl People {
         let Some(cam) = lock(&self.cams).get(id).cloned() else {
             return false;
         };
-        cam.set_cut(cut);
+        // What the camera paints its own; the method its project's.
+        cam.set_cut(self.cut_of(id, &cut));
+        lock(&self.own).insert(id.to_string(), cut);
         true
     }
 
@@ -2172,20 +2230,69 @@ mod tests {
         l.parent = None;
         l.behind = true;
         t.layers = vec![l];
-        t.camera = Some("am7".into());
         p.templates = vec![t];
+        p.tracking = cg_core::ProjectTracking {
+            on: true,
+            camera: Some("am7".into()),
+            cut: cg_core::ProjectCut { on: true, ..Default::default() },
+        };
         *lock(&people.set) = ["am7".to_string()].into();
         let (found, lost) = people.for_project(&p, SystemTime::now());
         assert!(found.is_empty());
         assert!(lost.contains("am7"));
         // A camera with no picture: nothing to find, nothing lost.
-        p.templates[0].camera = Some("fr7".into());
+        p.tracking.camera = Some("fr7".into());
         let (_, lost) = people.for_project(&p, SystemTime::now());
         assert!(lost.is_empty());
-        // No camera: nothing asked (its layers behind the people do as each says).
-        p.templates[0].camera = None;
+        // The project's cut out off, or its tracking: nothing asked (the
+        // layers behind the people as the project says, or as any layer).
+        p.tracking.camera = Some("am7".into());
+        p.tracking.cut.on = false;
         let (found, lost) = people.for_project(&p, SystemTime::now());
         assert!(found.is_empty() && lost.is_empty());
+        p.tracking.cut.on = true;
+        p.tracking.on = false;
+        let (found, lost) = people.for_project(&p, SystemTime::now());
+        assert!(found.is_empty() && lost.is_empty());
+    }
+
+    /// A camera cuts out as the project last taken on air with it says,
+    /// what it painted kept; tried on its page, the same.
+    #[test]
+    fn a_camera_cuts_out_as_its_project_says() {
+        let people = People::new(std::env::temp_dir());
+        let input: InputConfig = serde_json::from_value(serde_json::json!({
+            "id": "am7", "name": "AM7", "kind": "tracking", "image": "sdi-1",
+            "cut": {"method": "none", "foreground": "chosen", "edge": 10.0}
+        }))
+        .unwrap();
+        let cam = Arc::new(Cam::new("sdi-1", input.cut.clone(), Plate::default()));
+        lock(&people.cams).insert("am7".into(), cam.clone());
+        *lock(&people.own) = [("am7".to_string(), input.cut.clone())].into();
+        let project = |id: &str, method: cg_core::CutMethod| {
+            let mut p = cg_core::sample::demo_project();
+            p.id = id.into();
+            p.tracking = cg_core::ProjectTracking {
+                on: true,
+                camera: Some("am7".into()),
+                cut: cg_core::ProjectCut { on: true, method, edge: 55.0, ..Default::default() },
+            };
+            p
+        };
+        let (news, sport) = (project("news", cg_core::CutMethod::Fine), project("sport", cg_core::CutMethod::Plate));
+        people.settle([&news, &sport]);
+        assert_eq!(people.method("am7"), Some(Method::Fine));
+        people.took(&sport);
+        assert_eq!(people.method("am7"), Some(Method::Plate));
+        assert_eq!(people.lead("am7").map(|(p, _)| p), Some("sport".into()));
+        let cut = lock(&cam.cut).clone();
+        assert_eq!((cut.edge, cut.foreground), (55.0, Foreground::Chosen));
+        // Painted on its page: kept, the method still the project's.
+        assert!(people.try_cut("am7", Cut { foreground: Foreground::All, method: Method::Auto, ..input.cut.clone() }));
+        assert_eq!((people.method("am7"), lock(&cam.cut).foreground), (Some(Method::Plate), Foreground::All));
+        // Nobody plays it: as its own settings say.
+        people.settle([]);
+        assert_eq!(people.method("am7"), Some(Method::Auto));
     }
 
     fn stroke(points: &[[f32; 2]], size: f32) -> Stroke {

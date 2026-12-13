@@ -24,7 +24,7 @@ import { WidgetRunButtons } from './WidgetRun';
 import { AreaInspector, useGuidesView } from './Guides';
 import { fitLayer, layerText } from '../engine/Scene';
 import { TemplatePublish } from './Collab';
-import { LayerAnchor, TemplateCameraField } from './Tracking';
+import { LayerAnchor, ProjectTrackingSection } from './Tracking';
 import { layerIcon } from './LayersPanel';
 import { widgetOf } from '../widgets';
 import { Bound, builderHooks, CentreModeContext, FirstSection, Row as KitRow, Section as SpecSection, setPath, SliderNum, Toggle, Warnings, wiredKeys } from '../widgets/kit';
@@ -1493,7 +1493,6 @@ function TemplateInspector({ template }: { template: Template }) {
             {!zones.length && <span className="muted small">{t('No zone yet')}</span>}
           </div>
         </div>
-        <TemplateCameraField template={template} />
       </div>
     </>
   );
@@ -1515,6 +1514,7 @@ export function Inspector() {
         <Section title={t('All templates')}>
           <p className="muted small">{tn(project?.templates.length ?? 0, '{n} template', '{n} templates')}</p>
         </Section>
+        {project && <ProjectTrackingSection project={project} />}
       </div>
     );
   const layer = selected.length === 1 ? findLayer(template, selected[0]) : undefined;

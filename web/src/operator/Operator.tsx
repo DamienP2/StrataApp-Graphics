@@ -42,7 +42,7 @@ import { TakenNotice, TakeOver, useZoneLocks, ZonesButton } from './ZoneBar';
 import { Avatar, OperatorTop } from './Presence';
 import { requestUndo, UndoShortcut } from './UndoToast';
 import { MonitorKeys, MonitorPeople, MonitorPicture, cameraOfTemplate, useCameraAlerts, useChannelCamera } from './ChannelCamera';
-import { TemplateCamera, TrackContext, TrackingShown } from '../engine/tracking';
+import { cameraOf, TemplateCamera, TrackContext, TrackingShown } from '../engine/tracking';
 import { KeyCap, openShortcuts } from './ShortcutsOverlay';
 import { ScheduleCell, ScheduleTop, TimecodeChip, toggleScheduleList } from './Schedule';
 import { actionLabel, useShortcuts } from './shortcuts';
@@ -428,7 +428,8 @@ export function Operator({ channelId }: { channelId: string | null }) {
   const template = item ? project?.templates.find((t) => t.id === item.templateId) : undefined;
   // The camera of the graphics on air (else of the one selected): under the graphics on the monitor, its people over those behind them.
   const cam = useChannelCamera(liveState, project, item?.templateId);
-  const tracked = !!project?.templates.some((x) => x.camera);
+  // The project's tracking off: no camera, no keys under the monitors (as before the tracking).
+  const tracked = !!project?.templates.some((x) => cameraOf(project, x));
   const [airShown, setAirShown] = useCameraShown('strata.opCamera');
   const [pvShown, setPvShown] = useCameraShown('strata.opPvCamera');
   const airView = { cam: airShown, trk: airShown, cut: airShown };
@@ -836,7 +837,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
                   {template && (
                     <div ref={pvSceneRef} data-cam={pvCamId} style={{ position: 'absolute', inset: 0, ...areaClip(itemZone && zoneArea(itemZone, previewFormat.id, previewFormat.height > previewFormat.width)) }}>
                       <TrackContext.Provider value={pvCamId ? pvStage : null}>
-                        <TemplateCamera.Provider value={pvCamId}>
+                        <TemplateCamera.Provider value={pvCamId ?? ''}>
                           <TrackingShown.Provider value={pvView.trk}>
                             <PreviewScene template={template} format={previewFormat.id} data={previewData} fps={fps} run={pv} lang={lang} />
                           </TrackingShown.Provider>
