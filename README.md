@@ -86,7 +86,7 @@ Les images partent par MXL vers les destinations du Core : le Core doit avoir MX
 2. Une chaîne **`main`** (1080p50) est créée. Sa page HTML5 est servie par le Core, sans connexion : `<adresse de Graphics dans le Core>/output/main`.
 3. Dans **Projets › Exemples**, créez un projet à partir d'un des **21 exemples** : journal télévisé, info continue, football, soirée électorale, météo, bourse, talk-show, e-sport, grand prix, tennis, podcast, festival, documentaire, keynote, cérémonie, jeu télévisé, basket, cyclisme, matinale, live shopping, réseaux sociaux. Chacun est complet : modèles, conducteur, sources de données.
 4. Ouvrez le projet dans le **Designer** pour voir comment il est fait, puis dans l'**Opérateur** pour le jouer sur la chaîne.
-5. Dans le Core, *Réglages › Graphics › Sorties*, donnez une sortie (SDI, paire 2110, NDI, flux) à la chaîne (une image par canal : la chaîne, ou « chaîne · format »). Elle apparaît dans **Diffusion › Sorties**, où se règle sa key.
+5. Dans le Core, *Réglages › Graphics › Flux*, donnez une sortie (SDI, paire 2110, NDI, flux) à la chaîne (une image par canal : la chaîne, ou « chaîne · format »). Elle apparaît dans **Diffusion › Sorties**, où se règle sa key.
 
 ---
 
@@ -309,7 +309,7 @@ Quand aucun projet n'est chargé, la chaîne envoie une **mire** (ou du transpar
 
 ### 9.2 Entrées
 
-Les **entrées** alimentent le widget *Vidéo* : une source du Core (SDI, ST 2110, NDI, flux réseau, mire…), lue en MXL et mise à la taille de la chaîne. Le tracking caméra (FreeD) reste dans Graphics.
+Les **entrées** alimentent le widget *Vidéo* : une source du Core (SDI, ST 2110, NDI, flux réseau, mire…), lue en MXL et mise à la taille de la chaîne. Le tracking caméra (FreeD) reste dans Graphics ; l'image de chaque caméra suivie (une source du Core) se choisit aussi dans le Core, *Réglages › Graphics › Flux* (`/strata/inputs`, la même donnée que la page Tracking).
 
 ---
 

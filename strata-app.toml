@@ -7,7 +7,7 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.137, <1"
+core = ">=0.5.139, <1"
 
 [run]
 command = "bin/strata-graphics"
@@ -25,6 +25,10 @@ key = "/strata/mos/key"
 [outputs]
 name = "Sorties"
 channels = "/strata/outputs"
+
+# Ses entrées : l'image de chaque caméra suivie, une source du Core (Réglages › Graphics › Flux).
+[inputs]
+path = "/strata/inputs"
 
 # Les médias (images, vidéos, sons, polices, fichiers importés dans les projets) : le Core
 # donne le dossier (STRATA_STORAGE_MEDIA) et la limite ; Graphics refuse un ajout qui la dépasse.
