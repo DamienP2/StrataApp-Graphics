@@ -5,14 +5,16 @@
 //! MOS objects for the Core's MOS device (`GET /strata/mos/objects`), and the
 //! key of the HTML5 MOS plugin for a newsroom of another server
 //! (`GET /strata/mos/key`), what the media space holds by kind of file
-//! (`GET /strata/storage/media`, `usage` of the space).
+//! (`GET /strata/storage/media`, `usage` of the space), the tracked cameras
+//! whose picture the Core shows and changes (`/strata/inputs`, Réglages ›
+//! Graphics › Flux).
 //! The Core's relay never forwards `/strata/…` from a browser: only the
 //! Core, on this machine, reaches these.
 
 use axum::{
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -22,6 +24,7 @@ use crate::{
     api::{bad, internal, require, ApiResult},
     auth::{CurrentUser, User},
     config::ServerConfig,
+    inputs::InputKind,
     state::Shared,
 };
 
@@ -31,6 +34,8 @@ pub fn routes() -> Router<Shared> {
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
         .route("/strata/outputs", get(outputs))
+        .route("/strata/inputs", get(inputs))
+        .route("/strata/inputs/{id}", put(set_input))
         .route("/strata/mos/objects", get(mos_objects))
         .route("/strata/mos/channels", get(mos_channels))
         .route("/strata/mos/key", get(mos_key))
@@ -153,6 +158,110 @@ async fn changed(State(s): State<Shared>) -> StatusCode {
 /// there (read by the Core, from the machine).
 async fn outputs(State(s): State<Shared>) -> Json<Value> {
     Json(json!({ "channels": crate::dests::channels(&s.config.load()) }))
+}
+
+/// The tracked cameras, each with the source of the Core its picture comes
+/// from (the people the layers pass behind are found in it): the same
+/// choice as on the Tracking page. On air while graphics follow it.
+async fn inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.is_admin())?;
+    let on_air = crate::camwatch::on_air(&s).await;
+    let cfg = s.config.load_full();
+    let l: Vec<Value> = cfg
+        .inputs
+        .iter()
+        .filter(|i| i.kind == InputKind::Tracking)
+        .map(|i| {
+            json!({ "id": i.id, "name": i.name, "source": picture_source(&cfg, &i.image),
+                "kinds": ["video"], "busy": on_air.contains_key(&i.id) })
+        })
+        .collect();
+    Ok(Json(json!({ "inputs": l })))
+}
+
+/// The source of the Core a live input reads ("" : none).
+fn picture_source(cfg: &ServerConfig, input: &str) -> String {
+    cfg.inputs
+        .iter()
+        .find(|i| i.id == input && i.kind == InputKind::Core)
+        .map(|i| i.core_source.clone())
+        .unwrap_or_default()
+}
+
+#[derive(Deserialize)]
+struct InputPut {
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    force: bool,
+}
+
+/// The Core gives a tracked camera the picture of one of its sources (its
+/// live input, made as the Core's sources are), or none.
+async fn set_input(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    Path(id): Path<String>,
+    Json(b): Json<InputPut>,
+) -> ApiResult<StatusCode> {
+    require(me.is_admin())?;
+    let err = |code: StatusCode, e: &str| (code, json!({ "error": e }).to_string());
+    let dir = s.data_dir.clone();
+    let before = tokio::task::spawn_blocking(move || ServerConfig::load(&dir))
+        .await
+        .map_err(internal)?;
+    let mut cfg = before.clone();
+    crate::access::apply_known(&mut cfg);
+    let key = b.source.trim();
+    let image = if key.is_empty() {
+        String::new()
+    } else {
+        cfg.inputs
+            .iter()
+            .find(|i| i.kind == InputKind::Core && i.core_source == key)
+            .map(|i| i.id.clone())
+            .ok_or_else(|| err(StatusCode::NOT_FOUND, "no such source"))?
+    };
+    let cam = cfg
+        .inputs
+        .iter_mut()
+        .find(|i| i.id == id && i.kind == InputKind::Tracking)
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, &format!("no such input: {id}")))?;
+    if cam.image == image {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if !b.force && crate::camwatch::on_air(&s).await.contains_key(&id) {
+        return Err(err(StatusCode::CONFLICT, "on air"));
+    }
+    cam.image = image;
+    // Its picture wired, its live input runs (and the one left, if no longer used, stops).
+    crate::access::apply_known(&mut cfg);
+    commit(&s, &before, cfg).await?;
+    tracing::info!("camera {id}: picture {key:?} (set in the Core by {})", me.username);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Saves the settings changed outside the pages and applies them (in place,
+/// or by a restart), as the pages' own saves do.
+async fn commit(s: &Shared, before: &ServerConfig, mut cfg: ServerConfig) -> ApiResult<ServerConfig> {
+    cfg.normalize();
+    cfg.validate()
+        .map_err(|e| bad(json!({ "error": e }).to_string()))?;
+    let plan = crate::reconfig::plan(before, &cfg);
+    let saved = cfg.clone();
+    let dir = s.data_dir.clone();
+    tokio::task::spawn_blocking(move || saved.save(&dir))
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
+    match plan {
+        crate::reconfig::Plan::Restart => s.restart.notify_one(),
+        crate::reconfig::Plan::InPlace { inputs, channels } => {
+            crate::reconfig::apply(s, &cfg, inputs, &channels)
+        }
+    }
+    s.changed("config");
+    Ok(cfg)
 }
 
 fn w(fr: bool, en: &'static str, fr_text: &'static str) -> &'static str {
@@ -368,22 +477,7 @@ async fn put_settings(
             _ => {}
         }
     }
-    cfg.normalize();
-    cfg.validate()
-        .map_err(|e| bad(json!({ "error": e }).to_string()))?;
-    let plan = crate::reconfig::plan(&before, &cfg);
-    let saved = cfg.clone();
-    tokio::task::spawn_blocking(move || saved.save(&dir))
-        .await
-        .map_err(internal)?
-        .map_err(internal)?;
-    match plan {
-        crate::reconfig::Plan::Restart => s.restart.notify_one(),
-        crate::reconfig::Plan::InPlace { inputs, channels } => {
-            crate::reconfig::apply(&s, &cfg, inputs, &channels)
-        }
-    }
-    s.changed("config");
+    let cfg = commit(&s, &before, cfg).await?;
     tracing::info!("settings changed by {} (in the Core)", me.username);
     Ok(Json(doc(
         &cfg,
