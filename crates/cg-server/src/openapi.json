@@ -3455,7 +3455,7 @@
      "Control surfaces (v1)"
     ],
     "summary": "The channel's tracking on or off",
-    "description": "Off: its graphics fixed to the set stay where the camera was looking. The delay at the mixer does not change. Undone by `undo`, written to the as-run log.",
+    "description": "Off: its graphics fixed to the set stay where their camera was looking (each template follows its own camera). The delay at the mixer does not change. Undone by `undo`, written to the as-run log.",
     "responses": {
      "200": {
       "description": "OK",
@@ -3468,7 +3468,7 @@
       }
      },
      "404": {
-      "description": "No such channel, or camera not allowed on it"
+      "description": "No such channel, or no template of its project follows a camera"
      }
     }
    }
@@ -3517,51 +3517,7 @@
       }
      },
      "404": {
-      "description": "No such channel, or camera not allowed on it"
-     }
-    }
-   }
-  },
-  "/api/v1/{channel}/camera/{camera}": {
-   "parameters": [
-    {
-     "name": "channel",
-     "in": "path",
-     "required": true,
-     "schema": {
-      "type": "string"
-     },
-     "description": "Channel id or name"
-    },
-    {
-     "name": "camera",
-     "in": "path",
-     "required": true,
-     "schema": {
-      "type": "string"
-     },
-     "description": "Camera id or name, among those allowed on the channel"
-    }
-   ],
-   "post": {
-    "tags": [
-     "Control surfaces (v1)"
-    ],
-    "summary": "Another camera for the channel",
-    "description": "Undone by `undo`, written to the as-run log.",
-    "responses": {
-     "200": {
-      "description": "OK",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/V1Done"
-        }
-       }
-      }
-     },
-     "404": {
-      "description": "No such channel, or camera not allowed on it"
+      "description": "No such channel, or no template of its project follows a camera"
      }
     }
    }
@@ -5720,6 +5676,10 @@
        }
       }
      },
+     "camera": {
+      "type": "string",
+      "description": "The tracked camera it follows (a tracking input id): its layers fixed to the set move with it, those behind the people are cut where it sees them. None: no tracking, no cut out."
+     },
      "layers": {
       "type": "array",
       "items": {
@@ -6027,13 +5987,9 @@
        "$ref": "#/components/schemas/PlayoutItem"
       }
      },
-     "camera": {
-      "type": "string",
-      "description": "The camera the operator chose for the channel, among those allowed (none: the one set)."
-     },
      "trackingOff": {
       "type": "boolean",
-      "description": "The channel's tracking cut by the operator: its graphics fixed to the set stay where the camera was looking (the delay at the mixer unchanged)."
+      "description": "The channel's tracking cut by the operator: its graphics fixed to the set stay where their camera was looking (each template follows its own camera, Template.camera; the delay at the mixer unchanged)."
      },
      "cutOff": {
       "type": "boolean",
@@ -6060,17 +6016,12 @@
        "clear",
        "trigger",
        "tracking",
-       "cut",
-       "camera"
+       "cut"
       ]
      },
      "on": {
       "type": "boolean",
       "description": "tracking, cut: the channel's tracking or cut out on (false: cut by the operator; the delay at the mixer unchanged)"
-     },
-     "camera": {
-      "type": "string",
-      "description": "camera: another camera for the channel (input id), among those allowed (ChannelInfo.cameras)"
      },
      "zone": {
       "type": "string"
@@ -6854,10 +6805,50 @@
        },
        "camera": {
         "type": "array",
-        "description": "What goes wrong with the camera its graphics follow: its tracking lost (graphics held where it was last seen), its picture lost, the delay set at the mixer too short, its people cut out otherwise than asked or not at all",
+        "description": "What goes wrong with the cameras its graphics on air follow (none on air: those of its project): their tracking lost (graphics held where it was last seen), its picture lost, the delay set at the mixer too short, its people cut out otherwise than asked or not at all",
         "items": {
          "type": "string",
          "enum": ["tracking", "picture", "delay", "cut"]
+        }
+       }
+      }
+     },
+     "camera": {
+      "type": "object",
+      "description": "When a template of its project follows a tracked camera: the cameras of its graphics on air (several: each its own), the channel's tracking and cut out (`/tracking`, `/cut`), the cameras of its project.",
+      "properties": {
+       "onAir": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          }
+         }
+        }
+       },
+       "tracking": {
+        "type": "boolean"
+       },
+       "cut": {
+        "type": "boolean"
+       },
+       "cameras": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          }
+         }
         }
        }
       }

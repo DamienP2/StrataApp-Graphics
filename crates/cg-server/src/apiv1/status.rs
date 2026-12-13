@@ -132,7 +132,8 @@ pub struct Health {
     pub dropped: u64,
     pub late_max_us: u64,
     pub skipped: u64,
-    /// What goes wrong with the camera its graphics follow (`crate::camwatch`).
+    /// What goes wrong with the cameras its graphics on air follow (none
+    /// on air: those of its project; `crate::camwatch`).
     pub camera: Vec<crate::camwatch::Cause>,
 }
 
@@ -150,43 +151,44 @@ pub struct ChannelStatus {
     /// Actions that can be undone.
     pub undo: usize,
     pub health: Health,
-    /// The tracked camera its graphics follow (none: none).
+    /// Its tracked cameras (none: no template of its project follows one).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<CameraStatus>,
 }
 
-/// The channel's camera, as the Operator drives it.
+/// The channel's cameras, as the Operator drives them.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CameraStatus {
-    pub id: String,
-    pub name: String,
+    /// The cameras its graphics on air follow (each its template's).
+    pub on_air: Vec<Named>,
     /// Its tracking on (off: cut by the operator, the graphics held).
     pub tracking: bool,
     /// Its cut out on (off: cut by the operator).
     pub cut: bool,
-    /// The cameras the operator may choose (the one set first).
+    /// The cameras the templates of its project follow.
     pub cameras: Vec<Named>,
 }
 
-/// The channel's camera, its switches and the cameras allowed.
+/// The channel's cameras and its switches.
 fn camera_status(s: &Shared, ch: &ChannelRt, st: &ChannelState) -> Option<CameraStatus> {
-    let cfg = ch.config.load();
-    let id = cfg.camera_now(st.chosen.as_deref())?;
+    let all = ch.cameras();
+    if all.is_empty() {
+        return None;
+    }
     let inputs = &s.config.load().inputs;
-    let named = |id: &str| Named {
-        id: id.to_string(),
+    let named = |id: &String| Named {
+        id: id.clone(),
         name: inputs
             .iter()
-            .find(|i| i.id == id)
-            .map_or_else(|| id.to_string(), |i| i.name.clone()),
+            .find(|i| &i.id == id)
+            .map_or_else(|| id.clone(), |i| i.name.clone()),
     };
     Some(CameraStatus {
-        name: named(&id).name,
-        id,
+        on_air: ch.cameras_on_air(st).iter().map(named).collect(),
         tracking: !st.tracking_off,
         cut: !st.cut_off,
-        cameras: cfg.allowed_cameras().iter().map(|c| named(c)).collect(),
+        cameras: all.iter().map(named).collect(),
     })
 }
 
@@ -352,7 +354,7 @@ pub fn project_status(
     )
 }
 
-fn health(s: &Shared, channel: &str) -> Health {
+fn health(s: &Shared, channel: &str, st: &ChannelState) -> Health {
     let outputs = s
         .output_status
         .snapshot()
@@ -367,8 +369,15 @@ fn health(s: &Shared, channel: &str) -> Health {
     let c = s.perf.counts(channel);
     let camera = s
         .channel(channel)
-        .and_then(|ch| ch.camera())
-        .and_then(|cam| crate::camwatch::all(s).remove(&cam))
+        .map(|ch| {
+            let on_air = ch.cameras_on_air(st);
+            let cams = if on_air.is_empty() { ch.cameras() } else { on_air };
+            let mut all = crate::camwatch::all(s);
+            let mut out: Vec<_> = cams.iter().filter_map(|c| all.remove(c)).flatten().collect();
+            out.sort();
+            out.dedup();
+            out
+        })
         .unwrap_or_default();
     Health {
         ok: errors.is_empty(),
@@ -422,7 +431,7 @@ pub async fn channel_status(s: &Shared, ch: &ChannelRt, user: Option<&User>) -> 
         zones,
         locks,
         undo: ch.ops.undo.lock().map(|u| u.len()).unwrap_or(0),
-        health: health(s, &id),
+        health: health(s, &id, &st),
         camera: camera_status(s, ch, &st),
         id,
     }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -198,12 +198,6 @@ pub struct ChannelInfo {
     pub slate_style: SlateStyle,
     /// Its HTML5 pages (`/output/<path>`).
     pub html5: Vec<Html5Info>,
-    /// The tracked camera its graphics follow.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub camera: Option<String>,
-    /// The cameras the operator may choose for it (the one set first).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub cameras: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -249,9 +243,6 @@ pub struct ChannelRt {
     pub ops: crate::antenna::ChannelOps,
     /// Its outputs changed: the settings its clock takes at the next tick.
     pub next: std::sync::Mutex<Option<Arc<ChannelConfig>>>,
-    /// The camera the operator chose (`ChannelState::chosen`), read
-    /// without waiting for the state.
-    pub chosen: std::sync::Mutex<Option<String>>,
 }
 
 /// What a channel has on air, kept on disk so a restart (or a crash) puts
@@ -316,18 +307,14 @@ pub fn save_on_air(
 }
 
 impl ChannelRt {
-    /// The tracked camera its graphics follow now: the one the operator
-    /// chose among those allowed, else the one set.
-    pub fn camera(&self) -> Option<String> {
-        let chosen = self.chosen.lock().map(|c| c.clone()).unwrap_or_default();
-        self.config.load().camera_now(chosen.as_deref())
+    /// The tracked cameras the templates of its project follow.
+    pub fn cameras(&self) -> BTreeSet<String> {
+        self.loaded.get().map(|p| crate::cameras::of_project(&p)).unwrap_or_default()
     }
 
-    /// Keeps the camera the operator chose, as the state says.
-    pub fn chose(&self, st: &ChannelState) {
-        if let Ok(mut c) = self.chosen.lock() {
-            c.clone_from(&st.chosen);
-        }
+    /// The tracked cameras its graphics on air follow (taken, held or going out).
+    pub fn cameras_on_air(&self, st: &ChannelState) -> BTreeSet<String> {
+        self.loaded.get().map(|p| crate::cameras::on_air(&p, st)).unwrap_or_default()
     }
 
     pub async fn info(&self) -> ChannelInfo {
@@ -381,8 +368,6 @@ impl ChannelRt {
                     })
                 })
                 .collect(),
-            camera: c.load().camera.clone(),
-            cameras: c.load().allowed_cameras(),
         }
     }
 }
@@ -928,9 +913,9 @@ impl AppState {
         Ok(snapshot)
     }
 
-    /// The channel's camera: its tracking or its cut out cut or back,
-    /// another camera among those allowed (never the delay at the mixer).
-    /// Kept for an undo, written to the as-run log; nothing when it is so.
+    /// The channel's cameras: their tracking or their cut out cut or back on
+    /// air (never the delay at the mixer). Kept for an undo, written to the
+    /// as-run log; nothing when it is so.
     async fn camera_command(
         &self,
         ch: &ChannelRt,
@@ -939,22 +924,18 @@ impl AppState {
         actor: &crate::antenna::Actor,
     ) -> Result<ChannelState, String> {
         let cfg = ch.config.load();
-        let camera = match &cmd {
-            Command::Camera { camera } => {
-                if !cfg.allowed_cameras().contains(camera) {
-                    return Err("this camera is not allowed on this channel".into());
-                }
-                camera.clone()
-            }
-            _ => ch.camera().ok_or("no camera on this channel")?,
-        };
-        let label = self
-            .config
-            .load()
-            .inputs
+        // The cameras of its graphics on air, else those of its project.
+        let all = crate::cameras::of_project(project);
+        if all.is_empty() {
+            return Err("no template of this project follows a camera".into());
+        }
+        let airing = crate::cameras::on_air(project, &*ch.state.read().await);
+        let inputs = &self.config.load().inputs;
+        let label = if airing.is_empty() { &all } else { &airing }
             .iter()
-            .find(|i| i.id == camera)
-            .map_or_else(|| camera.clone(), |i| i.name.clone());
+            .map(|c| inputs.iter().find(|i| &i.id == c).map_or_else(|| c.clone(), |i| i.name.clone()))
+            .collect::<Vec<_>>()
+            .join(", ");
         let detail = match &cmd {
             Command::Tracking { on } | Command::Cut { on } => if *on { "on" } else { "off" }.into(),
             _ => String::new(),
@@ -964,14 +945,10 @@ impl AppState {
             let mut st = ch.state.write().await;
             let before = st.clone();
             st.apply(project, cmd).map_err(|e| e.to_string())?;
-            if (st.chosen.as_deref(), st.tracking_off, st.cut_off)
-                == (before.chosen.as_deref(), before.tracking_off, before.cut_off)
-                || (action == "camera" && before.chosen.is_none() && cfg.camera.as_deref() == Some(&*camera))
-            {
+            if (st.tracking_off, st.cut_off) == (before.tracking_off, before.cut_off) {
                 *st = before;
                 return Ok(st.clone());
             }
-            ch.chose(&st);
             if actor.kind != crate::antenna::ActorKind::Auto {
                 ch.ops.push_undo(crate::antenna::UndoStep {
                     at: now_ms(),
@@ -1112,21 +1089,19 @@ impl AppState {
                     }
                 }
             }
-            // The channel's camera: as it was before this action only
-            // (another action leaves it as it is now).
-            let camera = (st.chosen.clone(), st.tracking_off, st.cut_off);
-            (before.chosen, before.tracking_off, before.cut_off) = match step.action.as_str() {
-                "tracking" => (camera.0, before.tracking_off, camera.2),
-                "cut" => (camera.0, camera.1, before.cut_off),
-                "camera" => (before.chosen, camera.1, camera.2),
+            // The channel's cameras: as they were before this action only
+            // (another action leaves them as they are now).
+            let camera = (st.tracking_off, st.cut_off);
+            (before.tracking_off, before.cut_off) = match step.action.as_str() {
+                "tracking" => (before.tracking_off, camera.1),
+                "cut" => (camera.0, before.cut_off),
                 _ => camera,
             };
-            if matches!(step.action.as_str(), "tracking" | "cut" | "camera") {
+            if matches!(step.action.as_str(), "tracking" | "cut") {
                 before.layers = st.layers.clone();
                 before.played = st.played.clone();
             }
             *st = before;
-            ch.chose(&st);
             if let Some(p) = &project {
                 bind_state(p, &mut st, &self.data.store(), None, None, false);
             }
@@ -1427,7 +1402,6 @@ pub(crate) fn test_state(dir: &std::path::Path, edit: impl FnOnce(&mut crate::co
                 dirty: Default::default(),
                 ops: Default::default(),
                 next: Default::default(),
-                chosen: Default::default(),
             };
             (c.id.clone(), Arc::new(rt))
         })
@@ -1525,19 +1499,17 @@ mod tests {
         assert!(template_change(&old, &old).is_none());
     }
 
-    /// The channel's camera driven by its operators: a state of the
+    /// The channel's cameras driven by its operators: a state of the
     /// channel (its graphics and the cameras' settings untouched), written
-    /// to the as-run log, undone one step at a time; only the cameras
-    /// allowed, only by those who drive the channel.
+    /// to the as-run log, undone one step at a time; only by those who
+    /// drive the channel.
     #[tokio::test]
     async fn the_operator_drives_the_channels_camera() {
         use crate::antenna::{Actor, ActorKind};
         let dir = std::env::temp_dir().join(format!("opcam-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let s = test_state(&dir, |c| {
-            c.channels[0].camera = Some("cam-1".into());
-            c.channels[0].cameras = vec!["cam-2".into(), "cam-1".into()];
-            for (id, name) in [("cam-1", "Caméra 1"), ("cam-2", "Caméra 2"), ("cam-3", "Caméra 3")] {
+            for (id, name) in [("cam-1", "Caméra 1"), ("cam-2", "Caméra 2")] {
                 c.inputs.push(
                     serde_json::from_value(serde_json::json!({"id": id, "name": name, "kind": "tracking", "mixer": 4}))
                         .unwrap(),
@@ -1546,9 +1518,21 @@ mod tests {
         });
         let id = s.channels.keys().next().unwrap().clone();
         let pid = s.summaries().await[0].id.clone();
-        s.load_project(&id, Some(pid)).await.unwrap();
+        let me = Actor { kind: ActorKind::User, id: "u1".into(), name: "Ann".into() };
+        // No template following a camera: nothing to drive.
+        s.load_project(&id, Some(pid.clone())).await.unwrap();
+        assert!(s.command(&id, Command::Tracking { on: false }, &me).await.is_err());
+        // Each template its camera.
+        let mut p = (*s.project(&pid).await.unwrap()).clone();
+        let zone = p.zones[0].id.clone();
+        let first = p.templates.iter().position(|t| t.zone == zone).unwrap();
+        p.templates[first].camera = Some("cam-1".into());
+        let other = (0..p.templates.len()).find(|&i| i != first).unwrap();
+        p.templates[other].camera = Some("cam-2".into());
+        s.save_project(p.clone()).await.unwrap();
+        s.load_project(&id, Some(pid.clone())).await.unwrap();
         let ch = s.channel(&id).unwrap().clone();
-        assert_eq!(ch.info().await.cameras, vec!["cam-1".to_string(), "cam-2".into()]);
+        assert_eq!(ch.cameras().into_iter().collect::<Vec<_>>(), vec!["cam-1".to_string(), "cam-2".into()]);
         let mut events = s.events.subscribe();
         let mut asrun = || {
             let mut out = Vec::new();
@@ -1559,13 +1543,13 @@ mod tests {
             }
             out
         };
-        let me = Actor { kind: ActorKind::User, id: "u1".into(), name: "Ann".into() };
         let entry = |a: &str, l: &str, d: &str| (a.to_string(), l.to_string(), d.to_string());
         let inputs = s.config.load().inputs.clone();
-        let p = s.project(&s.summaries().await[0].id).await.unwrap();
-        let take = Command::take(&p.zones[0].id, &p.templates.iter().find(|t| t.zone == p.zones[0].id).unwrap().id);
+        let take = Command::take(&zone, &p.templates[first].id);
         s.command(&id, take, &me).await.unwrap();
         let layers = ch.state.read().await.layers.clone();
+        // On air: the camera of the graphic on air only.
+        assert_eq!(ch.cameras_on_air(&ch.state.read().await.clone()).into_iter().collect::<Vec<_>>(), vec!["cam-1".to_string()]);
         asrun();
 
         // Its tracking cut: the pose held, its graphics as they are.
@@ -1576,24 +1560,18 @@ mod tests {
         let steps = ch.ops.undo_list().len();
         s.command(&id, Command::Tracking { on: false }, &me).await.unwrap();
         assert_eq!((ch.ops.undo_list().len(), asrun().len()), (steps, 0));
-        // Its cut out cut, another camera: only those allowed.
-        s.command(&id, Command::Cut { on: false }, &me).await.unwrap();
-        assert!(s.command(&id, Command::Camera { camera: "cam-3".into() }, &me).await.is_err());
-        let st = s.command(&id, Command::Camera { camera: "cam-2".into() }, &me).await.unwrap();
-        assert_eq!((st.chosen.as_deref(), st.tracking_off, st.cut_off), (Some("cam-2"), true, true));
-        assert_eq!(ch.camera().as_deref(), Some("cam-2"));
-        assert_eq!(asrun(), vec![entry("cut", "Caméra 1", "off"), entry("camera", "Caméra 2", "")]);
+        // Its cut out cut.
+        let st = s.command(&id, Command::Cut { on: false }, &me).await.unwrap();
+        assert_eq!((st.tracking_off, st.cut_off), (true, true));
+        assert_eq!(asrun(), vec![entry("cut", "Caméra 1", "off")]);
         // Never the cameras' settings (their delay at the mixer).
         assert_eq!(s.config.load().inputs, inputs);
 
-        // A graphic out, then undone: the camera stays as it is now.
-        s.command(&id, Command::TakeOut { zone: Some(p.zones[0].id.clone()), layer: None }, &me).await.unwrap();
+        // A graphic out, then undone: the switches stay as they are now.
+        s.command(&id, Command::TakeOut { zone: Some(zone.clone()), layer: None }, &me).await.unwrap();
         let st = s.undo(&id, &me).await.unwrap();
-        assert_eq!((st.chosen.as_deref(), st.tracking_off, st.cut_off), (Some("cam-2"), true, true));
-        // Undone one at a time: the camera, the cut out, the tracking, the graphic left alone.
-        let st = s.undo(&id, &me).await.unwrap();
-        assert_eq!((st.chosen.as_deref(), st.tracking_off, st.cut_off), (None, true, true));
-        assert_eq!(ch.camera().as_deref(), Some("cam-1"));
+        assert_eq!((st.tracking_off, st.cut_off), (true, true));
+        // Undone one at a time: the cut out, the tracking, the graphic left alone.
         let st = s.undo(&id, &me).await.unwrap();
         assert_eq!((st.tracking_off, st.cut_off), (true, false));
         let st = s.undo(&id, &me).await.unwrap();
@@ -1601,15 +1579,15 @@ mod tests {
         assert_eq!(st.layers.keys().collect::<Vec<_>>(), layers.keys().collect::<Vec<_>>());
         asrun();
 
-        // The camera set, chosen while none is: nothing to do.
-        s.command(&id, Command::Camera { camera: "cam-1".into() }, &me).await.unwrap();
-        assert!(asrun().is_empty());
-        // Another project: the switches back on, the camera chosen kept.
-        s.command(&id, Command::Camera { camera: "cam-2".into() }, &me).await.unwrap();
+        // Another project: the switches back on.
         s.command(&id, Command::Cut { on: false }, &me).await.unwrap();
-        s.load_project(&id, Some(p.id.clone())).await.unwrap();
+        s.load_project(&id, Some(pid.clone())).await.unwrap();
         let st = ch.state.read().await.clone();
-        assert_eq!((st.chosen.as_deref(), st.cut_off), (Some("cam-2"), false));
+        assert!(!st.cut_off);
+        asrun();
+        // Nothing on air: named after the cameras of the project.
+        s.command(&id, Command::Tracking { on: false }, &me).await.unwrap();
+        assert_eq!(asrun(), vec![entry("tracking", "Caméra 1, Caméra 2", "off")]);
 
         // Driven by those who drive the channel: an operator, not a viewer.
         let user = |rights: &str| {

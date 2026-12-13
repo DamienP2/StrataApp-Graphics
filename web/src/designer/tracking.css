@@ -125,3 +125,24 @@
 .tpv-group > svg {
   color: var(--text-3);
 }
+button.tpv-cam {
+  background: none;
+  border: 0;
+  padding: 0 4px;
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+button.tpv-cam:hover {
+  color: var(--text);
+}
+.tpv-row > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tpv-row > .dd-btn.tpv-dd {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 55%;
+}

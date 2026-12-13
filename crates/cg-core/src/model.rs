@@ -721,12 +721,13 @@ pub struct Layer {
     /// Loop): it runs on the layer's age, also once the template holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<Motion>,
-    /// Fixed to the set: follows the camera of the channel (older versions:
-    /// of its template, [`Template::camera`]); top-level layers only.
+    /// Fixed to the set: follows the camera of its template
+    /// ([`Template::camera`]); top-level layers only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<crate::tracking::Track>,
-    /// Behind the people the channel's camera sees: cut where they are,
-    /// fixed to the set or not ([`Layer::is_behind`]); top-level layers only.
+    /// Behind the people its template's camera sees: cut where they are,
+    /// fixed to the set or not ([`Layer::is_behind`]); top-level layers only
+    /// (a template without a camera: as `uncut` says).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
     /// Behind the people while they cannot be found (the camera's picture
@@ -1705,8 +1706,10 @@ pub struct Template {
     /// templates are converted by [`Template::normalize_markers`].
     #[serde(default)]
     pub marker_model: u8,
-    /// The tracking input (an input of kind `tracking`) whose camera its
-    /// anchored layers follow.
+    /// The tracked camera it follows (an input of kind `tracking`): its
+    /// layers fixed to the set move with it, those behind the people are cut
+    /// where it sees them. None: no tracking, no cut out (its layers behind
+    /// the people do as each says, `Layer::uncut`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<String>,
 }

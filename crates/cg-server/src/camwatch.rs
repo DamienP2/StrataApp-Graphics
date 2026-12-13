@@ -1,10 +1,10 @@
-//! What goes wrong with a tracked camera a channel follows (one camera a
-//! channel): its tracking no longer comes (its graphics held where it was
+//! What goes wrong with a tracked camera the templates of a channel's
+//! project follow: its tracking no longer comes (its graphics held where it was
 //! last seen), its picture no longer comes, the delay set at the mixer is
 //! shorter than it needs, its people found otherwise than asked or not at
 //! all (the layers behind them do as each says, `Layer::uncut`).
 //!
-//! Shown with each camera (`GET /api/inputs`, the Cameras page), with each
+//! Shown with each camera (`GET /api/inputs`, the Tracking page), with each
 //! channel's health (control API), and written to the log once per cause
 //! when it starts and when it ends (`watch`).
 
@@ -80,12 +80,10 @@ pub fn causes(n: &Now) -> Vec<Cause> {
     out
 }
 
-/// The cameras the channels follow (their id), as the engine runs them.
+/// The cameras the channels follow (their id): those of the templates of
+/// the projects they play.
 fn followed(s: &AppState) -> BTreeSet<String> {
-    s.channels
-        .values()
-        .filter_map(|c| c.camera())
-        .collect()
+    s.channels.values().flat_map(|c| c.cameras()).collect()
 }
 
 /// What goes wrong with camera `c` now.
@@ -104,7 +102,7 @@ fn now(s: &AppState, c: &InputConfig, inputs: &[crate::inputs::InputStatus]) -> 
     }
 }
 
-/// What goes wrong with each camera a channel follows (switched on).
+/// What goes wrong with each camera the channels follow (switched on).
 pub fn all(s: &AppState) -> BTreeMap<String, Vec<Cause>> {
     let followed = followed(s);
     if followed.is_empty() {
@@ -121,14 +119,12 @@ pub fn all(s: &AppState) -> BTreeMap<String, Vec<Cause>> {
         .collect()
 }
 
-/// The channels following each camera with graphics on air.
+/// The channels with graphics on air following each camera.
 pub async fn on_air(s: &AppState) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for ch in s.channels.values() {
-        let Some(cam) = ch.camera() else {
-            continue;
-        };
-        if !ch.state.read().await.layers.is_empty() {
+        let cams = ch.cameras_on_air(&*ch.state.read().await);
+        for cam in cams {
             out.entry(cam).or_default().push(ch.config.load().id.clone());
         }
     }

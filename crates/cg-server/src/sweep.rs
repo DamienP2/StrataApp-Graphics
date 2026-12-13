@@ -7,8 +7,8 @@
 //! Safety (any of these: stopped, and back to where it was):
 //!
 //! - nothing is driven unless the camera's VISCA control is on;
-//! - not started, and stopped, while a channel whose camera it is has a
-//!   graphic in its layers (taken, on air or going out): [`busy`];
+//! - not started, and stopped, while a channel has a graphic following it
+//!   in its layers (taken, on air or going out): [`busy`];
 //! - not started without tracking (no sample for `Timing::lost`), stopped
 //!   when it stops coming or when it stays put while the head turns
 //!   (`Fail::Froze`);
@@ -160,7 +160,7 @@ pub trait Eyes {
     /// A view of the empty set taken from one of the next pictures: whether
     /// it was kept (not when what it sees is known), Err when none came.
     fn snap(&self, wait: Duration) -> Result<bool, ()>;
-    /// A channel whose camera it is has a graphic ([`busy`]).
+    /// A channel has a graphic following it ([`busy`]).
     fn on_air(&self) -> bool;
 }
 
@@ -375,10 +375,11 @@ pub fn zoom_for(focal: f64, known: &[(u16, f64)]) -> u16 {
     z.round().clamp(0.0, f64::from(ZOOM_TELE)) as u16
 }
 
-/// Which channels are on air for the sweep: a channel whose camera it is
-/// (`camera`), with a graphic in its layers (taken, held or going out).
-pub fn busy<'a>(channels: impl IntoIterator<Item = (Option<&'a str>, usize)>, camera: &str) -> bool {
-    channels.into_iter().any(|(c, layers)| c == Some(camera) && layers > 0)
+/// Which channels are on air for the sweep: one with a graphic following
+/// `camera` in its layers (taken, held or going out; by channel, the
+/// cameras its graphics follow).
+pub fn busy<'a>(channels: impl IntoIterator<Item = &'a std::collections::BTreeSet<String>>, camera: &str) -> bool {
+    channels.into_iter().any(|c| c.contains(camera))
 }
 
 /// Degrees between two directions (pan around the circle).
@@ -667,14 +668,14 @@ struct Live {
     people: Arc<crate::people::People>,
 }
 
-/// Graphics on a channel of `camera` (the rule: [`busy`]).
+/// Graphics following `camera` on a channel (the rule: [`busy`]).
 pub fn on_air(s: &AppState, camera: &str) -> bool {
-    let channels: Vec<(Option<String>, usize)> = s
+    let channels: Vec<_> = s
         .channels
         .values()
-        .map(|c| (c.camera(), c.state.blocking_read().layers.len()))
+        .map(|c| c.cameras_on_air(&c.state.blocking_read()))
         .collect();
-    busy(channels.iter().map(|(c, n)| (c.as_deref(), *n)), camera)
+    busy(&channels, camera)
 }
 
 impl Eyes for Live {
@@ -851,10 +852,11 @@ mod tests {
 
     #[test]
     fn a_camera_on_air_is_not_swept() {
-        let ch = [(Some("cam-1"), 0), (Some("cam-2"), 2), (None, 3)];
-        assert!(!busy(ch, "cam-1"));
-        assert!(busy(ch, "cam-2"));
-        assert!(!busy(ch, "cam-3"));
+        let set = |c: &[&str]| c.iter().map(|x| x.to_string()).collect::<std::collections::BTreeSet<_>>();
+        let ch = [set(&[]), set(&["cam-2", "cam-4"]), set(&[])];
+        assert!(!busy(&ch, "cam-1"));
+        assert!(busy(&ch, "cam-2") && busy(&ch, "cam-4"));
+        assert!(!busy(&ch, "cam-3"));
     }
 
     /// The fake head's position sent as FreeD to a tracking input, as the

@@ -10,14 +10,14 @@ import { areaClip, zoneArea } from '../engine/zones';
 import type { CameraSample, Layer, PlayoutItem, Project, Template } from '../engine/types';
 import type { Live } from '../store';
 import { busItems } from '../engine/buses';
-import { CutOff, FrozenCamera, TemplateCamera, TrackContext } from '../engine/tracking';
+import { CutOff, FrozenCamera, TrackContext, TrackingShown } from '../engine/tracking';
 
 /**
  * Composites every playout layer of a channel into a `width` × `height`
  * picture: the project format closest to that shape (16:9, 9:16…) is used
  * and letterboxed, like the Rust renderer does for SDI / ST 2110.
  */
-export const Program = memo(function Program({ project, live, width, height, maxFps, bus = 0, camera, cutOff = false, frozen = null }: { project: Project; live: Live | undefined; width: number; height: number; /** A monitor: at most this many frames a second (the HTML5 output: every frame). */ maxFps?: number; /** The output shown (0: the antenne). */ bus?: number; /** The channel's tracked camera (its graphics fixed to the set follow it). */ camera?: string; /** The channel without its cut out: the layers behind the people do as each says. */ cutOff?: boolean; /** The channel's tracking cut: the pose its graphics stay at. */ frozen?: CameraSample | null }) {
+export const Program = memo(function Program({ project, live, width, height, maxFps, bus = 0, cutOff = false, frozen = null, tracking = true }: { project: Project; live: Live | undefined; width: number; height: number; /** A monitor: at most this many frames a second (the HTML5 output: every frame). */ maxFps?: number; /** The output shown (0: the antenne). */ bus?: number; /** Without a cut out (by camera): the layers behind the people do as each says. */ cutOff?: boolean | Record<string, boolean>; /** The tracking cut: by camera, the pose its graphics stay at. */ frozen?: Record<string, CameraSample> | null; /** A monitor: without the tracking, each anchored layer where it was placed. */ tracking?: boolean }) {
   const format = formatFor(project, width, height);
   // Templates laid out in that format, computed once per project change.
   const templates = useMemo(() => new Map<string, Template>(project.templates.map((t) => [t.id, inFormat(t, format.id)])), [project, format.id]);
@@ -69,9 +69,9 @@ export const Program = memo(function Program({ project, live, width, height, max
   const stage = useMemo(() => ({ w: format.width, h: format.height }), [format.width, format.height]);
   return (
     <TrackContext.Provider value={stage}>
-    <TemplateCamera.Provider value={camera}>
     <FrozenCamera.Provider value={frozen}>
     <CutOff.Provider value={cutOff}>
+    <TrackingShown.Provider value={tracking}>
     <div
       style={{
         position: 'absolute',
@@ -108,7 +108,7 @@ export const Program = memo(function Program({ project, live, width, height, max
         const laid = (l: { alpha: number; dx: number; dy: number }) => ({ position: 'absolute' as const, inset: 0, ...(l.alpha < 1 ? { opacity: l.alpha } : {}), ...(l.dx || l.dy ? { transform: `translate(${l.dx * 100}%, ${l.dy * 100}%)` } : {}) });
         return (
           // Only what is inside the zone shows on air.
-          <div key={layer} style={{ position: 'absolute', inset: 0, ...areaClip(zoneOf(Number(layer))) }}>
+          <div key={layer} data-cam={t.camera} style={{ position: 'absolute', inset: 0, ...areaClip(zoneOf(Number(layer))) }}>
             {going && goingT && goingAlpha > 0 && (
               <div style={laid(goingLook)}>
                 <LayerTime item={going.item} template={goingT} ageSecs={(going.item.age ?? 0) / fps} since={live?.at ?? now} now={now} maxFps={maxFps} fps={fps} lang={project.language}>
@@ -154,9 +154,9 @@ export const Program = memo(function Program({ project, live, width, height, max
         );
       })}
     </div>
+    </TrackingShown.Provider>
     </CutOff.Provider>
     </FrozenCamera.Provider>
-    </TemplateCamera.Provider>
     </TrackContext.Provider>
   );
 });

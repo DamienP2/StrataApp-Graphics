@@ -437,7 +437,6 @@ impl People {
     pub fn for_project(
         &self,
         p: &cg_core::Project,
-        camera: Option<&str>,
         shown: SystemTime,
     ) -> (BTreeMap<String, Arc<Found>>, BTreeSet<String>) {
         let cams = lock(&self.cams);
@@ -452,8 +451,8 @@ impl People {
             .map_or(0.0, |d| d.as_secs_f64());
         let at = instant_of(shown);
         for t in &p.templates {
-            // The channel's camera, else the one the template chose (older versions).
-            let Some(id) = camera.or(t.camera.as_deref()) else {
+            // Its template's camera (none: no cut out).
+            let Some(id) = t.camera.as_deref() else {
                 continue;
             };
             let cam = cams.get(id);
@@ -2173,14 +2172,20 @@ mod tests {
         l.parent = None;
         l.behind = true;
         t.layers = vec![l];
+        t.camera = Some("am7".into());
         p.templates = vec![t];
         *lock(&people.set) = ["am7".to_string()].into();
-        let (found, lost) = people.for_project(&p, Some("am7"), SystemTime::now());
+        let (found, lost) = people.for_project(&p, SystemTime::now());
         assert!(found.is_empty());
         assert!(lost.contains("am7"));
         // A camera with no picture: nothing to find, nothing lost.
-        let (_, lost) = people.for_project(&p, Some("fr7"), SystemTime::now());
+        p.templates[0].camera = Some("fr7".into());
+        let (_, lost) = people.for_project(&p, SystemTime::now());
         assert!(lost.is_empty());
+        // No camera: nothing asked (its layers behind the people do as each says).
+        p.templates[0].camera = None;
+        let (found, lost) = people.for_project(&p, SystemTime::now());
+        assert!(found.is_empty() && lost.is_empty());
     }
 
     fn stroke(points: &[[f32; 2]], size: f32) -> Stroke {

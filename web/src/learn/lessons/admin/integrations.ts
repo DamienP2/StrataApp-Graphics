@@ -1,5 +1,5 @@
 import type { Lesson } from '../../types';
-import { t } from '../../../i18n';
+import { t, tc } from '../../../i18n';
 import { onPage, shown, withText } from '../../probe';
 
 /** Unsaved changes on the page (its bar « Discard / Apply »). */
@@ -64,37 +64,27 @@ export const lessons: Lesson[] = [
     id: 'admin.integrations.tracking',
     cat: 'admin',
     chapter: 'integrations',
-    title: { fr: 'Caméras', en: 'Cameras' },
+    title: { fr: 'Tracking', en: 'Tracking' },
     setup: { kind: 'page', path: '/tracking' },
     steps: [
       {
-        say: { fr: 'Cliquez + Caméra.', en: 'Click + Camera.' },
-        at: () => shown('.tk2-add') ?? shown('.tk-empty .btn'),
+        say: { fr: 'Caméras : cliquez +.', en: 'Cameras: click +.' },
+        at: () => shown('.trk-page .lib-nav-section .icon-btn') ?? shown('.tk-empty .btn'),
         done: dirty,
       },
       {
-        say: { fr: '1 Image : l’entrée vidéo de la caméra.', en: '1 Picture: the camera’s video input.' },
-        at: () => shown('.tk2-step .dd-btn'),
+        say: { fr: 'Image : l’entrée vidéo de la caméra, et le retard réglé au mélangeur.', en: 'Picture: the camera’s video input, and the delay set at the mixer.' },
+        at: () => shown('.trk-page .set-body .dd-btn'),
         done: 'next',
       },
       {
-        say: { fr: '2 Position : cliquez le système de tracking trouvé sur le réseau (OpenTrackIO ou FreeD). Sinon : Manuel.', en: '2 Position: click the tracking system found on the network (OpenTrackIO or FreeD). Else: Manual.' },
-        at: () => shown('.tk2-found') ?? withText('.tk2-fold', t('Manual')),
+        say: { fr: 'Position : cliquez le système de tracking trouvé sur le réseau (OpenTrackIO ou FreeD). Sinon : Manuel. Pilotage : la tourelle en VISCA.', en: 'Position: click the tracking system found on the network (OpenTrackIO or FreeD). Else: Manual. Head control: the head over VISCA.' },
+        at: () => shown('.tk2-found') ?? withText('.tk2-fold', t('Manual')) ?? withText('.sys-tabs button', t('Position')),
         done: 'next',
       },
       {
-        say: { fr: '3 Découpe : IA, ou Plateau (balayez le plateau vide, à la main ou par la tourelle en VISCA).', en: '3 Cut out: AI, or Plate (sweep the empty set, by hand or by the head over VISCA).' },
-        at: () => shown('.tk2-modes'),
-        done: 'next',
-      },
-      {
-        say: { fr: '4 Canaux : leurs graphismes suivent cette caméra (plein) ; ou elle est autorisée, l’opérateur peut y passer (contour). Les calques fixés au décor sont posés pour une caméra : en changer les décale.', en: '4 Channels: their graphics follow this camera (filled); or it is allowed, the operator may switch to it (outlined). Layers fixed to the set are placed for one camera: another moves them wrong.' },
-        at: () => shown('.tk2-chips'),
-        done: 'next',
-      },
-      {
-        say: { fr: 'Retard au mélangeur : les images de retard réglées sur le mélangeur pour cette caméra (retardez l’audio d’autant, et pareil pour toutes les caméras coupées entre elles). Appliqué tel quel ; « Trop court » si elle a besoin de plus.', en: 'Delay at the mixer: the frames the mixer delays this camera by (delay the sound as much, the same for every camera cut between). Applied as it is; « Too short » when it needs more.' },
-        at: () => shown('.tk2-mixer'),
+        say: { fr: 'Découpe : IA, ou Plateau (balayez le plateau vide, à la main ou par la tourelle en VISCA). Les graphiques qui suivent la caméra se choisissent dans l’éditeur, sur le modèle.', en: 'Cut out: AI, or Plate (sweep the empty set, by hand or by the head over VISCA). Which graphics follow the camera is chosen in the Designer, on the template.' },
+        at: () => shown('.tk2-modes') ?? withText('.sys-tabs button', tc('trkview', 'Cut out')),
         done: 'next',
       },
       {

@@ -99,9 +99,9 @@ export type Layer = LayerKind & {
   span?: { from: number; to: number };
   /** A movement repeated while the layer is on air (Designer › Animations › Loop); runs on the layer's age, also once the template holds. */
   motion?: Motion;
-  /** Fixed to the set: follows the camera of the channel it plays on (or the Designer's preview camera); top-level layers only (a folder carries its layers). */
+  /** Fixed to the set: follows the camera of its template (Template.camera; or the Designer's preview camera); top-level layers only (a folder carries its layers). */
   anchor?: Track;
-  /** Behind the people the channel's camera sees (server outputs), fixed to the set or not; top-level layers only (older versions: `anchor.behind`). */
+  /** Behind the people its template's camera sees (server outputs), fixed to the set or not; top-level layers only (older versions: `anchor.behind`). */
   behind?: boolean;
   /** Behind the people while they cannot be found (picture lost, cut out failing): hidden when missing, or drawn whole in front. */
   uncut?: 'front';
@@ -367,7 +367,7 @@ export interface Template {
   revision?: number;
   /** Marker model (MARKER_MODEL); older templates are converted by the server. */
   markerModel?: number;
-  /** Older versions: the tracking input its anchored layers followed (now the channel's camera, ChannelInfo.camera; moved there by the server). */
+  /** The tracked camera it follows (a tracking input): its layers fixed to the set move with it, those behind the people are cut where it sees them; none: no tracking, no cut out. */
   camera?: string;
   /** The Builder: this is a widget being made (its definition but its layers, which are the template's); never saved as a template. */
   builder?: Omit<WidgetDef, 'layers'>;
@@ -798,8 +798,6 @@ export type WidgetControl = 'start' | 'pause' | 'toggle' | 'reset' | 'restart';
 
 export interface ChannelState {
   layers: Record<string, PlayoutItem>;
-  /** The channel's camera chosen by the operator (among ChannelInfo.cameras); none: the one set (ChannelInfo.camera). */
-  camera?: string;
   /** Tracking cut by the operator: the graphics stay where the camera was looking (same delay). */
   trackingOff?: boolean;
   /** Cut out cut by the operator: the layers behind the people do as each says (Layer.uncut; same delay). */
@@ -821,10 +819,9 @@ export type Command = (
   | ({ action: 'row'; dataset: string; row: number } & Target)
   | ({ action: 'clear' } & Target)
   | { action: 'trigger'; name: string }
-  /** The channel's camera (Operator): its tracking, its cut out on or off, another camera among those allowed. */
+  /** The channel's cameras (Operator): their tracking, their cut out on or off on air. */
   | { action: 'tracking'; on: boolean }
   | { action: 'cut'; on: boolean }
-  | { action: 'camera'; camera: string }
 ) & {
   /** The outputs of the channel it goes to (0: the antenne); none: the antenne, or a playlist's outputs for its take. */
   buses?: number[];
@@ -866,10 +863,6 @@ export interface ChannelInfo {
   slateStyle?: string;
   /** Its HTML5 pages (/output/<path>): the picture each plays and its background. */
   html5?: { path: string; picture: string; background: string }[];
-  /** The tracked camera its graphics follow. */
-  camera?: string;
-  /** The cameras the operator may choose for it (the one set first). */
-  cameras?: string[];
 }
 
 export type Role = 'admin' | 'designer' | 'operator' | 'viewer';

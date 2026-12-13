@@ -70,9 +70,6 @@ fn with_outputs(was: &ChannelConfig, now: &ChannelConfig) -> Option<ChannelConfi
     if !take(&mut c.outputs, &now.outputs) || !take(&mut c.unwired, &now.unwired) {
         return None;
     }
-    // The camera: read at each frame.
-    c.camera = now.camera.clone();
-    c.cameras = now.cameras.clone();
     for (r, n) in c.renditions.iter_mut().zip(&now.renditions) {
         if r.id != n.id || !take(&mut r.outputs, &n.outputs) {
             return None;
@@ -101,7 +98,7 @@ pub fn apply(s: &Shared, cfg: &ServerConfig, inputs: bool, channels: &[String]) 
         tracing::info!(channel = c.name, "outputs applied");
         *ch.next.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
     }
-    // The pages see the channels as they are now (their camera, their HTML5 pages).
+    // The pages see the channels as they are now (their HTML5 pages).
     if !channels.is_empty() {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             let s = s.clone();
@@ -138,22 +135,6 @@ mod tests {
             Plan::InPlace {
                 inputs: false,
                 channels: vec![]
-            }
-        );
-    }
-
-    #[test]
-    fn a_camera_put_on_a_channel_is_made_in_place() {
-        let before = base();
-        let mut after = before.clone();
-        after.channels[0].camera = Some("cam-1".into());
-        // The others its operators may switch to, too.
-        after.channels[0].cameras = vec!["cam-2".into()];
-        assert_eq!(
-            plan(&before, &after),
-            Plan::InPlace {
-                inputs: false,
-                channels: vec!["news".into()]
             }
         );
     }

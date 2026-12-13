@@ -2607,14 +2607,12 @@ async fn channel_preview(
     // Its anchored graphics where the cameras see them, cut by the people they see.
     if let Some(p) = &project {
         let now = std::time::SystemTime::now();
-        let camera = ch.config.load().camera_now(state.chosen.as_deref());
         let frame = ch.config.load().frame_rate.frame_duration();
-        state.cameras = s.tracking.for_project(p, camera.as_deref(), now, frame);
-        (state.people, state.people_lost) = s.people.for_project(p, camera.as_deref(), now);
+        state.cameras = s.tracking.for_project(p, now, frame);
+        (state.people, state.people_lost) = s.people.for_project(p, now);
         if state.cut_off {
-            crate::engine::cut_off(&mut state, camera.as_deref());
+            crate::engine::cut_off(&mut state, p);
         }
-        state.camera = camera;
     }
     let wanted = q.rendition.as_deref().unwrap_or("main");
     let slate = ch
@@ -2931,7 +2929,7 @@ async fn put_system_config(
     crate::access::apply_known(&mut cfg);
     cfg.normalize();
     // A camera just added: the delay at the mixer it would need at first, set.
-    crate::cameras::set_mixer(&mut cfg);
+    crate::cameras::set_mixer(&mut cfg, &crate::cameras::by_project(&*s.library.read().await));
     cfg.validate().map_err(bad)?;
     // The projects on air are not settings (they change at once): kept as
     // they are now, « no project » included.

@@ -24,7 +24,7 @@ import { WidgetRunButtons } from './WidgetRun';
 import { AreaInspector, useGuidesView } from './Guides';
 import { fitLayer, layerText } from '../engine/Scene';
 import { TemplatePublish } from './Collab';
-import { LayerAnchor } from './Tracking';
+import { LayerAnchor, TemplateCameraField } from './Tracking';
 import { layerIcon } from './LayersPanel';
 import { widgetOf } from '../widgets';
 import { Bound, builderHooks, CentreModeContext, FirstSection, Row as KitRow, Section as SpecSection, setPath, SliderNum, Toggle, Warnings, wiredKeys } from '../widgets/kit';
@@ -1493,6 +1493,7 @@ function TemplateInspector({ template }: { template: Template }) {
             {!zones.length && <span className="muted small">{t('No zone yet')}</span>}
           </div>
         </div>
+        <TemplateCameraField template={template} />
       </div>
     </>
   );

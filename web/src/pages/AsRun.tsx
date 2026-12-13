@@ -34,11 +34,11 @@ type Period = 'hour' | 'today' | 'yesterday' | 'week' | 'custom';
 const GROUPS = ['take', 'out', 'update', 'continue', 'auto', 'undo', 'clear', 'trigger', 'row', 'widget', 'camera'] as const;
 type Group = (typeof GROUPS)[number];
 const ALWAYS: Group[] = ['take', 'out', 'update', 'continue', 'auto', 'undo'];
-/** The channel's camera (Operator): its tracking, its cut out, another camera. */
+/** The channel's cameras (Operator): their tracking, their cut out (another camera: older versions). */
 const CAMERA = ['tracking', 'cut', 'camera'];
 const groupOf = (action: string): Group => (action.startsWith('auto-') ? 'auto' : CAMERA.includes(action) ? 'camera' : (GROUPS as readonly string[]).includes(action) ? (action as Group) : 'widget');
 
-/** What was done to the channel's camera: its tracking or its cut out off or back on (another camera: its name alone). */
+/** What was done to the channel's cameras: their tracking or their cut out off or back on (another camera, older versions: its name alone). */
 const cameraDetail = (e: AsRunEntry) =>
   e.action === 'tracking' ? (e.detail === 'off' ? t('Tracking off') : t('Tracking on'))
   : e.action === 'cut' ? (e.detail === 'off' ? t('Cut out off') : t('Cut out on'))

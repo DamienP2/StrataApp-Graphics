@@ -684,7 +684,7 @@ export const Designer = memo(function Designer({ builder: builderId }: { /** The
               topSlot,
             )}
           {!template?.builder && <FormatBar project={project} />}
-          {template && !template.builder && <PreviewCamera />}
+          {template && !template.builder && <PreviewCamera template={template} />}
           {template?.builder && <BuilderStageBar />}
           <div className="spacer" />
           {/* The Widget Builder has its Logic as a space of its own. */}

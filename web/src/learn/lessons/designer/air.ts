@@ -43,9 +43,15 @@ const placeButton = () => {
   const s = setSection();
   return s && !s.classList.contains('open') ? s.querySelector('header') : (s?.querySelector('.tpv-place') ?? null);
 };
+/** The template's camera (its properties, no layer selected). */
+const templateCamera: Lesson['steps'][number] = {
+  say: { fr: 'Modèle (aucun calque choisi) : Caméra. À l’antenne, ses calques suivent cette caméra et sa découpe.', en: 'Template (no layer selected): Camera. On air, its layers follow this camera and its cut out.' },
+  at: () => dd(shown('.tpl-cam')) ?? shown('.tpl-props'),
+  done: () => !!template()?.camera,
+};
 /** A simulated camera, chosen over the stage. */
 const simulated: Lesson['steps'][number] = {
-  say: { fr: 'Au-dessus de l’aperçu : choisissez une caméra « simulée ». Pas besoin de la vraie.', en: 'Above the preview: choose a « simulated » camera. No need for the real one.' },
+  say: { fr: 'Au-dessus de l’aperçu : choisissez « Simulée ». Pas besoin de la vraie.', en: 'Above the preview: choose « Simulated ». No need for the real one.' },
   at: cameraList,
   done: () => !!useTrackPreview.getState().sim,
 };
@@ -160,10 +166,11 @@ export const lessons: Lesson[] = [
     title: { fr: 'Fixé au décor', en: 'Fixed to the set' },
     setup: { kind: 'designer' },
     steps: [
+      templateCamera,
       simulated,
       addRect,
       {
-        say: { fr: 'Décor : Fixé au décor. Sur une chaîne, il suit la caméra du canal. Posez-le avec cette caméra : son nom s’affiche à côté (en orange si le canal en suit une autre).', en: 'Set: Fixed to the set. On air, it follows the channel’s camera. Place it with that camera: its name shows beside (orange when the channel follows another).' },
+        say: { fr: 'Décor : Fixé au décor. À l’antenne, il suit la caméra du modèle (son nom à côté ; en orange s’il a été posé avec une autre).', en: 'Set: Fixed to the set. On air, it follows the template’s camera (its name beside; orange when placed with another).' },
         before: reveal(() => setSection()),
         at: () => setRow('Fixed to the set'),
         done: () => selected().some((l) => !!l.anchor),
@@ -184,7 +191,7 @@ export const lessons: Lesson[] = [
     steps: [
       addRect,
       {
-        say: { fr: 'Décor : Derrière les personnes. Le calque passe derrière les gens filmés par la caméra du canal (Caméras › Découpe), fixé au décor ou non.', en: 'Set: Behind the people. The layer goes behind the people the channel’s camera films (Cameras › Cut out), fixed to the set or not.' },
+        say: { fr: 'Décor : Derrière les personnes. Le calque passe derrière les gens filmés par la caméra du modèle (Tracking › Découpe), fixé au décor ou non.', en: 'Set: Behind the people. The layer goes behind the people the template’s camera films (Tracking › Cut out), fixed to the set or not.' },
         before: reveal(() => setRow('Behind the people')),
         at: () => setRow('Behind the people'),
         done: () => layers().some(isBehind),

@@ -325,12 +325,16 @@ pub struct InputStatus {
     /// ahead of their time, its people found), shown only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mixer_need: Option<u32>,
-    /// A tracked camera a channel follows: what goes wrong (`crate::camwatch`).
+    /// A tracked camera the channels follow: what goes wrong (`crate::camwatch`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub alerts: Vec<crate::camwatch::Cause>,
-    /// A tracked camera: the channels following it with graphics on air.
+    /// A tracked camera: the channels with graphics on air following it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on_air: Vec<String>,
+    /// A tracked camera: the projects whose templates follow it (published
+    /// or drafts; signed in only).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
     /// A FreeD camera: its zoom as the lens counts it (the calibration).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_zoom: Option<u32>,
@@ -652,6 +656,17 @@ pub async fn list(
     status.extend(s.tracking.status());
     let mut alerts = crate::camwatch::all(&s);
     let on_air = crate::camwatch::on_air(&s).await;
+    // The projects whose templates follow each camera (by name).
+    let mut used: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    if me.is_some() {
+        for p in s.library.read().await.list() {
+            let cams: std::collections::BTreeSet<&String> =
+                p.templates.iter().chain(&p.drafts).filter_map(|t| t.camera.as_ref()).collect();
+            for c in cams {
+                used.entry(c.clone()).or_default().push(p.name.clone());
+            }
+        }
+    }
     for st in &mut status {
         st.people = s.people.status(&st.id);
         // Needed at the mixer: for the graphics drawn ahead, for its people found.
@@ -670,20 +685,23 @@ pub async fn list(
                 name: c.name.clone(),
                 kind: c.kind,
                 image: if c.kind == InputKind::Tracking { c.image.clone() } else { String::new() },
-                status: status
-                    .iter()
-                    .find(|x| x.id == c.id)
-                    .cloned()
-                    .unwrap_or_else(|| InputStatus {
-                        id: c.id.clone(),
-                        on_air: on_air.get(&c.id).cloned().unwrap_or_default(),
-                        message: if c.enabled {
-                            "Not started (save the settings)".into()
-                        } else {
-                            "Off".into()
-                        },
-                        ..Default::default()
-                    }),
+                status: InputStatus {
+                    used_by: used.get(&c.id).cloned().unwrap_or_default(),
+                    ..status
+                        .iter()
+                        .find(|x| x.id == c.id)
+                        .cloned()
+                        .unwrap_or_else(|| InputStatus {
+                            id: c.id.clone(),
+                            on_air: on_air.get(&c.id).cloned().unwrap_or_default(),
+                            message: if c.enabled {
+                                "Not started (save the settings)".into()
+                            } else {
+                                "Off".into()
+                            },
+                            ..Default::default()
+                        })
+                },
             })
             .collect(),
     ))

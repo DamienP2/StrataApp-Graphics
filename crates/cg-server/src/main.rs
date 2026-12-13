@@ -195,12 +195,12 @@ pub async fn serve(
         let listener = bind_retry(args.bind).await?;
         let bind = listener.local_addr()?;
         let mut library = library::Library::load(&data_dir)?;
-        // The cameras templates chose in older versions: on their channels.
+        // The cameras of the channels of 0.1.29: on the templates they play.
         if let Err(e) = cameras::migrate(&mut config, &mut library, &data_dir) {
-            tracing::warn!("cameras of the templates not moved to the channels: {e}");
+            tracing::warn!("cameras of the channels not put on their templates: {e}");
         }
         // The delays at the mixer of older settings: set to what was applied.
-        if cameras::set_mixer(&mut config) {
+        if cameras::set_mixer(&mut config, &cameras::by_project(&library)) {
             if let Err(e) = config.save(&data_dir) {
                 tracing::warn!("delays at the mixer not saved: {e}");
             }
@@ -215,7 +215,6 @@ pub async fn serve(
                 c.id.clone(),
                 Arc::new(ChannelRt {
                     config: arc_swap::ArcSwap::from_pointee(c.clone()),
-                    chosen: std::sync::Mutex::new(on_air.chosen.clone()),
                     state: RwLock::new(on_air),
                     loaded: state::Loaded::new(pid.as_deref().and_then(|id| library.get(id))),
                     project_id: RwLock::new(pid),

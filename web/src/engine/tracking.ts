@@ -182,21 +182,28 @@ export interface TrackStage {
 export const TrackContext = createContext<TrackStage | null>(null);
 /** The tracking input the template drawn follows. */
 export const TemplateCamera = createContext<string | undefined>(undefined);
-/** The channel's tracking cut by the operator: the pose its graphics stay at (none: the camera's, as it moves). */
-export const FrozenCamera = createContext<CameraSample | null>(null);
-/** The channel without its cut out (cut by the operator, or its picture lost): the layers behind the people do as each says (Layer.uncut). */
-export const CutOff = createContext(false);
+/** The channel's tracking cut by the operator: by camera, the pose its graphics stay at (none: the camera's, as it moves). */
+export const FrozenCamera = createContext<Record<string, CameraSample> | null>(null);
+/**
+ * Without a cut out (cut by the operator, or the picture lost): the layers
+ * behind the people do as each says (Layer.uncut). On air, by camera (a
+ * template without a camera has no cut out).
+ */
+export const CutOff = createContext<boolean | Record<string, boolean>>(false);
+/** A monitor showing the graphics without the tracking: each anchored layer stays where it was placed. */
+export const TrackingShown = createContext(true);
 
 /** Where the camera of the template drawn looks when this frame is shown (re-renders the caller on each frame); none: not anchored or no camera. */
 export function useTrackedCamera(layer: Layer): { cam: CameraSample; w: number; h: number } | null {
   const stage = useContext(TrackContext);
   const id = useContext(TemplateCamera);
   const frozen = useContext(FrozenCamera);
+  const shownTrk = useContext(TrackingShown);
   const anchored = !!layer.anchor && !layer.parent && !!id && !!stage;
-  const now = useFrameNow(anchored && !stage?.sim && !frozen);
+  const now = useFrameNow(anchored && shownTrk && !stage?.sim && !frozen?.[id!]);
   const offset = useApp((s) => s.serverOffset);
   if (!anchored) return null;
-  const cam = stage!.sim ?? frozen ?? cameraAt(useCameras.getState().history[id!], now + offset - lagOf(id!));
+  const cam = stage!.sim ?? frozen?.[id!] ?? (!shownTrk ? (layer.anchor as unknown as CameraSample) : undefined) ?? cameraAt(useCameras.getState().history[id!], now + offset - lagOf(id!));
   return cam ? { cam, w: stage!.w, h: stage!.h } : null;
 }
 
@@ -241,3 +248,4 @@ export function floorPoint(cam: CameraSample, w: number, h: number, x: number, y
 
 /** A top-level layer passes behind the people: said so, or fixed to the set behind them (older versions) (mirror of cg_core::Layer::is_behind). */
 export const isBehind = (l: Layer) => !l.parent && (!!l.behind || !!l.anchor?.behind);
+

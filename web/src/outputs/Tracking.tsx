@@ -1,29 +1,30 @@
-import { Ban, Box, Brush, ChevronDown, ChevronRight, Crosshair, Eraser, Move3d, Plus, RotateCcw, ScanLine, Sparkles, Square, Trash2, User, VideoOff, X } from 'lucide-react';
+import { AlertTriangle, Ban, Box, Brush, ChevronDown, ChevronRight, Crosshair, Eraser, Move3d, Plus, RotateCcw, ScanLine, Sparkles, Square, Trash2, User, Users, Video, VideoOff, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api, useApp } from '../store';
+import { api } from '../store';
 import { t, tc, tn } from '../i18n';
 import { Dropdown } from '../ui/Dropdown';
 import { confirmDialog } from '../ui/dialogs';
 import { NumberField } from '../ui/fields';
 import { anchorFrom, follow, useCameras } from '../engine/tracking';
-import { useLiveFrame } from '../engine/liveInputs';
 import { num } from '../perf/format';
 import { CUT_DEFAULTS, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type CamAlert, type Cut, type FoundTracker, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Stroke, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
 import { OnSwitch } from './OnSwitch';
 import { inputState, useInputStatus, type Tone } from './Inputs';
 import { parseRoute } from '../router';
+import { NavItem, NavSection, PageHead, SidePage, SubTabs } from '../pages/SidePage';
+import { Field } from '../settings/ui';
 import './tracking.css';
 
 /*
- * Cameras: the tracked cameras on the left; the chosen one in the middle
- * (its picture, its cut out, the graphics over it); on the right, what it
- * takes, in order: its picture, its position (a tracking system heard on
- * the network), how its people are cut out, the channels whose graphics
- * follow it (one camera a channel, the others its operators may switch to). Saved with the rest of the settings
- * (the save bar); the cut out is tried at once (the saved one back when
- * the camera is left). What changes the antenne (picture, method, delays,
- * on/off, channels) is confirmed while a channel of the camera has
- * graphics on air.
+ * Tracking: the tracked cameras in the list on the left (as the other main
+ * pages); the chosen one on the right: its state and alerts under its name,
+ * its picture (its cut out, the graphics over it), and its settings: its
+ * picture, its position (a tracking system heard on the network, the head
+ * driven over VISCA), how its people are cut out, the delay set at the
+ * mixer. Which camera a graphic follows is the template's (Designer), not
+ * set here. Saved with the rest of the settings (the save bar); the cut out
+ * is tried at once (the saved one back when the camera is left). What
+ * changes the antenne is confirmed while a graphic of the camera is on air.
  */
 
 type Edit = (fn: (x: InputConfig) => void) => void;
@@ -35,21 +36,6 @@ async function guarded(channels: string[] | undefined, fn: () => void, line?: st
     if (!(await confirmDialog({ title, message: channels?.length ? line : undefined, confirm: t('Change') }))) return;
   }
   fn();
-}
-
-/** A channel's graphics on air now (those of a channel following no camera too). */
-const airingNow = (id: string, airing: Set<string>) => airing.has(id) || Object.keys(useApp.getState().live[id]?.state.layers ?? {}).length > 0;
-
-/** Camera `id` off channel `ch`: the next one allowed follows (none: no camera). */
-function dropCamera(ch: ServerConfig['channels'][number], id: string) {
-  const rest = (ch.cameras ?? []).filter((x) => x !== id && x !== ch.camera);
-  if (ch.camera === id) {
-    const next = rest.shift();
-    if (next) ch.camera = next;
-    else delete ch.camera;
-  }
-  if (rest.length) ch.cameras = rest;
-  else delete ch.cameras;
 }
 
 /** What goes wrong, as shown (the delay too short: with what it needs). */
@@ -120,6 +106,13 @@ function lightsOf(i: InputConfig, cfg: ServerConfig, saved: ServerConfig, status
 
 const cutLabel = (m: Mode) => (m === 'ai' ? tc('cut', 'AI') : m === 'plate' ? tc('cut', 'Plate') : t('No cut out'));
 
+/** A camera in the list: on, failing, off. */
+function navStatus(i: InputConfig, l: Lights, info?: InputInfo): 'ok' | 'warn' | 'off' {
+  if (i.enabled === false) return 'off';
+  if (l.image === 'warn' || l.position === 'warn' || l.cut === 'warn' || info?.alerts?.length) return 'warn';
+  return l.position === 'ok' ? 'ok' : 'off';
+}
+
 export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: ServerConfig; edit: (fn: (c: ServerConfig) => void) => void }) {
   const cams = (cfg.inputs ?? []).filter((i) => i.kind === 'tracking');
   // Opened on a camera (/tracking/<id>, an alert of the Operator): that one.
@@ -146,40 +139,38 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
     edit((c) => void (c.inputs ??= []).push({ id, name, kind: 'tracking', url: '', port: TRACK_PORTS.opentrackio, multicast: true, source: 1, delay: 0, coreSource: '', width: 1920, height: 1080, fps: 25, buffer: 2 }));
     setSel(id);
   };
-  const remove = (id: string) =>
-    guarded(status.find((x) => x.id === id)?.onAir, () => {
+  const remove = async (id: string) => {
+    const info = status.find((x) => x.id === id);
+    // Templates still follow it (they would follow a missing camera): said.
+    const used = info?.usedBy ?? [];
+    if (used.length && !(await confirmDialog({ title: t('Templates follow this camera. Remove it?'), message: used.join(', '), confirm: t('Remove'), danger: true }))) return;
+    await guarded(info?.onAir, () => {
       const at = cams.findIndex((c) => c.id === id);
-      edit((c) => {
-        c.inputs = (c.inputs ?? []).filter((i) => i.id !== id);
-        // Its channels follow it no more.
-        for (const ch of c.channels) dropCamera(ch, id);
-      });
+      edit((c) => void (c.inputs = (c.inputs ?? []).filter((i) => i.id !== id)));
       setSel(cams[at + 1]?.id ?? cams[at - 1]?.id ?? null);
     });
-  // The channels with graphics on air (those following a camera).
-  const airing = new Set(status.flatMap((x) => x.onAir ?? []));
+  };
+
+  const nav = (
+    <>
+      <NavSection
+        actions={
+          <button type="button" className="icon-btn ghost" title={t('Camera')} aria-label={t('Camera')} onClick={add}>
+            <Plus size={14} />
+          </button>
+        }
+      >
+        {t('Cameras')}
+      </NavSection>
+      {cams.map((i) => {
+        const info = status.find((x) => x.id === i.id);
+        return <NavItem key={i.id} on={i.id === current?.id} icon={<Video size={15} />} label={i.name || i.id} status={navStatus(i, lightsOf(i, cfg, saved, status), info)} onClick={() => setSel(i.id)} />;
+      })}
+    </>
+  );
 
   return (
-    <div className="tk2-page">
-      <aside className="tk2-list">
-        {cams.map((i) => {
-          const l = lightsOf(i, cfg, saved, status);
-          return (
-            <button key={i.id} type="button" className={`tk2-cam ${i.id === current?.id ? 'on' : ''} ${i.enabled === false ? 'off' : ''}`} onClick={() => setSel(i.id)}>
-              <Thumb input={i.image} />
-              <span className="tk2-cam-name">{i.name || i.id}</span>
-              <span className="tk2-lights">
-                <Light tone={l.image} label={t('Picture')} />
-                <Light tone={l.position} label={t('Position')} />
-                <Light tone={l.cut} label={cutLabel(modeOf(cutOf(i)))} />
-              </span>
-            </button>
-          );
-        })}
-        <button type="button" className="tk2-add" onClick={add}>
-          <Plus size={14} /> {t('Camera')}
-        </button>
-      </aside>
+    <SidePage nav={nav} className="trk-page">
       {current ? (
         <Camera
           key={current.id}
@@ -189,13 +180,11 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
           savedCut={cutOf((saved.inputs ?? []).find((x) => x.id === current.id) ?? current)}
           savedInput={(saved.inputs ?? []).find((x) => x.id === current.id)}
           edit={(fn) => editInput(current.id, fn)}
-          editAll={edit}
-          remove={() => remove(current.id)}
+          remove={() => void remove(current.id)}
           pictures={(cfg.inputs ?? []).filter((x) => x.kind === 'core').map((x) => ({ id: x.id, name: x.name || x.id }))}
           found={found}
           others={cams.filter((c) => c.id !== current.id)}
           channels={cfg.channels}
-          airing={airing}
         />
       ) : (
         <div className="vs-empty tk-empty">
@@ -205,7 +194,7 @@ export function TrackingMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: S
           </button>
         </div>
       )}
-    </div>
+    </SidePage>
   );
 }
 
@@ -218,12 +207,6 @@ function Light({ tone, label }: { tone: Tone; label: string }) {
   );
 }
 
-/** A camera's picture, small (the video input it takes). */
-function Thumb({ input }: { input?: string }) {
-  const { url } = useLiveFrame(input ?? '', 'tile');
-  return <span className="tk2-thumb">{input && url ? <img src={url} alt="" draggable={false} /> : <VideoOff size={16} />}</span>;
-}
-
 type View = 'image' | 'cut' | 'result' | 'plate';
 
 /** The brush or the eraser, and its width (a fraction of the picture's). */
@@ -232,6 +215,8 @@ interface Tool {
   size: number;
 }
 
+type Part = 'image' | 'position' | 'cut';
+
 function Camera({
   input: i,
   info,
@@ -239,13 +224,11 @@ function Camera({
   savedCut,
   savedInput,
   edit,
-  editAll,
   remove,
   pictures,
   found,
   others,
   channels,
-  airing,
 }: {
   input: InputConfig;
   info?: InputInfo;
@@ -253,15 +236,14 @@ function Camera({
   savedCut: Cut;
   savedInput?: InputConfig;
   edit: Edit;
-  editAll: (fn: (c: ServerConfig) => void) => void;
   remove: () => void;
   pictures: { id: string; name: string }[];
   found: FoundTracker[] | null;
   others: InputConfig[];
   channels: ServerConfig['channels'];
-  airing: Set<string>;
 }) {
   const [view, setView] = useState<View>('result');
+  const [part, setPart] = useState<Part>('image');
   // A change the antenne sees: confirmed while on air.
   const onAir = info?.onAir;
   const guard = (fn: (x: InputConfig) => void) => void guarded(onAir, () => edit(fn));
@@ -321,144 +303,120 @@ function Camera({
   const need = info?.mixerNeed ?? 0;
   const mixer = i.mixer ?? info?.mixerDelay;
   const short = mixer != null && need > mixer;
-  return (
-    <>
-      <main className="tk2-center">
-        <header className="tk2-head">
-          <OnSwitch on={i.enabled !== false} onChange={(v) => guard((x) => void (v ? delete x.enabled : (x.enabled = false)))} />
-          <input className="tk-name" value={i.name} spellCheck={false} aria-label={t('Name')} onChange={(e) => edit((x) => void (x.name = e.target.value))} />
-          <span className="spacer" />
-          <div className="segmented tk-views">
-            {views.map(([v, label]) => (
-              <button key={v} className={shown === v ? 'on' : ''} onClick={() => setView(v)}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <button className="icon-btn ghost" title={t('Remove the camera')} onClick={remove}>
-            <Trash2 size={15} />
-          </button>
-        </header>
-        <div className={`tk-screen tk2-screen ${chosen ? 'tk-paint' : ''}`}>
-          {i.image ? (
-            <PeopleImage id={i.id} view={shown} />
-          ) : (
-            <span className="tk-none">
-              <VideoOff size={22} />
-            </span>
-          )}
-          {chosen && i.image && <Paint id={i.id} strokes={cut.strokes} shown={shown !== 'image'} tool={tool} add={(st) => setCut({ strokes: [...cut.strokes, st] })} />}
-        </div>
-        <footer className="tk2-foot">
-          <label className="tk2-mixer">
-            <span>{t('Delay at the mixer')}</span>
-            <Dropdown
-              value={mixer == null ? '' : String(mixer)}
-              title={t('Delay at the mixer')}
-              options={[...(mixer == null ? [{ value: '', label: '—' }] : []), ...[...new Set([...MIXER, ...(mixer == null ? [] : [mixer])])].sort((a, b) => a - b).map((d) => ({ value: String(d), label: tn(d, '{n} frame', '{n} frames') }))]}
-              onChange={(v) => v !== '' && guard((x) => void (x.mixer = Number(v)))}
-            />
-          </label>
-          {short && (
-            <span className="tk2-light warn" title={t('Delay at the mixer')}>
-              <i />
-              {t('Too short')} · ≥ {need}
-            </span>
-          )}
-          {(info?.alerts ?? [])
-            .filter((a): a is Exclude<CamAlert, 'delay'> => a !== 'delay')
-            .map((a) => (
-              <span key={a} className="tk2-light warn">
-                <i />
-                {ALERTS[a]()}
-              </span>
-            ))}
-          <span className="spacer" />
-          <Movement id={i.id} live={lights.position === 'ok'} hz={hz} />
-        </footer>
-      </main>
-      <aside className="tk2-steps">
-        <Step n={1} title={t('Picture')} tone={lights.image}>
-          <Dropdown
-            value={i.image ?? ''}
-            title={t('Picture')}
-            options={[
-              { value: '', label: tc('picture', 'None') },
-              ...pictures.map((p) => ({ value: p.id, label: p.name })),
-              ...(i.image && !pictures.some((p) => p.id === i.image) ? [{ value: i.image, label: t('(missing: {source})', { source: i.image }) }] : []),
-            ]}
-            onChange={(v) => guard((x) => void (v ? (x.image = v) : delete x.image))}
-          />
-        </Step>
-        <Step n={2} title={t('Position')} tone={lights.position} aside={hz ? `${hz} Hz` : undefined}>
-          <Position input={i} info={info} edit={edit} guard={guard} found={found} others={others} />
-        </Step>
-        <Step n={3} title={tc('trkview', 'Cut out')}>
-          <CutStep input={i} saved={savedInput} edit={edit} cut={cut} setCut={setCut} setMethod={(m) => void guarded(onAir, () => setCut({ method: m }))} info={info} tool={tool} setTool={setTool} />
-        </Step>
-        <Step n={4} title={t('Channels')}>
-          <div className="tk2-chips">
-            {channels.map((c) => {
-              // Its camera, or one its operators may switch it to.
-              const main = c.camera === i.id;
-              const also = !main && !!c.cameras?.includes(i.id);
-              const other = !main && c.camera ? (others.find((o) => o.id === c.camera)?.name ?? c.camera) : undefined;
-              const next = main ? c.cameras?.find((x) => x !== i.id) : undefined;
-              const nextName = next ? (others.find((o) => o.id === next)?.name ?? next) : undefined;
-              // What the antenne sees changes: its camera put or taken off, or the one its operator chose.
-              const live = useApp.getState().live[c.id]?.state.camera;
-              const changes = !c.camera || main || (also && live === i.id);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`tk2-chip ${main ? 'on' : also ? 'also' : ''} ${other && !also ? 'used' : ''}`}
-                  aria-pressed={main || also}
-                  title={other}
-                  onClick={() =>
-                    void guarded(
-                      changes && airingNow(c.id, airing) ? [c.id] : undefined,
-                      () =>
-                        editAll((cfg) => {
-                          const ch = cfg.channels.find((x) => x.id === c.id);
-                          if (!ch) return;
-                          if (main || also) dropCamera(ch, i.id);
-                          else if (!ch.camera) ch.camera = i.id;
-                          else ch.cameras = [...(ch.cameras ?? []), i.id];
-                        }),
-                      // Another camera follows: its layers fixed to the set were placed with this one.
-                      nextName ? t('Layers fixed to the set were placed with {camera}.', { camera: i.name || i.id }) : undefined,
-                    )
-                  }
-                >
-                  {c.name}
-                  {other && !also && <small>{other}</small>}
-                </button>
-              );
-            })}
-          </div>
-        </Step>
-      </aside>
-    </>
-  );
-}
+  const mixerTone: Tone = mixer == null ? 'idle' : short ? 'warn' : 'ok';
+  const mode = modeOf(cut);
+  // On air now: the channels whose graphics follow it.
+  const airing = (onAir ?? []).map((id) => channels.find((c) => c.id === id)?.name ?? id);
+  const alerts = [
+    ...(info?.alerts ?? []).filter((a): a is Exclude<CamAlert, 'delay'> => a !== 'delay').map((a) => ALERTS[a]()),
+    ...(short ? [t('Delay {set} < {need}', { set: mixer, need })] : []),
+  ];
 
-function Step({ n, title, tone, aside, children }: { n: number; title: string; tone?: Tone; aside?: string; children: React.ReactNode }) {
-  return (
-    <section className="tk2-step">
-      <h3>
-        <span className="tk2-n">{n}</span>
-        {title}
+  const picture = (
+    <div className="trk-pic">
+      <div className="trk-pic-head">
+        <div className="segmented tk-views">
+          {views.map(([v, label]) => (
+            <button key={v} className={shown === v ? 'on' : ''} onClick={() => setView(v)}>
+              {label}
+            </button>
+          ))}
+        </div>
         <span className="spacer" />
-        {(tone || aside) && (
-          <span className={`tk2-light ${tone ?? 'idle'}`}>
-            <i />
-            {aside}
+        <Movement id={i.id} live={lights.position === 'ok'} hz={hz} />
+      </div>
+      <div className={`tk-screen tk2-screen ${chosen ? 'tk-paint' : ''}`}>
+        {i.image ? (
+          <PeopleImage id={i.id} view={shown} />
+        ) : (
+          <span className="tk-none">
+            <VideoOff size={22} />
           </span>
         )}
-      </h3>
-      {children}
-    </section>
+        {chosen && i.image && <Paint id={i.id} strokes={cut.strokes} shown={shown !== 'image'} tool={tool} add={(st) => setCut({ strokes: [...cut.strokes, st] })} />}
+      </div>
+    </div>
+  );
+
+  const imagePart = (
+    <Dropdown
+      value={i.image ?? ''}
+      title={t('Picture')}
+      options={[
+        { value: '', label: tc('picture', 'None') },
+        ...pictures.map((p) => ({ value: p.id, label: p.name })),
+        ...(i.image && !pictures.some((p) => p.id === i.image) ? [{ value: i.image, label: t('(missing: {source})', { source: i.image }) }] : []),
+      ]}
+      onChange={(v) => guard((x) => void (v ? (x.image = v) : delete x.image))}
+    />
+  );
+  const mixerPart = (
+    <div className="trk-mixer">
+      <Dropdown
+        value={mixer == null ? '' : String(mixer)}
+        title={t('Delay at the mixer')}
+        options={[...(mixer == null ? [{ value: '', label: '—' }] : []), ...[...new Set([...MIXER, ...(mixer == null ? [] : [mixer])])].sort((a, b) => a - b).map((d) => ({ value: String(d), label: tn(d, '{n} frame', '{n} frames') }))]}
+        onChange={(v) => v !== '' && guard((x) => void (x.mixer = Number(v)))}
+      />
+      {need > 0 && <Light tone={short ? 'warn' : 'ok'} label={`≥ ${tn(need, '{n} frame', '{n} frames')}`} />}
+    </div>
+  );
+  const positionPart = <Position input={i} info={info} edit={edit} guard={guard} found={found} others={others} />;
+  const cutPart = <CutStep input={i} saved={savedInput} edit={edit} cut={cut} setCut={setCut} setMethod={(m) => void guarded(onAir, () => setCut({ method: m }))} info={info} tool={tool} setTool={setTool} />;
+
+  const worst = (...tones: Tone[]): Tone => (tones.includes('warn') ? 'warn' : tones.includes('ok') ? 'ok' : 'idle');
+  const parts: { id: Part; icon: React.ReactNode; label: string; tone: Tone; body: React.ReactNode }[] = [
+    {
+      id: 'image',
+      icon: <Video size={15} />,
+      label: t('Picture'),
+      tone: worst(lights.image, mixerTone),
+      body: (
+        <>
+          <Field label={t('Input')}>{imagePart}</Field>
+          <Field label={t('Delay at the mixer')}>{mixerPart}</Field>
+        </>
+      ),
+    },
+    { id: 'position', icon: <Crosshair size={15} />, label: t('Position'), tone: lights.position, body: positionPart },
+    { id: 'cut', icon: <Users size={15} />, label: tc('trkview', 'Cut out'), tone: mode === 'none' ? 'idle' : lights.cut, body: cutPart },
+  ];
+  const open = parts.find((p) => p.id === part) ?? parts[0];
+  // What it takes, in a line: its picture, its tracking system, its cut out, its delay at the mixer.
+  const tracker = found?.find((f) => listens(i, f));
+  const summary = [
+    pictures.find((p) => p.id === i.image)?.name ?? tc('picture', 'None'),
+    tracker ? (tracker.name ?? tracker.address) : PROTOCOLS[protocolOf(i)],
+    mode === 'none' ? t('No cut out') : cutLabel(mode),
+    ...(mixer != null ? [tn(mixer, '{n} frame', '{n} frames')] : []),
+  ];
+
+  return (
+    <>
+      <PageHead
+        title={<input className="trk-name" value={i.name} spellCheck={false} aria-label={t('Name')} onChange={(e) => edit((x) => void (x.name = e.target.value))} />}
+        sub={summary.join(' · ')}
+      >
+        {alerts.map((a) => (
+          <span key={a} className="trk-alert">
+            <AlertTriangle size={13} />
+            {a}
+          </span>
+        ))}
+        {airing.length > 0 && <span className="trk-air">{`${t('On air')} · ${airing.join(', ')}`}</span>}
+        <OnSwitch on={i.enabled !== false} onChange={(v) => guard((x) => void (v ? delete x.enabled : (x.enabled = false)))} />
+        <button className="icon-btn ghost" title={t('Remove the camera')} onClick={remove}>
+          <Trash2 size={15} />
+        </button>
+      </PageHead>
+      <SubTabs value={open.id} onChange={setPart} items={parts.map((p) => ({ id: p.id, icon: p.icon, label: p.label, status: p.tone === 'warn' ? 'warn' : p.tone === 'ok' ? 'ok' : undefined }))} />
+      <div className="trk-split">
+        {picture}
+        <section className="set-card trk-one">
+          <div className="set-body">{open.body}</div>
+        </section>
+      </div>
+    </>
   );
 }
 

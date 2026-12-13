@@ -185,10 +185,10 @@ fn a_scaled_picture_is_the_same_kept() {
 /// camera sees it, kept or not, and on the other side when it pans.
 #[test]
 fn an_anchored_layer_follows_the_camera() {
-    // The channel's camera (the template picks none).
+    // The template's camera.
     let t: cg_core::Template = serde_json::from_value(serde_json::json!({
         "id": "tag", "name": "Tag", "duration": 10.0, "zone": "", "fields": [],
-        "markers": [],
+        "markers": [], "camera": "fr7",
         "layers": [{
             "id": "box", "name": "Box", "type": "rect",
             "anchor": {"pan": 0.0, "tilt": 0.0, "focal": 35.0, "sensor": 35.6},
@@ -215,7 +215,6 @@ fn an_anchored_layer_follows_the_camera() {
             ..Default::default()
         };
         s.cameras.insert("fr7".into(), cam);
-        s.camera = Some("fr7".into());
         frames.push((s, ms));
         ms += 20.0;
     }
@@ -317,13 +316,13 @@ fn a_layer_behind_the_people_is_cut_where_they_are() {
 }
 
 /// Behind the people without being fixed to the set, and without any
-/// tracking: the channel's camera and its people are enough (the layer
+/// tracking: the template's camera and its people are enough (the layer
 /// stays where it is drawn, cut where they are).
 #[test]
 fn a_layer_on_the_screen_goes_behind_the_people_without_tracking() {
     let t: cg_core::Template = serde_json::from_value(serde_json::json!({
         "id": "band", "name": "Band", "duration": 10.0, "zone": "", "fields": [],
-        "markers": [],
+        "markers": [], "camera": "am7",
         "layers": [{
             "id": "panel", "name": "Panel", "type": "rect", "behind": true,
             "props": {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0, "fill": [0.2, 0.4, 0.9, 1.0]}
@@ -338,8 +337,7 @@ fn a_layer_on_the_screen_goes_behind_the_people_without_tracking() {
     for _ in 0..12 {
         st.tick(1.0);
     }
-    // The channel's camera: no sample of where it looks, only its people (the left half).
-    st.camera = Some("am7".into());
+    // The template's camera: no sample of where it looks, only its people (the left half).
     let (w, h) = (32u32, 18u32);
     let data: Vec<u8> = (0..w * h).map(|i| if i % w < w / 2 { 255 } else { 0 }).collect();
     let mut frames = Vec::new();
@@ -379,7 +377,7 @@ fn a_layer_on_the_screen_goes_behind_the_people_without_tracking() {
 fn a_layer_behind_the_people_does_as_it_says_when_they_are_lost() {
     let t: cg_core::Template = serde_json::from_value(serde_json::json!({
         "id": "band", "name": "Band", "duration": 10.0, "zone": "", "fields": [],
-        "markers": [],
+        "markers": [], "camera": "am7",
         "layers": [{
             "id": "panel", "name": "Panel", "type": "rect", "behind": true,
             "props": {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0, "fill": [0.2, 0.4, 0.9, 1.0]}
@@ -394,7 +392,6 @@ fn a_layer_behind_the_people_does_as_it_says_when_they_are_lost() {
     for _ in 0..12 {
         st.tick(1.0);
     }
-    st.camera = Some("am7".into());
     let (w, h) = (32u32, 18u32);
     let data: Vec<u8> = (0..w * h).map(|i| if i % w < w / 2 { 255 } else { 0 }).collect();
     // Found, lost, found again.
@@ -425,4 +422,10 @@ fn a_layer_behind_the_people_does_as_it_says_when_they_are_lost() {
     assert_eq!(alpha(&front, &frames[2].0, 40), 255, "lost: whole in front");
     // Not lost, no people sent (no picture for this camera): whole, as before.
     assert_eq!(alpha(&p, &st, 40), 255);
+    // A template without a camera has no cut out: hidden, or in front, as it says.
+    let mut none = (*p).clone();
+    none.templates.last_mut().unwrap().camera = None;
+    assert_eq!(alpha(&none, &frames[0].0, OUT.width - 40), 0, "no camera: hidden");
+    none.templates.last_mut().unwrap().layers[0].uncut = cg_core::Uncut::Front;
+    assert_eq!(alpha(&none, &frames[0].0, 40), 255, "no camera: whole in front");
 }

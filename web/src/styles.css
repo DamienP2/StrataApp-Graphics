@@ -6319,6 +6319,16 @@ body.resizing-y .opl-page:has(.splitter.opx-pv:active) .splitter.opx-pv {
   color: var(--text-3);
   flex: none;
 }
+/* Graphics of other cameras on air too: said in orange (the border stays neutral). */
+.opc-one.opc-more {
+  color: var(--warn);
+  padding: 0 7px;
+}
+/* The camera of the graphic about to go (nothing of it on air): muted. */
+.opc-one.idle {
+  color: var(--text-2);
+  background: transparent;
+}
 .opc-ico.ok {
   color: var(--pvw);
 }
@@ -6375,9 +6385,108 @@ body.resizing-y .opl-page:has(.splitter.opx-pv:active) .splitter.opx-pv {
 .opc-alert {
   color: var(--warn);
   cursor: pointer;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.opc-alert > svg {
+  flex: none;
+}
+.opc-bar {
+  overflow: hidden;
 }
 .opc-alert:disabled {
   cursor: default;
+}
+/* Under the monitors: control keys (icon and LED on top, the name under), neutral borders. */
+.opc-keys {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  overflow: hidden;
+}
+.opc-key {
+  height: 48px;
+  min-width: 96px;
+  max-width: 180px;
+  flex: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 7px 10px;
+  border: 1px solid var(--op-4);
+  border-radius: 6px;
+  background: var(--op-3);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.opc-key:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+.opc-key:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.opc-key.off,
+.opc-key.dim,
+.opc-key.idle {
+  background: none;
+  color: var(--text-3);
+}
+.opc-key-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+}
+.opc-key-top .opc-dot {
+  margin-left: auto;
+}
+.opc-keys > .opc-cam {
+  height: 48px;
+}
+/* Shows the camera in this monitor or not: the operator's own view, not the antenne. */
+.opc-show {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--op-4);
+  border-radius: 6px;
+  background: none;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  flex: none;
+}
+.opc-show.on {
+  color: var(--text);
+}
+.opc-show:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.opc-key-more {
+  font-style: normal;
+  color: var(--warn);
+}
+.opc-key-label {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .opc-scene {
   position: absolute;

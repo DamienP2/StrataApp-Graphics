@@ -418,7 +418,9 @@ const LayerNode = memo(function LayerNode({ layer, childrenOf, frame, data, hold
   const framed = useContext(FramedContext);
   const logics = useContext(LogicContext);
   // Behind the people, the channel without its cut out: hidden, or drawn whole in front (Layer.uncut).
-  const cutOff = useContext(CutOff);
+  const cutCtx = useContext(CutOff);
+  const camId = useContext(TemplateCamera);
+  const cutOff = typeof cutCtx === 'boolean' ? cutCtx : !camId || !!cutCtx[camId];
   const behind = isBehind(layer);
   const motion = useContext(ValueMotionContext);
   const moving = motion?.layers.get(layer.id);

@@ -1000,23 +1000,22 @@ impl Renderer {
                     lang: &project.language,
                     item_index: $i,
                     item_key: *a.key.get_or_init(|| item_key(a.item)),
-                    camera: state
+                    // Its template's camera; without one, nobody cut out
+                    // (the layers behind the people do as each says).
+                    camera: t
                         .camera
                         .as_ref()
-                        .or(t.camera.as_ref())
                         .and_then(|c| state.cameras.get(c))
                         .map(|c| (*c, dw as f64, dh as f64)),
-                    people: state
+                    people: t
                         .camera
                         .as_ref()
-                        .or(t.camera.as_ref())
                         .and_then(|c| state.people.get(c))
                         .map(|p| &**p),
-                    people_lost: state
+                    people_lost: t
                         .camera
                         .as_ref()
-                        .or(t.camera.as_ref())
-                        .is_some_and(|c| state.people_lost.contains(c)),
+                        .is_none_or(|c| state.people_lost.contains(c)),
                 }
             }};
         }

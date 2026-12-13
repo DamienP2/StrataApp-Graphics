@@ -232,6 +232,8 @@ export interface InputInfo {
   alerts?: CamAlert[];
   /** A tracked camera: the channels following it with graphics on air. */
   onAir?: string[];
+  /** A tracked camera: the projects whose templates follow it. */
+  usedBy?: string[];
   /** A FreeD camera: its zoom as the lens counts it. */
   rawZoom?: number;
   /** A tracked camera with a picture: the people found in it. */
@@ -299,10 +301,6 @@ export interface ChannelConfig {
   renderAhead?: number;
   /** Destinations wired to no format: kept, not started. */
   unwired?: OutputsConfig;
-  /** The tracked camera its graphics follow (one a channel). */
-  camera?: string;
-  /** The other tracked cameras the operator may switch it to. */
-  cameras?: string[];
 }
 
 /** What a running audio output tells (`/api/audio/status`). */

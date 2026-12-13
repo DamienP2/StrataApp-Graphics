@@ -12,7 +12,7 @@
 //! One thread listens on each port a tracking input (an input of kind
 //! `tracking`) uses, and passes each packet to the cameras it is for (by
 //! protocol, source or camera number, and address when set). While the
-//! Cameras page looks for tracking systems, the default ports are listened
+//! Tracking page looks for tracking systems, the default ports are listened
 //! on too (and the first OpenTrackIO groups joined): what is heard there is
 //! listed (`Tracking::discover`). A camera's samples are kept for two seconds, stamped on a steady clock
 //! locked to their arrivals (the network delivers them unevenly). A frame
@@ -139,7 +139,7 @@ struct Inner {
     shown: tokio::sync::watch::Sender<Shown>,
     /// The tracking systems heard: their protocol, address, port and number.
     heard: Mutex<HashMap<(Protocol, Ipv4Addr, u16, u8), Heard>>,
-    /// Looked for until then (the Cameras page is open).
+    /// Looked for until then (the Tracking page is open).
     discover_until: Mutex<Option<Instant>>,
     /// The network card of the Tracking role (multicast joined on it).
     iface: Mutex<Option<Ipv4Addr>>,
@@ -803,14 +803,12 @@ impl Tracking {
         s
     }
 
-    /// The cameras a channel's graphics follow, for a frame shown at
-    /// `shown` (its frames `frame` long): the channel's (`camera`), else the
-    /// ones the templates of older versions chose (`Template::camera`).
-    /// One no longer received, or not yet again: where it was last seen.
+    /// The cameras a channel's graphics follow (each template its own,
+    /// `Template::camera`), for a frame shown at `shown` (its frames `frame`
+    /// long). One no longer received, or not yet again: where it was last seen.
     pub fn for_project(
         &self,
         p: &cg_core::Project,
-        camera: Option<&str>,
         shown: SystemTime,
         frame: Duration,
     ) -> BTreeMap<String, CameraSample> {
@@ -821,11 +819,7 @@ impl Tracking {
         let running = lock(&self.inner.running);
         let frozen = lock(&self.inner.frozen);
         let mut out = BTreeMap::new();
-        let ids: Vec<&str> = match camera {
-            Some(c) => vec![c],
-            None => p.templates.iter().filter_map(|t| t.camera.as_deref()).collect(),
-        };
-        for id in ids {
+        for id in p.templates.iter().filter_map(|t| t.camera.as_deref()) {
             if out.contains_key(id) {
                 continue;
             }
@@ -1707,14 +1701,15 @@ mod tests {
 
     #[test]
     fn graphics_stay_where_a_camera_was_last_seen() {
-        let p = cg_core::sample::demo_project();
+        let mut p = cg_core::sample::demo_project();
+        p.templates[0].camera = Some("fr7".into());
         let frame = Duration::from_millis(20);
         let t = Tracking::default();
         let mut c = input(free_port(), 0);
         c.delay = 0;
         t.apply(std::slice::from_ref(&c), None);
         give(&t, "fr7", &[10.0, 12.0]);
-        let shown = |t: &Tracking| t.for_project(&p, Some("fr7"), SystemTime::now(), frame).get("fr7").map(|s| s.pan);
+        let shown = |t: &Tracking| t.for_project(&p, SystemTime::now(), frame).get("fr7").map(|s| s.pan);
         let seen = shown(&t).unwrap();
         // Where it is now (on from its last sample for the time the test took).
         assert!((seen - 12.0).abs() < 0.5, "{seen}");

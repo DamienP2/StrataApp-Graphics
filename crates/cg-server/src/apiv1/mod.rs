@@ -534,10 +534,6 @@ pub enum Action {
     Cut {
         on: Option<bool>,
     },
-    /// Another camera for the channel (id or name), among those allowed.
-    Camera {
-        camera: String,
-    },
 }
 
 /// What comes with the path: a body, a query, OSC arguments.
@@ -570,7 +566,7 @@ pub struct Opts {
 }
 
 pub const ACTIONS: &str =
-    "take, next, cue, continue, out, clear, update, value, undo, trigger, widget, row, tracking, cut, camera";
+    "take, next, cue, continue, out, clear, update, value, undo, trigger, widget, row, tracking, cut";
 
 /// `on`, `off`, or the other way (none, `toggle`).
 fn switch(word: Option<String>, verb: &str) -> Result<Option<bool>, String> {
@@ -729,9 +725,6 @@ pub fn parse_action(segs: &[String], extra: Extra) -> Result<(Action, Opts), Str
             },
             "cut" | "cutout" => Action::Cut {
                 on: switch(rest.pop_front(), "cut")?,
-            },
-            "camera" | "cam" => Action::Camera {
-                camera: need("camera")?,
             },
             other => return Err(format!("unknown action `{other}`: {ACTIONS}")),
         };
@@ -975,28 +968,6 @@ pub async fn run(
             };
             send(s, channel, Command::Cut { on }, actor).await?;
             Ok(format!("cut {}", if on { "on" } else { "off" }))
-        }
-        Action::Camera { camera } => {
-            let inputs = &s.config.load().inputs;
-            let id = ch
-                .config
-                .load()
-                .allowed_cameras()
-                .into_iter()
-                .find(|c| {
-                    c == &camera
-                        || inputs
-                            .iter()
-                            .any(|i| &i.id == c && i.name.eq_ignore_ascii_case(camera.trim()))
-                })
-                .ok_or_else(|| {
-                    (
-                        StatusCode::NOT_FOUND,
-                        format!("no camera `{camera}` allowed on this channel"),
-                    )
-                })?;
-            send(s, channel, Command::Camera { camera: id.clone() }, actor).await?;
-            Ok(format!("camera {camera}"))
         }
         Action::Trigger { name } => {
             let cmd = Command::Trigger { name: name.clone() };
@@ -1466,8 +1437,8 @@ mod tests {
         s.iter().map(|w| w.to_string()).collect()
     }
 
-    /// The channel's camera from a control surface: its tracking and its
-    /// cut out on, off or the other way, another camera.
+    /// The channel's cameras from a control surface: their tracking and their
+    /// cut out on, off or the other way (no camera chosen: each template its own).
     #[test]
     fn the_channels_camera_from_a_surface() {
         let act = |w: &[&str]| parse_action(&words(w), Extra::default()).map(|(a, _)| a);
@@ -1476,8 +1447,7 @@ mod tests {
         assert_eq!(act(&["cut", "on"]), Ok(Action::Cut { on: Some(true) }));
         assert_eq!(act(&["cut", "toggle"]), Ok(Action::Cut { on: None }));
         assert!(act(&["cut", "maybe"]).is_err());
-        assert_eq!(act(&["camera", "Caméra 2"]), Ok(Action::Camera { camera: "Caméra 2".into() }));
-        assert!(act(&["camera"]).is_err());
+        assert!(act(&["camera", "Caméra 2"]).is_err());
     }
 
     fn demo() -> Project {
