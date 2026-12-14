@@ -2,12 +2,13 @@ import type { Lesson, Step } from '../../types';
 import { t } from '../../../i18n';
 import { onPage, railItem, shown, withText } from '../../probe';
 
-/** Unsaved changes on the page (its bar « Discard / Apply »). */
-const dirty = () => !!shown('.save-bar.show');
-const discardStep: Step = {
-  say: { fr: 'Abandonner : rien n’est changé.', en: 'Discard: nothing changes.' },
-  at: '.save-bar.show .btn:not(.primary)',
-  done: () => !dirty(),
+/** The add menu closed (a choice made). */
+const picked = () => !shown('.oc-add-menu');
+/** Changes apply at once: what was added is removed with the bin. */
+const removeStep: Step = {
+  say: { fr: 'Appliqué aussitôt. Pour l’enlever : la corbeille.', en: 'Applied at once. To remove it: the bin.' },
+  at: () => shown('.oc-inspector .oc-ins-head .icon-btn') ?? shown('.oc-inspector'),
+  done: 'next',
 };
 /** The « + » of the first format: what it sends to. */
 const plusStep: Step = {
@@ -40,7 +41,7 @@ export const lessons: Lesson[] = [
         at: '.oc-inspector',
         done: 'next',
       },
-      discardStep,
+      removeStep,
     ],
   },
   {
@@ -54,14 +55,14 @@ export const lessons: Lesson[] = [
       {
         say: { fr: 'Cliquez NDI.', en: 'Click NDI.' },
         at: () => choice('NDI'),
-        done: dirty,
+        done: picked,
       },
       {
         say: { fr: 'Son nom : la source que voient les logiciels NDI du réseau.', en: 'Its name: the source NDI software sees on the network.' },
         at: '.oc-inspector .set-field input',
         done: 'next',
       },
-      discardStep,
+      removeStep,
     ],
   },
   {
@@ -75,7 +76,7 @@ export const lessons: Lesson[] = [
       {
         say: { fr: 'Cliquez Flux.', en: 'Click Stream.' },
         at: () => choice(t('Stream')),
-        done: dirty,
+        done: picked,
       },
       {
         say: { fr: 'Protocole : cliquez RTMP.', en: 'Protocol: click RTMP.' },
@@ -87,7 +88,7 @@ export const lessons: Lesson[] = [
         at: '.oc-inspector input[spellcheck="false"]',
         done: 'next',
       },
-      discardStep,
+      removeStep,
     ],
   },
   {
@@ -101,14 +102,14 @@ export const lessons: Lesson[] = [
       {
         say: { fr: 'Cliquez HTML5.', en: 'Click HTML5.' },
         at: () => choice('HTML5'),
-        done: dirty,
+        done: picked,
       },
       {
         say: { fr: 'Son adresse : une page transparente, pour OBS, vMix ou un navigateur.', en: 'Its address: a transparent page, for OBS, vMix or a browser.' },
         at: '.oc-inspector .oc-path, .oc-inspector .oc-link',
         done: 'next',
       },
-      discardStep,
+      removeStep,
     ],
   },
   {
@@ -124,7 +125,7 @@ export const lessons: Lesson[] = [
         done: { click: '.sys-tabrow > .btn' },
       },
       {
-        say: { fr: 'Une carte trouvée : Adopter, puis Enregistrer et appliquer.', en: 'A card found: Adopt, then Save & apply.' },
+        say: { fr: 'Une carte trouvée : Adopter.', en: 'A card found: Adopt.' },
         at: '.fio-found, .fio-card, .fio-empty',
         done: 'next',
       },
@@ -158,11 +159,10 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: 'Cliquez + Flux.', en: 'Click + Flow.' },
+        say: { fr: '+ Flux en ajoute un.', en: '+ Flow adds one.' },
         at: '.sys-tabrow > .btn',
-        done: dirty,
+        done: 'next',
       },
-      discardStep,
     ],
   },
   {
@@ -178,14 +178,9 @@ export const lessons: Lesson[] = [
         done: () => !!shown('.dd-list'),
       },
       {
-        say: { fr: 'i : entrelacé (1080i 50). p : progressif. Échap : fermer.', en: 'i: interlaced (1080i 50). p: progressive. Esc: close.' },
+        say: { fr: 'i : entrelacé (1080i 50). p : progressif. Un choix s’applique aussitôt. Échap : fermer.', en: 'i: interlaced (1080i 50). p: progressive. A choice applies at once. Esc: close.' },
         at: '.dd-list',
         done: () => !shown('.dd-list'),
-      },
-      {
-        say: { fr: 'Changé ? Abandonner : rien n’est changé.', en: 'Changed? Discard: nothing changes.' },
-        at: '.save-bar.show .btn:not(.primary)',
-        done: () => !dirty(),
       },
     ],
   },

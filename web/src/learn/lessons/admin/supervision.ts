@@ -2,8 +2,6 @@ import type { Lesson } from '../../types';
 import { t } from '../../../i18n';
 import { onPage, railItem, shown, withText } from '../../probe';
 
-/** Unsaved changes on the page (its bar « Discard / Save »). */
-const dirty = () => !!shown('.save-bar.show');
 /** A tab of the page, by its exact label; open or not. */
 const tab = (label: string) => [...document.querySelectorAll<HTMLElement>('.sys-tabs [role=tab]')].find((b) => b.querySelector('span')?.textContent?.trim() === label && b.getClientRects().length);
 const tabOn = (label: string) => tab(label)?.getAttribute('aria-selected') === 'true';
@@ -135,11 +133,6 @@ export const lessons: Lesson[] = [
         say: { fr: 'Référence d’horloge : PTP ou genlock DeckLink cale l’image.', en: 'Clock reference: PTP or DeckLink genlock locks the picture.' },
         at: () => card(t('Clock reference')),
         done: 'next',
-      },
-      {
-        say: { fr: 'Changé ? Abandonner : rien n’est changé.', en: 'Changed? Discard: nothing changes.' },
-        at: '.save-bar.show .btn:not(.primary)',
-        done: () => !dirty(),
       },
     ],
   },

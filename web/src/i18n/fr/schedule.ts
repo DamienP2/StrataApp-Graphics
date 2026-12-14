@@ -10,6 +10,7 @@ export const schedule: Record<string, string> = {
   'waiting for its project': 'attend son projet',
   'off': 'désactivée',
   'Turn off': 'Désactiver',
+  'Turn off?': 'Désactiver ?',
   'Turn on': 'Activer',
   'Schedule a take': 'Programmer une prise',
   'Schedule · {name}': 'Programmer · {name}',

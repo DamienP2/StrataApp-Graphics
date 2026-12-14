@@ -2,8 +2,6 @@ import type { Lesson } from '../../types';
 import { t, tc } from '../../../i18n';
 import { onPage, shown, withText } from '../../probe';
 
-/** Unsaved changes on the page (its bar « Discard / Apply »). */
-const dirty = () => !!shown('.save-bar.show');
 
 /** admin › integrations. */
 export const lessons: Lesson[] = [
@@ -68,9 +66,9 @@ export const lessons: Lesson[] = [
     setup: { kind: 'page', path: '/cameras' },
     steps: [
       {
-        say: { fr: 'Caméras : cliquez +.', en: 'Cameras: click +.' },
-        at: () => shown('.cam-list-head .icon-btn') ?? shown('.cam-empty .btn'),
-        done: dirty,
+        say: { fr: 'Cliquez une caméra, ou + pour en ajouter une.', en: 'Click a camera, or + to add one.' },
+        at: () => shown('.cam-list') ?? shown('.cam-empty .btn'),
+        done: () => !!shown('.cam-inspector'),
       },
       {
         say: { fr: 'Image : la source de la caméra, son type et, pour une tourelle, le pilotage VISCA (joystick, zoom, position de repos).', en: 'Picture: the camera’s source, its type and, for a head, VISCA control (joystick, zoom, home position).' },
@@ -86,11 +84,6 @@ export const lessons: Lesson[] = [
         say: { fr: 'Masque : comment la caméra découpe les personnes (pour tous les projets), son plateau vide et ce qui passe devant les graphiques.', en: 'Mask: how the camera cuts the people out (for every project), its empty set and what passes in front of the graphics.' },
         at: () => withText('.cam-main .oc-tabs button', tc('mask', 'Mask')),
         done: 'next',
-      },
-      {
-        say: { fr: 'Abandonner : rien n’est changé.', en: 'Discard: nothing changes.' },
-        at: '.save-bar.show .btn:not(.primary)',
-        done: () => !dirty(),
       },
     ],
   },

@@ -2,9 +2,6 @@ import type { Lesson } from '../../types';
 import { t } from '../../../i18n';
 import { shown, withText } from '../../probe';
 
-/** Unsaved changes on the page (its bar « Discard / Save »). */
-const dirty = () => !!shown('.save-bar.show');
-const discard = '.save-bar.show .btn:not(.primary)';
 /** A settings card, by its title. */
 const card = (title: string) => withText('.set-card', title);
 const sso = () => card(t('Sign-in through the company directory (SSO)'));
@@ -96,11 +93,6 @@ export const lessons: Lesson[] = [
         at: '.sec-groups',
         done: 'next',
       },
-      {
-        say: { fr: 'Abandonner : rien n’est changé.', en: 'Discard: nothing changes.' },
-        at: discard,
-        done: () => !dirty(),
-      },
     ],
   },
   {
@@ -153,11 +145,6 @@ export const lessons: Lesson[] = [
         say: { fr: 'HTTP : renvoyé vers HTTPS, ou laissé ouvert.', en: 'HTTP: sent to HTTPS, or left open.' },
         at: () => https()?.querySelectorAll('.segmented')[1],
         done: 'next',
-      },
-      {
-        say: { fr: 'Abandonner : rien n’est changé.', en: 'Discard: nothing changes.' },
-        at: discard,
-        done: () => !dirty(),
       },
     ],
   },

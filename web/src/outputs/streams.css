@@ -858,10 +858,6 @@
 .oc-remove-ch {
   align-self: flex-start;
 }
-/* The save bar above the tabs. */
-.vs-page:has(> .oc-main > .oc-tabs) .save-bar.show {
-  bottom: 52px;
-}
 .tk-procinfo.tk-model {
   color: var(--text-3);
 }

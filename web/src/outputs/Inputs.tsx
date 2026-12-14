@@ -11,8 +11,8 @@ import { OnSwitch } from './OnSwitch';
 
 /*
  * The INPUTS mode of the Video streams page: sources of Strata Core shown by
- * the Video widget. Saved with the rest of the settings (the save bar of the
- * page); the server restarts only the inputs that changed.
+ * the Video widget. Saved and applied as soon as changed; the server
+ * restarts only the inputs that changed.
  */
 
 const COLOR = KIND_COLOR.input;

@@ -24,10 +24,9 @@ import './cameras.css';
  * its head driven over VISCA (a joystick held, the zoom, home). Tracking: what
  * sends where it looks (a system heard on the network), and what comes now.
  * Mask: how its people are cut out (the camera's, for every project), its
- * empty set. Saved with the rest of the settings (the save bar); what is
- * chosen in Mask is tried at once (the saved one back when the camera is
- * left). What changes the antenne is confirmed while a graphic of the
- * camera is on air. Which camera a template uses is its own
+ * empty set. Saved and applied as soon as changed; what is chosen in Mask is
+ * also tried on the camera at once. What changes the antenne is confirmed
+ * while a graphic of the camera is on air. Which camera a template uses is its own
  * (Designer › template › Caméra).
  */
 
@@ -407,7 +406,7 @@ function Camera({
             <div className="grow">
               <input className="cam-name" value={i.name} spellCheck={false} aria-label={t('Name')} onChange={(e) => edit((x) => void (x.name = e.target.value))} />
             </div>
-            <OnSwitch on={i.enabled !== false} onChange={(v) => guard((x) => void (v ? delete x.enabled : (x.enabled = false)))} />
+            <OnSwitch on={i.enabled !== false} offTitle={onAir?.length ? t('Graphics on air. Change anyway?') : undefined} onChange={(v) => (v ? guard : edit)((x) => void (v ? delete x.enabled : (x.enabled = false)))} />
             <button type="button" className="icon-btn ghost" title={t('Remove the camera')} aria-label={t('Remove the camera')} onClick={remove}>
               <Trash2 size={15} />
             </button>

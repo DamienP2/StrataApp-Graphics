@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ArrowRightToLine, Check, ChevronRight, Copy, ExternalLink, Frame, ImageOff, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RadioTower, RefreshCw, Save, Trash2, Globe, MonitorPlay } from 'lucide-react';
+import { ArrowLeftRight, ArrowRightToLine, Check, ChevronRight, Copy, ExternalLink, Frame, ImageOff, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RadioTower, RefreshCw, Trash2, Globe, MonitorPlay } from 'lucide-react';
 import { NumberField } from '../ui/fields';
 import { Dropdown } from '../ui/Dropdown';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -237,8 +237,6 @@ const LAYOUT_KEY = 'pulse.outputsLayout';
 type Layout = Record<string, Record<string, { x: number; y: number }>>;
 export type Mode = 'outputs' | 'inputs' | 'cameras';
 
-/** The config without its inputs (what restarts the outputs). */
-const withoutInputs = (c: ServerConfig) => JSON.stringify({ ...c, inputs: undefined });
 
 const readLayout = (): Layout => {
   try {
@@ -261,7 +259,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   // Narrow screens: the inspector is a drawer over the graph.
   const [panel, setPanel] = useState(false);
   const [layout, setLayout] = useState<Layout>(readLayout);
-  const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [wire, setWire] = useState<{ from: string; moving?: string; x: number; y: number } | null>(null);
   // The add menu of the canvas: where it opens (in the window), what it offers, where the new node goes (on the plane).
@@ -337,10 +334,17 @@ export function Outputs({ mode }: { mode: Mode }) {
     });
   const widthOf = (id: string) => widths[id] ?? (id.startsWith('pic:') ? FORMAT_W : NODE_W);
 
+  // What is shown and edited (cfg), what the server has (info.config), what was sent last.
+  const cfgRef = useRef(cfg);
+  cfgRef.current = cfg;
+  const sentKey = useRef('');
   const load = async () => {
     const i = await api<SystemInfo>('GET', '/api/system');
     setInfo(i);
-    setCfg(structuredClone(i.config));
+    // Edits made since the last save are kept.
+    const cur = cfgRef.current;
+    if (!cur || JSON.stringify(cur) === sentKey.current || !sentKey.current) setCfg(structuredClone(i.config));
+    sentKey.current = '';
   };
   useEffect(() => {
     load().catch((e) => toast(String(e), 'error'));
@@ -365,13 +369,64 @@ export function Outputs({ mode }: { mode: Mode }) {
   const editing = useRef(false);
   const appliedAt = useRef(0);
   useChanged('config', () => {
-    if (Date.now() - appliedAt.current < 5000) return; // our own Apply
-    if (editing.current) toast(t('Another user changed the outputs. Discard your changes to see theirs.'), 'info');
-    else load().catch(() => {});
+    if (Date.now() - appliedAt.current < 5000 || editing.current) return; // our own save
+    load().catch(() => {});
   });
   const dirty = useMemo(() => !!info && !!cfg && JSON.stringify(info.config) !== JSON.stringify(cfg), [info, cfg]);
-  const outputsDirty = useMemo(() => !!info && !!cfg && withoutInputs(info.config) !== withoutInputs(cfg), [info, cfg]);
   editing.current = dirty;
+
+  // Saved and applied as soon as changed; a text being typed once left, or a pause in the typing.
+  const savedRef = useRef(info?.config);
+  savedRef.current = info?.config;
+  const sending = useRef(false);
+  const failed = useRef('');
+  const [nudge, setNudge] = useState(0);
+  const save = async () => {
+    const sent = cfgRef.current;
+    const saved = savedRef.current;
+    if (!sent || !saved) return;
+    const key = JSON.stringify(sent);
+    if (key === JSON.stringify(saved) || key === failed.current) return;
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      appliedAt.current = Date.now();
+      await api('PUT', '/api/system/config', sent);
+      failed.current = '';
+      sentKey.current = key;
+      setInfo((i) => i && { ...i, config: structuredClone(sent) });
+      // The server may still be restarting: try again until it answers.
+      const reload = (tries: number) => void load().catch(() => tries > 0 && setTimeout(() => reload(tries - 1), 1000));
+      setTimeout(() => reload(15), 1500);
+    } catch (e) {
+      failed.current = key;
+      toast(friendlyError((e as Error).message), 'error');
+    } finally {
+      sending.current = false;
+      setNudge((n) => n + 1);
+    }
+  };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (!dirty) return;
+    const a = document.activeElement as HTMLInputElement | null;
+    const typing = !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button'].includes(a.type)));
+    if (typing) {
+      // Once its own blur has run (a hidden password put back).
+      const left = () => setTimeout(() => setNudge((n) => n + 1), 0);
+      a.addEventListener('blur', left, { once: true });
+      const h = setTimeout(() => void saveRef.current(), 1500);
+      return () => {
+        clearTimeout(h);
+        a.removeEventListener('blur', left);
+      };
+    }
+    const h = setTimeout(() => void saveRef.current(), 250);
+    return () => clearTimeout(h);
+  }, [cfg, dirty, nudge]);
+  // Left with a change not saved yet (a text being typed).
+  useEffect(() => () => void saveRef.current(), []);
   if (!can.admin(auth?.user)) return <div className="loading">{t('Only administrators set up the outputs.')}</div>;
   if (!info || !cfg) return <div className="loading">{t('Loading outputs…')}</div>;
 
@@ -741,22 +796,6 @@ export function Outputs({ mode }: { mode: Mode }) {
     if (!(await confirmDialog({ title: t('Remove the channel “{name}”?', { name: gone.name }), message: t('All its outputs and its scheduled takes are removed too.'), confirm: t('Remove'), danger: true }))) return;
     edit((c) => void (c.channels = c.channels.filter((x) => x.id !== id)));
     if (id === ch.id) openChannel(null);
-  };
-
-  const apply = async () => {
-    setSaving(true);
-    try {
-      appliedAt.current = Date.now();
-      await api('PUT', '/api/system/config', cfg);
-      toast(outputsDirty ? t('Outputs applied — the engine is restarting') : t('Inputs applied'), 'info');
-      // The server may still be restarting: try again until it answers.
-      const reload = (tries: number) => void load().catch(() => tries > 0 && setTimeout(() => reload(tries - 1), 1000));
-      setTimeout(() => reload(15), 1500);
-    } catch (e) {
-      toast(friendlyError((e as Error).message), 'error');
-    } finally {
-      setSaving(false);
-    }
   };
 
   const copy = async (text: string) => {
@@ -1502,16 +1541,6 @@ export function Outputs({ mode }: { mode: Mode }) {
         />
       )}
 
-      <div className={`save-bar ${dirty ? 'show' : ''}`}>
-        <span>{outputsDirty ? t('Unapplied output changes. Applying restarts the outputs of every channel.') : t('Unapplied input changes. Applying restarts only the inputs that changed.')}</span>
-        <div className="spacer" />
-        <button className="btn" onClick={() => setCfg(structuredClone(info.config))}>
-          {t('Discard')}
-        </button>
-        <button className="btn primary" disabled={saving} onClick={apply}>
-          <Save size={14} /> {saving ? t('Applying…') : t('Apply')}
-        </button>
-      </div>
     </div>
   );
 }
