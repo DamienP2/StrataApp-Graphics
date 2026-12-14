@@ -6284,71 +6284,6 @@ body.resizing-y .opl-page:has(.splitter.opx-pv:active) .splitter.opx-pv {
   opacity: 0.3;
   cursor: not-allowed;
 }
-/* The channel's camera, under « On air »: neutral borders, the state in the colour of the icon and the dot. */
-.opc-bar {
-  height: 40px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--line);
-}
-.dd-btn.opc-cam,
-.opc-one,
-.opc-tog,
-.opc-alert {
-  width: auto;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 9px;
-  border: 1px solid var(--op-4);
-  border-radius: 6px;
-  background: var(--op-3);
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-.dd-btn.opc-cam {
-  max-width: 190px;
-}
-.opc-ico {
-  color: var(--text-3);
-  flex: none;
-}
-/* Graphics of other cameras on air too: said in orange (the border stays neutral). */
-.opc-one.opc-more {
-  color: var(--warn);
-  padding: 0 7px;
-}
-/* The camera of the graphic about to go (nothing of it on air): muted. */
-.opc-one.idle {
-  color: var(--text-2);
-  background: transparent;
-}
-.opc-ico.ok {
-  color: var(--pvw);
-}
-.opc-ico.warn {
-  color: var(--warn);
-}
-.opc-tog {
-  cursor: pointer;
-}
-.opc-tog:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-.opc-tog svg {
-  color: var(--text-2);
-}
-.opc-tog.off {
-  background: none;
-  color: var(--text-3);
-}
 .opc-dot {
   width: 7px;
   height: 7px;
@@ -6369,35 +6304,6 @@ body.resizing-y .opl-page:has(.splitter.opx-pv:active) .splitter.opx-pv {
 }
 .opc-dot.off {
   background: var(--live);
-}
-.opc-note,
-.opc-delay {
-  font-size: 12px;
-  color: var(--text-3);
-  white-space: nowrap;
-}
-.opc-delay {
-  font-variant-numeric: tabular-nums;
-}
-.opc-delay.warn {
-  color: var(--warn);
-}
-.opc-alert {
-  color: var(--warn);
-  cursor: pointer;
-  min-width: 0;
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.opc-alert > svg {
-  flex: none;
-}
-.opc-bar {
-  overflow: hidden;
-}
-.opc-alert:disabled {
-  cursor: default;
 }
 /* Under the monitors: control keys (icon and LED on top, the name under), neutral borders. */
 .opc-keys {
@@ -6452,16 +6358,14 @@ body.resizing-y .opl-page:has(.splitter.opx-pv:active) .splitter.opx-pv {
 .opc-key-top .opc-dot {
   margin-left: auto;
 }
-.opc-keys > .opc-cam {
-  height: 48px;
-}
-/* Shows the camera in this monitor or not: the operator's own view, not the antenne. */
+/* Shows the camera in this zone or not: the operator's own view, never the antenne. */
 .opc-show {
+  width: 36px;
   height: 32px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  justify-content: center;
+  padding: 0;
   border: 1px solid var(--op-4);
   border-radius: 6px;
   background: none;
@@ -6477,10 +6381,6 @@ body.resizing-y .opl-page:has(.splitter.opx-pv:active) .splitter.opx-pv {
 .opc-show:disabled {
   opacity: 0.45;
   cursor: default;
-}
-.opc-key-more {
-  font-style: normal;
-  color: var(--warn);
 }
 .opc-key-label {
   text-align: left;

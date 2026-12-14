@@ -566,7 +566,7 @@ pub struct Opts {
 }
 
 pub const ACTIONS: &str =
-    "take, next, cue, continue, out, clear, update, value, undo, trigger, widget, row, tracking, cut";
+    "take, next, cue, continue, out, clear, update, value, undo, trigger, widget, row, tracking, mask";
 
 /// `on`, `off`, or the other way (none, `toggle`).
 fn switch(word: Option<String>, verb: &str) -> Result<Option<bool>, String> {
@@ -723,7 +723,7 @@ pub fn parse_action(segs: &[String], extra: Extra) -> Result<(Action, Opts), Str
             "tracking" => Action::Tracking {
                 on: switch(rest.pop_front(), "tracking")?,
             },
-            "cut" | "cutout" => Action::Cut {
+            "mask" | "cut" | "cutout" => Action::Cut {
                 on: switch(rest.pop_front(), "cut")?,
             },
             other => return Err(format!("unknown action `{other}`: {ACTIONS}")),
@@ -794,6 +794,7 @@ async fn take_item(
         s,
         channel,
         Command::Take {
+            off: Default::default(),
             zone,
             layer: None,
             template_id: it.template_id.clone(),
@@ -842,6 +843,7 @@ pub async fn run(
                 s,
                 channel,
                 Command::Take {
+                    off: Default::default(),
                     zone,
                     layer: None,
                     template_id: t.id.clone(),
@@ -956,18 +958,18 @@ pub async fn run(
         Action::Tracking { on } => {
             let on = match on {
                 Some(on) => on,
-                None => ch.state.read().await.tracking_off,
+                None => ch.state.read().await.layers.values().all(|it| it.off.no_tracking),
             };
-            send(s, channel, Command::Tracking { on }, actor).await?;
+            send(s, channel, Command::Tracking { on, zone: None, layer: None }, actor).await?;
             Ok(format!("tracking {}", if on { "on" } else { "off" }))
         }
         Action::Cut { on } => {
             let on = match on {
                 Some(on) => on,
-                None => ch.state.read().await.cut_off,
+                None => ch.state.read().await.layers.values().all(|it| it.off.no_mask),
             };
-            send(s, channel, Command::Cut { on }, actor).await?;
-            Ok(format!("cut {}", if on { "on" } else { "off" }))
+            send(s, channel, Command::Mask { on, zone: None, layer: None }, actor).await?;
+            Ok(format!("mask {}", if on { "on" } else { "off" }))
         }
         Action::Trigger { name } => {
             let cmd = Command::Trigger { name: name.clone() };
@@ -1485,6 +1487,7 @@ mod tests {
                 leaving: None,
                 motion: None,
                 tweaks: Vec::new(),
+                off: Default::default(),
             },
         );
     }
@@ -1717,6 +1720,7 @@ mod tests {
             .find(|r| !show.contains(&r.id))
             .unwrap();
         st.layers.get_mut(&layer).unwrap().next = Some(QueuedTake {
+            off: Default::default(),
             template_id: queued.template_id.clone(),
             data: queued.data.clone(),
             rundown_id: Some(queued.id.clone()),

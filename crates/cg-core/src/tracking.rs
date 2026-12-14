@@ -1,10 +1,11 @@
-//! Camera tracking: graphics anchored to the scene follow the camera that
-//! films it (mirror of web/src/engine/tracking.ts).
+//! Camera tracking: a template fixed to the set follows the camera that
+//! films it, and passes behind the people it sees (mirror of
+//! web/src/engine/tracking.ts).
 //!
 //! A sample is the camera's orientation and lens as OpenTrackIO gives them:
 //! Z up, right-handed, Y forward at rest, X to the camera's right; pan,
 //! tilt and roll in degrees, intrinsic about Z, X then Y. A layer anchored
-//! with [`Track`] (`Layer::anchor`) keeps the direction its anchor point was seen in when it
+//! with [`Track`] (`Pose::anchor`) keeps the direction its anchor point was seen in when it
 //! was anchored: as the camera turns and zooms, the point goes where that
 //! direction is now seen. A layer anchored at a distance (an object near
 //! the camera) is a point of the scene instead: the optical centre, ahead
@@ -148,18 +149,96 @@ pub struct Track {
     /// The lens distortion when it was anchored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distortion: Option<Distortion>,
-    /// Cut where the camera sees people: it passes behind them.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub behind: bool,
-    /// The tracking input it was anchored with (said in the Designer: an
-    /// anchor holds for that camera only).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+}
+
+/// A template's camera (Designer › template › Caméra), one for both:
+/// fixed to the set it films (`tracking`, from where it was placed,
+/// [`Pose`]), and cut where it sees people (`mask`: the whole template
+/// passes behind them). Each can be cut by the operator on air
+/// (`PlayoutItem::no_tracking`, `PlayoutItem::no_mask`). Without its
+/// tracking, the template is drawn where it was designed (its pose is not
+/// used).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TemplateTrack {
+    /// The tracked camera (an input of kind `tracking`).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tracking: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mask: bool,
+    /// Where it starts on the camera's picture (tracking only).
+    #[serde(skip_serializing_if = "Pose::is_rest")]
+    pub pose: Pose,
+}
+
+impl TemplateTrack {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Its camera while it uses it (tracking or mask).
+    pub fn camera(&self) -> Option<&str> {
+        self.camera.as_deref().filter(|_| self.tracking || self.mask)
+    }
+
+    /// Where its picture goes: `(scale, dx, dy)`, a point (x, y) of the
+    /// template's `w` × `h` picture drawn at (x · scale + dx, y · scale +
+    /// dy). Its pose, then where the camera `cam` sees the set it was
+    /// placed on now (none: where it was placed). None: the camera looks
+    /// away from it (not drawn).
+    pub fn place(&self, cam: Option<&CameraSample>, w: f64, h: f64) -> Option<(f64, f64, f64)> {
+        let p = &self.pose;
+        let s = if p.s > 0.0 { p.s } else { 1.0 };
+        let (Some(anchor), Some(cam)) = (&p.anchor, cam) else {
+            return Some((s, p.x, p.y));
+        };
+        // The point followed: the one it was placed by (else the middle).
+        let (cx, cy) = p.at.unwrap_or((w / 2.0 * s + p.x, h / 2.0 * s + p.y));
+        let (dx, dy, k) = follow(anchor, cam, w, h, cx, cy)?;
+        // Scaled by k around (cx, cy), then moved by (dx, dy).
+        Some((s * k, cx + dx + (p.x - cx) * k, cy + dy + (p.y - cy) * k))
+    }
+}
+
+/// Where a template fixed to the set starts on its camera's picture: moved
+/// and scaled (`x`, `y`, `s`: a point (px, py) at (px · s + x, py · s + y)),
+/// seen by the camera as it was then (`anchor`), by the point `at` (the
+/// middle of the template as placed).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Pose {
+    pub x: f64,
+    pub y: f64,
+    pub s: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Track>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<(f64, f64)>,
+}
+
+impl Default for Pose {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            s: 1.0,
+            anchor: None,
+            at: None,
+        }
+    }
+}
+
+impl Pose {
+    fn is_rest(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// The people a camera sees, found in its picture: how much of a person
-/// each point is (0 to 255), for the layers that pass behind them
-/// ([`Track::behind`]). It covers the whole picture, whatever its size.
+/// each point is (0 to 255), for the templates that pass behind them
+/// ([`TemplateTrack::mask`]). It covers the whole picture, whatever its size.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct People {
     pub width: u32,
@@ -357,8 +436,6 @@ mod tests {
             zoom,
             distance: 0.0,
             distortion: None,
-            behind: false,
-            camera: None,
         }
     }
 
@@ -617,5 +694,40 @@ mod tests {
         down.pupil = 0.2;
         let d = floor_distance(&down, 1920.0, 1080.0, 960.0, 540.0).unwrap();
         assert!((d - 1.3).abs() < 1e-9, "{d}");
+    }
+
+    #[test]
+    fn a_template_starts_at_its_pose_and_follows_the_set() {
+        let mut t = TemplateTrack {
+            camera: Some("fr7".into()),
+            tracking: true,
+            ..Default::default()
+        };
+        // At rest: where it was designed.
+        assert_eq!(t.place(None, 1920.0, 1080.0), Some((1.0, 0.0, 0.0)));
+        t.pose = Pose {
+            x: 100.0,
+            y: -50.0,
+            s: 0.5,
+            anchor: Some(track(true)),
+            at: Some((600.0, 300.0)),
+        };
+        // No camera received: at its pose.
+        assert_eq!(t.place(None, 1920.0, 1080.0), Some((0.5, 100.0, -50.0)));
+        // The camera as when placed: at its pose.
+        let (s, x, y) = t.place(Some(&cam(0.0, 0.0, 35.0)), 1920.0, 1080.0).unwrap();
+        assert!((s - 0.5).abs() < 1e-9 && (x - 100.0).abs() < 1e-9 && (y + 50.0).abs() < 1e-9);
+        // Panned left: the set (and it) goes right; the point followed where `follow` says.
+        let c = cam(5.0, 0.0, 35.0);
+        let (s, x, y) = t.place(Some(&c), 1920.0, 1080.0).unwrap();
+        let (dx, dy, _) = follow(&track(true), &c, 1920.0, 1080.0, 600.0, 300.0).unwrap();
+        assert!(x > 100.0 && (s - 0.5).abs() < 1e-9);
+        assert!((600.0 * 0.0 + (600.0 - 100.0) / 0.5 * s + x - (600.0 + dx)).abs() < 1e-6);
+        assert!(((300.0 + 50.0) / 0.5 * s + y - (300.0 + dy)).abs() < 1e-6);
+        // Zoomed in twice: twice as big around the point followed.
+        let (s, _, _) = t.place(Some(&cam(0.0, 0.0, 70.0)), 1920.0, 1080.0).unwrap();
+        assert!((s - 1.0).abs() < 1e-9);
+        // Looking away: nowhere.
+        assert_eq!(t.place(Some(&cam(180.0, 0.0, 35.0)), 1920.0, 1080.0), None);
     }
 }

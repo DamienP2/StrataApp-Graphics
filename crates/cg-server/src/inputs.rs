@@ -656,8 +656,7 @@ pub async fn list(
     if me.is_some() {
         let lib = s.library.read().await;
         for p in lib.list() {
-            let pending = p.pending.as_ref().and_then(|d| d.tracking.as_ref()).filter(|t| t.on).and_then(|t| t.camera.as_deref());
-            let cams: std::collections::BTreeSet<&str> = p.camera().into_iter().chain(pending).collect();
+            let cams: std::collections::BTreeSet<&str> = p.templates.iter().chain(p.drafts.iter()).filter_map(|t| t.track.camera()).collect();
             for c in cams {
                 used.entry(c.to_string()).or_default().push(p.name.clone());
             }

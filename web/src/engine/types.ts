@@ -99,10 +99,6 @@ export type Layer = LayerKind & {
   span?: { from: number; to: number };
   /** A movement repeated while the layer is on air (Designer › Animations › Loop); runs on the layer's age, also once the template holds. */
   motion?: Motion;
-  /** Fixed to the set: follows the project's camera (Project.tracking; or the Designer's preview camera); top-level layers only (a folder carries its layers). */
-  anchor?: Track;
-  /** Behind the people the project's camera sees (server outputs), fixed to the set or not; top-level layers only (older versions: `anchor.behind`); while they cannot be found, as the project says (ProjectTracking.uncut). */
-  behind?: boolean;
   /** A widget built with the Builder: this folder holds the elements generated from its definition (Project.widgets; engine/built.ts). */
   widget?: WidgetInstance;
   /** A copy made by a Repeater: drawn in full while the number in `data[key]` is above `index`, else at `off` of its opacity. */
@@ -369,6 +365,8 @@ export interface Template {
   builder?: Omit<WidgetDef, 'layers'>;
   /** The Widget Builder: the internal animation whose keyframes the layers' tracks hold now (none: the drawing). */
   builderAnim?: string;
+  /** Its camera: Tracking, Masque, Positionnement (waits for Publish). */
+  track?: TemplateTrack;
 }
 
 /** Where a tracked camera looks (mirror of cg_core::tracking::CameraSample; OpenTrackIO: degrees, mm, m). */
@@ -419,10 +417,23 @@ export interface Track {
   distance?: number;
   /** The lens distortion when it was anchored. */
   distortion?: Distortion;
-  /** Cut where the camera sees people (server outputs): it passes behind them. */
-  behind?: boolean;
-  /** The tracking input it was anchored with (it holds for that camera). */
+}
+
+/** A template's camera (mirror of cg_core::tracking::TemplateTrack): fixed to the set (from its pose), behind the people (mask). */
+export interface TemplateTrack {
   camera?: string;
+  tracking?: boolean;
+  mask?: boolean;
+  pose?: Pose;
+}
+
+/** Where a template fixed to the set starts on its camera's picture: a point (px, py) at (px · s + x, py · s + y), seen by the camera as `anchor`, followed by the point `at`. */
+export interface Pose {
+  x: number;
+  y: number;
+  s: number;
+  anchor?: Track;
+  at?: [number, number];
 }
 
 export type TextMetric = 'width' | 'height' | 'lines' | 'chars';
@@ -630,7 +641,6 @@ export interface Pending {
   size?: [number, number, FrameRate];
   /** Templates deleted (still in the Operator until Publish). */
   removed?: string[];
-  tracking?: ProjectTracking;
 }
 
 /** The project as the Designer works on it: its settings waiting for Publish over the published ones. */
@@ -643,7 +653,6 @@ export function designView(p: Project): Project {
     formats: d.formats ?? p.formats,
     logic: d.logic ?? p.logic,
     language: d.language ?? p.language,
-    tracking: d.tracking ?? p.tracking,
     ...(d.size ? { width: d.size[0], height: d.size[1], frameRate: d.size[2] } : {}),
   };
 }
@@ -682,17 +691,6 @@ export interface Project {
   guides?: Guides;
   /** The Designer's order of the templates (ids); the others follow. */
   designOrder?: string[];
-  /** Tracking, for all its templates (Designer › All templates; waits for Publish); none or off: no camera, no cut out. */
-  tracking?: ProjectTracking;
-}
-
-/** The project's tracking: on or not, its camera (how it cuts its people out: Cameras › Mask). */
-export interface ProjectTracking {
-  on: boolean;
-  /** The tracking input all its templates follow. */
-  camera?: string;
-  /** While the people cannot be found (or the camera cuts nobody out): the layers behind them hidden, or drawn whole in front. */
-  uncut?: 'front';
 }
 
 /** Guides, safe areas and areas to keep clear; fractions of the picture (0..1). */
@@ -738,6 +736,10 @@ export interface PlayoutItem {
   target: number;
   phase: Phase;
   rundownId?: string | null;
+  /** Its tracking cut by the operator (drawn where it was designed). */
+  noTracking?: boolean;
+  /** Its mask cut by the operator (drawn in front of the people). */
+  noMask?: boolean;
   /** Project frames since the take (keeps counting while holding). */
   age?: number;
   /** Frames spent holding at the current stop. */
@@ -807,17 +809,13 @@ export type WidgetControl = 'start' | 'pause' | 'toggle' | 'reset' | 'restart';
 
 export interface ChannelState {
   layers: Record<string, PlayoutItem>;
-  /** Tracking cut by the operator: the graphics stay where the camera was looking (same delay). */
-  trackingOff?: boolean;
-  /** Cut out cut by the operator: the layers behind the people do as each says (Layer.uncut; same delay). */
-  cutOff?: boolean;
 }
 
 /** Commands address a zone by id, or a raw playout layer. */
 type Target = { zone?: string; layer?: number };
 
 export type Command = (
-  | ({ action: 'take'; templateId: string; data?: Record<string, string>; rundownId?: string } & Target)
+  | ({ action: 'take'; templateId: string; data?: Record<string, string>; rundownId?: string; noTracking?: boolean; noMask?: boolean } & Target)
   | ({ action: 'continue' } & Target)
   | ({ action: 'takeOut' } & Target)
   | ({ action: 'update'; data: Record<string, string>; fade?: boolean } & Target)
@@ -828,9 +826,9 @@ export type Command = (
   | ({ action: 'row'; dataset: string; row: number } & Target)
   | ({ action: 'clear' } & Target)
   | { action: 'trigger'; name: string }
-  /** The channel's cameras (Operator): their tracking, their cut out on or off on air. */
-  | { action: 'tracking'; on: boolean }
-  | { action: 'cut'; on: boolean }
+  /** The tracking or the mask of the graphic on air (no zone, no layer: of all of them). */
+  | ({ action: 'tracking'; on: boolean } & Target)
+  | ({ action: 'mask'; on: boolean } & Target)
 ) & {
   /** The outputs of the channel it goes to (0: the antenne); none: the antenne, or a playlist's outputs for its take. */
   buses?: number[];

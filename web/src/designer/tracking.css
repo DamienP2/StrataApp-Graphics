@@ -1,35 +1,4 @@
-/* ---- The set in the Designer: the preview's camera, the floor to click ---- */
-.tpv {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.tpv-label {
-  color: var(--text-3);
-  flex: none;
-}
-.tpv-dd {
-  min-width: 0;
-}
-.tpv-sl {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-3);
-  font-size: var(--fs-12);
-}
-.tpv-sl input[type='range'] {
-  width: 64px;
-}
-.tpv-place {
-  width: 100%;
-  justify-content: flex-start;
-}
-.tpv-place.on {
-  background: var(--accent-soft);
-  color: var(--text);
-}
+/* ---- The template's camera on the Designer's stage ---- */
 .tpv-picture {
   position: absolute;
   left: 0;
@@ -37,7 +6,6 @@
   display: block;
   object-fit: cover;
   pointer-events: none;
-  transform-origin: 50% 50%;
 }
 .tpv-people {
   position: absolute;
@@ -46,108 +14,79 @@
   pointer-events: none;
   clip-path: inset(100%);
 }
-.tpv-floor {
+/* The pose being placed: the template as designed dashed, its pose with its corners (neutral borders). */
+.ptk-ghost {
   position: absolute;
+  border: 1px dashed rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+  z-index: 6;
+}
+.ptk-pose {
+  position: absolute;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  cursor: move;
+  touch-action: none;
+  z-index: 7;
+}
+.ptk-h {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: #fff;
+  border: 1px solid #5a5f73;
+  border-radius: 2px;
+  transform: translate(-50%, -50%);
+}
+.ptk-h.nw {
   left: 0;
   top: 0;
-  z-index: 5;
-  cursor: crosshair;
+  cursor: nwse-resize;
 }
-.tpv-floor svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+.ptk-h.ne {
+  left: 100%;
+  top: 0;
+  cursor: nesw-resize;
 }
-.tpv-floor polyline {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.35);
-  stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
+.ptk-h.sw {
+  left: 0;
+  top: 100%;
+  cursor: nesw-resize;
 }
-.tpv-hint {
-  position: absolute;
-  left: 50%;
-  top: 40%;
-  transform: translate(-50%, -50%);
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: rgba(11, 12, 18, 0.85);
-  color: #fff;
-  font-size: var(--fs-13);
-  pointer-events: none;
+.ptk-h.se {
+  left: 100%;
+  top: 100%;
+  cursor: nwse-resize;
 }
-.tpv-rows {
+.ptk > header .ptk-reset {
+  margin-left: auto;
+}
+.ptk > header .ptk-reset + .btn {
+  margin-left: 4px;
+}
+.ptk > header .btn.on {
+  background: var(--panel-3);
+  color: var(--text);
+  border-color: var(--line-2);
+  box-shadow: none;
+}
+.ptk-stack {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 2px 12px 12px;
+  gap: 6px;
 }
-.tpv-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 28px;
-  color: var(--text-2);
-}
-.tpv-row > svg {
+/* The templates list: the ones with tracking or a mask. */
+.template-item .tpl-uses {
+  display: inline-flex;
+  gap: 4px;
   color: var(--text-3);
   flex: none;
 }
-.tpv-row > span {
-  flex: 1;
-  min-width: 0;
-}
-.tpv-place,
-.tpv-place:focus,
-.tpv-place:focus-visible,
-.tpv-place.on {
-  border-color: var(--line-2);
-  outline: none;
-}
-.tpv-cam {
-  color: var(--text-3);
-  font-size: var(--fs-12);
-  white-space: nowrap;
-}
-.tpv-cam.warn {
-  color: var(--warn);
-}
-.tpv-row > .wk-tog {
-  margin-left: auto;
-  width: auto;
-  min-width: 0;
-  flex: none;
-}
-.tpv-group {
-  color: var(--text-2);
-}
-.tpv-group > svg {
-  color: var(--text-3);
-}
-button.tpv-cam {
-  background: none;
-  border: 0;
-  padding: 0 4px;
-  font: inherit;
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
-button.tpv-cam:hover {
-  color: var(--text);
-}
-.tpv-row > span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tpv-row > .dd-btn.tpv-dd {
-  flex: 0 1 auto;
-  width: auto;
-  max-width: 55%;
+.template-item .tpl-uses > span {
+  display: inline-flex;
 }
 
-/* ---- Designer › All templates › Tracking: the project's camera and cut out ---- */
+/* ---- Designer › template › Caméra, Positionnement ---- */
 .ptk > header .wk-tog,
 .ptk-row > .wk-tog {
   flex: none;
@@ -187,31 +126,4 @@ button.tpv-cam:hover {
   width: auto;
   min-width: 140px;
   max-width: 60%;
-}
-.ptk-ro {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  background: none;
-  padding: 0 2px;
-  font: inherit;
-  font-size: var(--fs-12);
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.ptk-ro:disabled {
-  cursor: default;
-}
-.ptk-ro:hover:not(:disabled) {
-  text-decoration: underline;
-}
-.ptk-ro.warn,
-.ptk-ro em {
-  color: var(--warn);
-  font-style: normal;
-}
-.ptk-seg {
-  flex: none;
 }

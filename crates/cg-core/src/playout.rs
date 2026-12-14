@@ -39,6 +39,22 @@ pub struct QueuedTake {
     pub rundown_id: Option<String>,
     /// First hold frame of the template.
     pub target: f64,
+    /// Its tracking or mask cut by the operator.
+    #[serde(default, flatten)]
+    pub off: CameraOff,
+}
+
+/// What the operator cut of a graphic's camera (Operator › Tracking,
+/// Masque): its tracking (drawn where it was designed) or its mask (drawn
+/// in front of the people). Only for a template that uses them
+/// (`Template::track`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CameraOff {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_tracking: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_mask: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -89,6 +105,9 @@ pub struct PlayoutItem {
     /// Properties of its layers a Logic changed (« Animate a property »).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tweaks: Vec<Tweak>,
+    /// Its tracking or mask cut by the operator.
+    #[serde(default, flatten)]
+    pub off: CameraOff,
     /// What its Triggers watch, by node, since the take: a value as it was
     /// (it changes), another graphic seen on air (it goes out), an action
     /// done (it acts once each time its input becomes true).
@@ -829,6 +848,7 @@ pub fn live_changes(project: &Project, item: &mut PlayoutItem, old: &crate::anim
             data: item.data.clone(),
             rundown_id: item.rundown_id.clone(),
             target: hold_target(t, 0.0),
+            off: item.off,
         };
         let new = std::mem::replace(&mut item.data, old.clone());
         if begin_out(project, item) {
@@ -953,6 +973,7 @@ impl PlayoutItem {
             leaving: None,
             motion: None,
             tweaks: Vec::new(),
+            off: q.off,
         }
     }
 
@@ -1125,6 +1146,9 @@ pub enum Command {
         data: Option<Data>,
         #[serde(default)]
         rundown_id: Option<String>,
+        /// Its tracking or mask cut from the start (Operator › Preview).
+        #[serde(default, flatten)]
+        off: CameraOff,
     },
     Continue {
         #[serde(default)]
@@ -1194,24 +1218,38 @@ pub enum Command {
         #[serde(default)]
         layer: Option<u32>,
     },
-    /// The channel's tracking on, or cut: its graphics fixed to the set stay
-    /// where their camera was looking (the same delay at the mixer).
-    Tracking { on: bool },
-    /// The channel's cut out on, or cut: the layers behind the people do as
-    /// each says without it (`Layer::uncut`; the same delay at the mixer).
-    Cut { on: bool },
+    /// The tracking of the graphic on air (without zone or layer: of every
+    /// graphic on air) on, or cut: drawn where it was designed.
+    Tracking {
+        on: bool,
+        #[serde(default)]
+        zone: Option<String>,
+        #[serde(default)]
+        layer: Option<u32>,
+    },
+    /// The mask of the graphic on air (without zone or layer: of every
+    /// graphic on air) on, or cut: drawn in front of the people.
+    #[serde(alias = "cut")]
+    Mask {
+        on: bool,
+        #[serde(default)]
+        zone: Option<String>,
+        #[serde(default)]
+        layer: Option<u32>,
+    },
 }
 
 impl Command {
-    /// About the channel's cameras, not its graphics.
+    /// About the cameras of the graphics on air, not what they show.
     pub fn is_camera(&self) -> bool {
-        matches!(self, Self::Tracking { .. } | Self::Cut { .. })
+        matches!(self, Self::Tracking { .. } | Self::Mask { .. })
     }
 }
 
 impl Command {
     pub fn take(zone: &str, template_id: &str) -> Self {
         Command::Take {
+            off: Default::default(),
             zone: Some(zone.into()),
             layer: None,
             template_id: template_id.into(),
@@ -1266,19 +1304,6 @@ pub struct ChannelState {
     /// input (set by the server for the renderer, never sent).
     #[serde(skip)]
     pub people: std::collections::BTreeMap<String, std::sync::Arc<crate::tracking::People>>,
-    /// The cameras whose people should be found and cannot be now (their
-    /// picture lost, their cut out failing): the layers behind them do as
-    /// each says (`Layer::uncut`). Set by the server, never sent.
-    #[serde(skip)]
-    pub people_lost: std::collections::BTreeSet<String>,
-    /// The channel's tracking cut by the operator: its graphics stay where
-    /// the camera was looking.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub tracking_off: bool,
-    /// The channel's cut out cut by the operator: the layers behind the
-    /// people do as each says (`Layer::uncut`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cut_off: bool,
 }
 
 /// What a playlist last took: its row, and how many rows so far (a change
@@ -1613,8 +1638,10 @@ impl ChannelState {
         let buses: &[u32] = if buses.is_empty() { &[0] } else { buses };
         // Once for the whole channel: a trigger, clearing everything.
         let once = match &cmd {
-            Command::Trigger { .. } | Command::Tracking { .. } | Command::Cut { .. } => true,
-            Command::Clear { zone, layer } => {
+            Command::Trigger { .. } => true,
+            Command::Clear { zone, layer }
+            | Command::Tracking { zone, layer, .. }
+            | Command::Mask { zone, layer, .. } => {
                 zone.as_deref().is_none_or(str::is_empty) && layer.is_none()
             }
             _ => false,
@@ -1674,6 +1701,7 @@ impl ChannelState {
                 l
             }
         };
+        let is_tracking = matches!(cmd, Command::Tracking { .. });
         match cmd {
             Command::Take {
                 zone,
@@ -1681,6 +1709,7 @@ impl ChannelState {
                 template_id,
                 data,
                 rundown_id,
+                off,
             } => {
                 let t = project
                     .template(&template_id)
@@ -1727,6 +1756,7 @@ impl ChannelState {
                     data: merged,
                     rundown_id,
                     target: hold_target(t, 0.0),
+                    off,
                 };
                 // The same rundown item on air elsewhere (its zone changed since): it goes out there.
                 if let Some(rid) = take.rundown_id.clone() {
@@ -1970,6 +2000,7 @@ impl ChannelState {
                             data,
                             rundown_id: item.rundown_id.clone(),
                             target: hold_target(t, 0.0),
+                            off: item.off,
                         };
                         if begin_out(project, item) {
                             item.next = Some(take);
@@ -2159,8 +2190,30 @@ impl ChannelState {
                     }
                 }
             },
-            Command::Tracking { on } => self.tracking_off = !on,
-            Command::Cut { on } => self.cut_off = !on,
+            Command::Tracking { on, zone, layer } | Command::Mask { on, zone, layer } => {
+                                let set = |it: &mut PlayoutItem| {
+                    let mut x = it.off;
+                    if is_tracking {
+                        x.no_tracking = !on;
+                    } else {
+                        x.no_mask = !on;
+                    }
+                    it.off = x;
+                    if let Some(q) = &mut it.next {
+                        q.off = x;
+                    }
+                };
+                match resolve(project, &zone, layer)? {
+                    Some(l) => {
+                        let it = self
+                            .layers
+                            .get_mut(&at(l))
+                            .ok_or(PlayoutError::EmptyLayer(l))?;
+                        set(it);
+                    }
+                    None => self.layers.values_mut().for_each(set),
+                }
+            }
         }
         Ok(())
     }
@@ -2372,6 +2425,7 @@ impl ChannelState {
                 .apply_on(
                     project,
                     Command::Take {
+                        off: Default::default(),
                         zone: (!zone.is_empty()).then(|| zone.clone()),
                         layer: None,
                         template_id: n.template_id.clone(),
@@ -2519,6 +2573,7 @@ impl ChannelState {
                         .apply_on(
                             project,
                             Command::Take {
+                                off: Default::default(),
                                 zone: None,
                                 layer: None,
                                 template_id: template.clone(),
@@ -2756,6 +2811,7 @@ impl ChannelState {
             let _ = self.apply_on(
                 project,
                 Command::Take {
+                    off: Default::default(),
                     zone: (!zone.is_empty()).then_some(zone),
                     layer: None,
                     template_id: n.template_id.clone(),
@@ -3073,6 +3129,7 @@ impl ChannelState {
                 }
             } else {
                 Command::Take {
+                    off: Default::default(),
                     zone: None,
                     layer: None,
                     template_id: template.clone(),
@@ -3264,7 +3321,6 @@ mod tests {
     fn project() -> Project {
         Project {
             pending: None,
-            tracking: Default::default(),
             guides: Default::default(),
             design_order: Vec::new(),
             language: "fr".into(),
@@ -3280,7 +3336,7 @@ mod tests {
             height: 1080,
             frame_rate: FrameRate::default(),
             templates: vec![Template {
-                old_camera: None,
+                track: Default::default(),
                 logic: Default::default(),
                 triggers: Default::default(),
                 dataflow: None,
@@ -3381,6 +3437,7 @@ mod tests {
             st.apply(
                 p,
                 Command::Take {
+                    off: Default::default(),
                     zone: Some("z".into()),
                     layer: None,
                     template_id: "t".into(),
@@ -3547,6 +3604,7 @@ mod tests {
         st.apply(
             &p,
             Command::Take {
+                off: Default::default(),
                 zone: Some("z".into()),
                 layer: None,
                 template_id: "t".into(),
@@ -3587,6 +3645,7 @@ mod tests {
         st.apply(
             &p,
             Command::Take {
+                off: Default::default(),
                 zone: Some("z".into()),
                 layer: None,
                 template_id: "t".into(),
@@ -3655,6 +3714,7 @@ mod tests {
         ch.apply(
             &p,
             Command::Take {
+                off: Default::default(),
                 zone: None,
                 layer: Some(1),
                 template_id: "t".into(),
@@ -3717,6 +3777,7 @@ mod tests {
         ch.apply(
             p,
             Command::Take {
+                off: Default::default(),
                 zone: None,
                 layer: Some(1),
                 template_id: "t".into(),
@@ -4260,6 +4321,7 @@ mod tests {
         let r = ch.apply(
             &project(),
             Command::Take {
+                off: Default::default(),
                 zone: None,
                 layer: Some(0),
                 template_id: "x".into(),
@@ -4275,6 +4337,7 @@ mod tests {
         let p = project();
         let mut ch = ChannelState::default();
         let take = Command::Take {
+            off: Default::default(),
             zone: None,
             layer: Some(0),
             template_id: "t".into(),
@@ -4328,6 +4391,7 @@ mod tests {
         }
         let mut ch = ChannelState::default();
         let take = Command::Take {
+            off: Default::default(),
             zone: None,
             layer: Some(0),
             template_id: "t".into(),
@@ -4377,6 +4441,7 @@ mod tests {
         t.layers.push(other);
         let mut ch = ChannelState::default();
         let take = Command::Take {
+            off: Default::default(),
             zone: None,
             layer: Some(0),
             template_id: "t".into(),
@@ -4427,6 +4492,7 @@ mod tests {
         let r = ch.apply(
             &p,
             Command::Take {
+                off: Default::default(),
                 zone: None,
                 layer: Some(0),
                 template_id: "t".into(),
@@ -4442,6 +4508,7 @@ mod tests {
         let p = project();
         let mut ch = ChannelState::default();
         let take = |rid: &str| Command::Take {
+            off: Default::default(),
             zone: None,
             layer: None,
             template_id: "t".into(),
@@ -4480,6 +4547,7 @@ mod tests {
         ch.apply(
             &p,
             Command::Take {
+                off: Default::default(),
                 zone: None,
                 layer: None,
                 template_id: "t".into(),
@@ -4544,6 +4612,7 @@ mod tests {
         let p = project();
         let mut ch = ChannelState::default();
         let take = |rid: &str| Command::Take {
+            off: Default::default(),
             zone: None,
             layer: None,
             template_id: "t".into(),
@@ -4627,6 +4696,7 @@ mod tests {
         p.zones[0].transition = ZoneTransition::Fade;
         let mut ch = ChannelState::default();
         let take = |rid: &str| Command::Take {
+            off: Default::default(),
             zone: None,
             layer: None,
             template_id: "t".into(),
@@ -5275,34 +5345,28 @@ mod tests {
         assert!(!ch.played["pl"].interrupted, "played on");
     }
 
-    /// The channel's tracking and its cut out: a state of the channel (sent
-    /// as `trackingOff`, `cutOff`), its graphics untouched.
+    /// Tracking and mask: on from the take (or cut by the Preview), cut
+    /// or put back on air, by graphic or for all of them; the rest untouched.
     #[test]
-    fn the_channels_camera_switches() {
+    fn the_graphics_camera_switches() {
         let p = project();
         let mut ch = ChannelState::default();
-        ch.apply(&p, Command::take("z", "t")).unwrap();
-        let layers = ch.layers.clone();
         let cmd = |j: serde_json::Value| serde_json::from_value::<Command>(j).unwrap();
-        ch.apply_routed(&p, cmd(serde_json::json!({"action": "tracking", "on": false})), &[0, 1])
-            .unwrap();
+        ch.apply(&p, cmd(serde_json::json!({"action": "take", "zone": "z", "templateId": "t", "noMask": true}))).unwrap();
+        let l = *ch.layers.keys().next().unwrap();
+        assert_eq!(ch.layers[&l].off, CameraOff { no_tracking: false, no_mask: true });
+        let j = serde_json::to_value(&ch).unwrap();
+        assert_eq!(j["layers"][l.to_string()]["noMask"], true);
+        assert!(j["layers"][l.to_string()].get("noTracking").is_none());
+        ch.apply_routed(&p, cmd(serde_json::json!({"action": "tracking", "on": false})), &[0, 1]).unwrap();
+        ch.apply(&p, cmd(serde_json::json!({"action": "mask", "on": true, "zone": "z"}))).unwrap();
+        assert_eq!(ch.layers[&l].off, CameraOff { no_tracking: true, no_mask: false });
+        // Older clients said « cut ».
         ch.apply(&p, cmd(serde_json::json!({"action": "cut", "on": false}))).unwrap();
-        // No camera is chosen for the channel (each template has its own).
-        assert!(serde_json::from_value::<Command>(serde_json::json!({"action": "camera", "camera": "cam-2"})).is_err());
-        assert!(ch.tracking_off && ch.cut_off);
-        assert_eq!(ch.layers, layers);
-        let j = serde_json::to_value(&ch).unwrap();
-        assert_eq!((j["trackingOff"].as_bool(), j["cutOff"].as_bool()), (Some(true), Some(true)));
-        assert!(j.get("camera").is_none());
-        // What an older version saved (the camera chosen): read, left out.
-        let mut old = j.clone();
-        old["camera"] = "cam-2".into();
-        let back: ChannelState = serde_json::from_value(old).unwrap();
-        assert!(back.tracking_off && back.cut_off);
-        ch.apply(&p, Command::Tracking { on: true }).unwrap();
-        ch.apply(&p, Command::Cut { on: true }).unwrap();
-        let j = serde_json::to_value(&ch).unwrap();
-        assert!(j.get("trackingOff").is_none() && j.get("cutOff").is_none());
-        assert!(Command::Cut { on: true }.is_camera() && !Command::take("z", "t").is_camera());
+        assert!(ch.layers[&l].off.no_mask);
+        // Read back as sent.
+        let back: ChannelState = serde_json::from_value(serde_json::to_value(&ch).unwrap()).unwrap();
+        assert_eq!(back.layers[&l].off, ch.layers[&l].off);
+        assert!(Command::Mask { on: true, zone: None, layer: None }.is_camera() && !Command::take("z", "t").is_camera());
     }
 }

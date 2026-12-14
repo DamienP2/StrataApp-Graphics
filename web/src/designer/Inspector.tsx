@@ -24,7 +24,7 @@ import { WidgetRunButtons } from './WidgetRun';
 import { AreaInspector, useGuidesView } from './Guides';
 import { fitLayer, layerText } from '../engine/Scene';
 import { TemplatePublish } from './Collab';
-import { LayerAnchor, ProjectTrackingSection } from './Tracking';
+import { PoseSection, TemplateCameraSection } from './Tracking';
 import { layerIcon } from './LayersPanel';
 import { widgetOf } from '../widgets';
 import { Bound, builderHooks, CentreModeContext, FirstSection, Row as KitRow, Section as SpecSection, setPath, SliderNum, Toggle, Warnings, wiredKeys } from '../widgets/kit';
@@ -1164,7 +1164,6 @@ function LayerInspector({ layer }: { layer: Layer }) {
         )
       )}
       {layer.type !== 'text' && layer.type !== 'group' && <EffectsGroup layer={layer} />}
-      {template && <LayerAnchor layer={layer} template={template} />}
       <Group id={folder ? 'folder-properties' : 'properties'} title={t('Properties')} defaultOpen={folder}>
         <Group id="transform" title={tc('section', 'Transform')} level={2}>
           {TRANSFORM_ROWS.map((r) => (
@@ -1494,6 +1493,12 @@ function TemplateInspector({ template }: { template: Template }) {
           </div>
         </div>
       </div>
+      {!template.builder && (
+        <>
+          <TemplateCameraSection template={template} />
+          <PoseSection template={template} />
+        </>
+      )}
     </>
   );
 }
@@ -1514,7 +1519,6 @@ export function Inspector() {
         <Section title={t('All templates')}>
           <p className="muted small">{tn(project?.templates.length ?? 0, '{n} template', '{n} templates')}</p>
         </Section>
-        {project && <ProjectTrackingSection project={project} />}
       </div>
     );
   const layer = selected.length === 1 ? findLayer(template, selected[0]) : undefined;

@@ -17,6 +17,7 @@ fn main() {
             .apply(
                 &project,
                 Command::Take {
+                    off: Default::default(),
                     zone: None,
                     layer: Some(layer),
                     template_id: id.into(),

@@ -235,33 +235,18 @@ export const lessons: Lesson[] = [
     setup: { kind: 'operator', example: 'ex-01-journal-televise' },
     steps: [
       {
-        say: { fr: 'Sous À l’antenne : la caméra du projet (choisie dans l’éditeur, Tous les modèles › Tracking). Rien à l’antenne : en gris. Tracking coupé dans le projet : rien de tout cela.', en: 'Under On air: the project’s camera (chosen in the Designer, All templates › Tracking). Nothing on air: greyed. The project’s tracking off: none of this.' },
-        at: () => shown('.opc-cam') ?? shown('.opx-mon-head'),
-        done: 'next',
-      },
-      {
-        say: { fr: 'Tracking : coupé, les calques fixés au décor restent où ils sont. Le retard au mélangeur ne change pas.', en: 'Tracking: cut, the layers fixed to the set stay where they are. The delay at the mixer does not change.' },
-        at: () => shown('.opc-key') ?? shown('.opx-mon-head'),
-        done: 'next',
-      },
-      {
-        say: { fr: 'Découpe, si la caméra découpe les personnes : coupée, les calques derrière elles sont masqués (ou devant, comme réglé dans l’éditeur). En attente : aucun n’est à l’antenne.', en: 'Cut out, when the camera cuts the people out: cut, the layers behind them are hidden (or in front, as set in the Designer). Waiting: none is on air.' },
-        at: () => shown('.opc-key:nth-of-type(2)') ?? shown('.opx-mon-head'),
-        done: 'next',
-      },
-      {
-        say: { fr: 'Le point : vert actif, orange en défaut, rouge coupé par vous, vide en attente. UNDO annule une bascule ; tout est au journal d’antenne.', en: 'The dot: green on, orange failing, red cut by you, empty waiting. UNDO undoes a switch; all of it is in the as-run log.' },
+        say: { fr: 'Sous l’Aperçu et sous À l’antenne : Tracking et Masque, grisés si le modèle n’en utilise pas (réglés dans l’éditeur, sur le modèle).', en: 'Under Preview and On air: Tracking and Mask, greyed when the template uses neither (set in the Designer, on the template).' },
         at: () => shown('.opc-keys') ?? shown('.opx-mon-head'),
         done: 'next',
       },
       {
-        say: { fr: 'À droite, une alerte à la fois : tracking perdu, image perdue, retard trop court, découpe en repli. Un administrateur l’ouvre dans Caméras.', en: 'On the right, one alert at a time: tracking lost, picture lost, delay too short, cut out fallback. An administrator opens it in Cameras.' },
-        at: () => shown('.opc-alert') ?? shown('.opc-keys') ?? shown('.opx-mon-head'),
+        say: { fr: 'Aperçu : ce avec quoi le graphique partira. À l’antenne : agit tout de suite. Tracking coupé : le modèle à sa place d’origine. Masque coupé : devant les personnes.', en: 'Preview: what the graphic goes on air with. On air: acts at once. Tracking off: the template where it was designed. Mask off: in front of the people.' },
+        at: () => shown('.opc-key') ?? shown('.opx-mon-head'),
         done: 'next',
       },
       {
-        say: { fr: 'Affichage, sous chaque moniteur : votre vue seulement (l’antenne ne change pas). Coupé : l’habillage seul, sans image, découpe ni tracking.', en: 'Display, under each monitor: your view only (the antenne does not change). Off: the graphics alone, without picture, cut out or tracking.' },
-        at: () => shown('.opc-show') ?? shown('.opx-mon-head'),
+        say: { fr: 'L’œil : la caméra sous le moniteur, pour vous seulement (jamais à l’antenne).', en: 'The eye: the camera under the monitor, for you only (never on air).' },
+        at: () => shown('.opc-show') ?? shown('.opc-keys') ?? shown('.opx-mon-head'),
         done: 'next',
       },
     ],

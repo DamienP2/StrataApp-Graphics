@@ -27,8 +27,8 @@ import './cameras.css';
  * empty set. Saved with the rest of the settings (the save bar); what is
  * chosen in Mask is tried at once (the saved one back when the camera is
  * left). What changes the antenne is confirmed while a graphic of the
- * camera is on air. Which camera a project follows is the project's
- * (Designer › All templates › Tracking).
+ * camera is on air. Which camera a template uses is its own
+ * (Designer › template › Caméra).
  */
 
 type Edit = (fn: (x: InputConfig) => void) => void;

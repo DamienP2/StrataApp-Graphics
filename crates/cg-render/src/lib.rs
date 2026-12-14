@@ -431,15 +431,13 @@ struct Ctx<'a> {
     /// hashed (`item_key`), for the sprites.
     item_index: usize,
     item_key: u64,
-    /// Where the project's tracked camera looks, and the picture its
-    /// layers are laid out in (anchored layers follow it).
-    camera: Option<(cg_core::tracking::CameraSample, f64, f64)>,
-    /// The people that camera sees (the layers anchored behind them are cut).
+    /// The template fixed to the set: where its picture goes (its pose,
+    /// moved as its camera sees the set now), and whether that camera moves
+    /// it (drawn again on each frame); none: where it was designed.
+    place: Option<(Option<Transform>, bool)>,
+    /// The people its camera sees (its mask on): the whole template is cut
+    /// where they are.
     people: Option<&'a cg_core::tracking::People>,
-    /// They cannot be found now (lost, its camera cutting nobody out, the cut
-    /// out cut) and the project hides the layers behind them meanwhile
-    /// (`ProjectTracking::uncut`).
-    people_lost: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -456,9 +454,8 @@ impl<'a> Ctx<'a> {
             lang: self.lang,
             item_index: self.item_index,
             item_key: self.item_key,
-            camera: self.camera,
+            place: self.place,
             people: self.people,
-            people_lost: self.people_lost,
         }
     }
 
@@ -1006,21 +1003,17 @@ impl Renderer {
                     lang: &project.language,
                     item_index: $i,
                     item_key: *a.key.get_or_init(|| item_key(a.item)),
-                    // The project's camera; its tracking off, none: the
-                    // layers behind the people drawn as any layer.
-                    camera: project
-                        .camera()
-                        .and_then(|c| state.cameras.get(c))
-                        .map(|c| (*c, dw as f64, dh as f64)),
-                    people: project
-                        .camera()
+                    // Its camera: fixed to the set (its tracking not cut),
+                    // behind the people it sees (its mask not cut; nobody
+                    // found: in front of them).
+                    place: placed(t, a.item, state, dw as f64, dh as f64),
+                    people: t
+                        .track
+                        .camera
+                        .as_ref()
+                        .filter(|_| t.track.mask && !a.item.off.no_mask)
                         .and_then(|c| state.people.get(c))
                         .map(|p| &**p),
-                    // Nobody found (lost, or its camera cutting nobody out): as the project says.
-                    people_lost: project.tracking.uncut == cg_core::Uncut::Hide
-                        && project
-                            .camera()
-                            .is_some_and(|c| state.people_lost.contains(c)),
                 }
             }};
         }
@@ -1159,7 +1152,11 @@ impl Renderer {
                         (a.height * dh as f64) as f32,
                     )
                 })
-                .map(|r| build_mask(pm, None, r, root));
+                // Fixed to the set: its zone goes with it.
+                .map(|r| build_mask(pm, None, r, match ctx.place {
+                    Some((Some(p), _)) => root.pre_concat(p),
+                    _ => root,
+                }));
             let alpha = on_air[i].alpha;
             if moved(&on_air[i]) {
                 // The graphic going in a « Fade » zone (or fading, sliding the
@@ -1444,9 +1441,8 @@ impl Renderer {
                 k.add(&template.id).add(data);
                 k.finish()
             },
-            camera: None,
+            place: None,
             people: None,
-            people_lost: false,
         };
         // As on air: only what is inside the template's zone.
         let zone_mask = project
@@ -1523,6 +1519,12 @@ impl Renderer {
         mask: Option<&Mask>,
     ) {
         let planning = self.steps.plan.is_some();
+        // The template fixed to the set: its picture where its camera sees it.
+        let parent_tf = match (parent, ctx.place) {
+            (None, Some((Some(p), _))) => parent_tf.pre_concat(p),
+            (None, Some((None, _))) => return,
+            _ => parent_tf,
+        };
         // The layers of a Lottie group the operator controls follow its clock.
         let remapped;
         let mut clocked = false;
@@ -1583,12 +1585,6 @@ impl Renderer {
                 let age = ctx.time_for(layer).age_secs;
                 cg_core::anim::apply_motion(&mut r.values, m, ctx.frame, ctx.fps, age);
             }
-            // Anchored to the scene: where the camera sees it now.
-            if let (Some(track), Some((cam, w, h)), None) =
-                (&layer.anchor, ctx.camera, &layer.parent)
-            {
-                cg_core::anim::apply_track(&mut r.values, track, &cam, w, h);
-            }
             let opacity = parent_opacity * r.num(Prop::Opacity).clamp(0.0, 1.0) as f32;
             if opacity <= 0.0 {
                 continue;
@@ -1617,18 +1613,12 @@ impl Renderer {
                 Some((true, None)) if !matches!(layer.kind, LayerKind::Group { .. }) => continue,
                 _ => (tf, mask),
             };
-            // Behind the people the camera sees: cut where they are.
+            // The template behind the people its camera sees: each of its
+            // layers cut where they are.
             let held;
-            // Fixed to the set or not: the people are where the camera sees them.
             let mask = match ctx.people {
-                Some(people) if layer.is_behind() && !planning => {
+                Some(people) if parent.is_none() && !planning => {
                     held = self.behind_people(pm, people, mask);
-                    Some(&held)
-                }
-                // They cannot be found now and the project hides them: cut
-                // everywhere (else whole, in front of them).
-                None if ctx.people_lost && layer.is_behind() && !planning => {
-                    held = Mask::new(pm.width(), pm.height()).expect("valid size");
                     Some(&held)
                 }
                 _ => mask,
@@ -1865,7 +1855,7 @@ impl Renderer {
     ) -> (cache::Motion, Option<cache::Motion>) {
         use cache::Motion;
         // It (or a group it is in) repeats a movement: drawn again on each frame.
-        if loops(ctx.template, r.layer, ctx.camera.is_some(), ctx.people.is_some() || ctx.people_lost) {
+        if ctx.place.is_some_and(|(_, moving)| moving) || ctx.people.is_some() || loops(ctx.template, r.layer) {
             return (Motion::Moving, None);
         }
         // Rows going by (a crawl, pages): placed anew on each frame; for its
@@ -3435,15 +3425,28 @@ fn load_svg(path: &Path) -> Option<Pixmap> {
     Some(pm)
 }
 
-/// The layer or one of its parents repeats a movement (`Layer::motion`),
-/// or follows the camera (`Layer::anchor`, `tracked`: the graphic has one),
-/// or passes behind the people it sees (`people`: they are found).
-fn loops(t: &Template, layer: &cg_core::Layer, tracked: bool, people: bool) -> bool {
+/// Where a graphic on air fixed to the set is drawn (`TemplateTrack::place`,
+/// its tracking not cut by the operator), in the `w` × `h` picture it is
+/// laid out in (none: nowhere, its camera looks away); whether its camera
+/// moves it. None: where it was designed.
+fn placed(t: &Template, item: &cg_core::PlayoutItem, state: &ChannelState, w: f64, h: f64) -> Option<(Option<Transform>, bool)> {
+    let track = &t.track;
+    let cam = track.camera.as_ref().filter(|_| track.tracking && !item.off.no_tracking)?;
+    let seen = state.cameras.get(cam);
+    let moving = seen.is_some() && track.pose.anchor.is_some();
+    let tf = track
+        .place(seen, w, h)
+        .map(|(k, x, y)| Transform::from_row(k as f32, 0.0, 0.0, k as f32, x as f32, y as f32));
+    Some((tf, moving))
+}
+
+/// The layer or one of its parents repeats a movement (`Layer::motion`).
+fn loops(t: &Template, layer: &cg_core::Layer) -> bool {
     let mut at = Some(layer);
     for _ in 0..64 {
         let Some(l) = at else { break };
         let repeats = l.motion.as_ref().is_some_and(|m| !slide(m));
-        if repeats || (l.anchor.is_some() && tracked) || (people && l.is_behind()) {
+        if repeats {
             return true;
         }
         at = l
@@ -4043,6 +4046,7 @@ mod tests {
             .apply(
                 &project,
                 Command::Take {
+                    off: Default::default(),
                     zone: None,
                     layer: Some(50),
                     template_id: "credits".into(),
@@ -4087,6 +4091,7 @@ mod tests {
             .apply(
                 &project,
                 Command::Take {
+                    off: Default::default(),
                     zone: None,
                     layer: Some(50),
                     template_id: "credits".into(),
@@ -4120,6 +4125,7 @@ mod tests {
             .apply(
                 &project,
                 Command::Take {
+                    off: Default::default(),
                     zone: Some("lower-third".into()),
                     layer: None,
                     template_id: "lower-third".into(),
@@ -4168,6 +4174,7 @@ mod tests {
         let data =
             |name: &str| std::collections::BTreeMap::from([("name".to_string(), name.to_string())]);
         let take = |name: &str| Command::Take {
+            off: Default::default(),
             zone: Some("lower-third".into()),
             layer: None,
             template_id: "lower-third".into(),
@@ -4211,6 +4218,7 @@ mod tests {
     fn a_how_slides_the_graphic_in() {
         let project = sample::demo_project();
         let take = Command::Take {
+            off: Default::default(),
             zone: Some("lower-third".into()),
             layer: None,
             template_id: "lower-third".into(),
@@ -4490,6 +4498,7 @@ mod tests {
                 .apply(
                     &project,
                     Command::Take {
+                        off: Default::default(),
                         zone: None,
                         layer: Some(layer),
                         template_id: id.into(),
@@ -4532,6 +4541,7 @@ mod tests {
             .apply(
                 &project,
                 Command::Take {
+                    off: Default::default(),
                     zone: None,
                     layer: Some(1),
                     template_id: "lower-third".into(),
@@ -4579,6 +4589,7 @@ mod tests {
         // Taken in the full-screen zone.
         let mut state = ChannelState::default();
         let take = Command::Take {
+            off: Default::default(),
             zone: None,
             layer: Some(50),
             template_id: "lot".into(),
@@ -4629,6 +4640,7 @@ mod tests {
         let project = Arc::new(project);
         let mut state = ChannelState::default();
         let take = Command::Take {
+            off: Default::default(),
             zone: None,
             layer: Some(50),
             template_id: "news".into(),

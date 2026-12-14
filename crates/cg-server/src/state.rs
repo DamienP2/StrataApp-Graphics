@@ -561,8 +561,6 @@ impl AppState {
 
     pub async fn save_project(&self, mut project: Project) -> anyhow::Result<Arc<Project>> {
         project.ensure_zones();
-        // An older project (a file imported, a version restored): its tracking the project's.
-        crate::cameras::migrate_project(&mut project);
         // Written (compact) off the library lock, saves in turn; the
         // library is locked only to swap the project in.
         let _saving = self.saving.lock().await;
@@ -634,11 +632,9 @@ impl AppState {
             ch.loaded.set(loaded);
         }
         {
-            // Another project: nothing on air, the channel's tracking and cut out back on.
+            // Another project: nothing on air.
             let mut st = ch.state.write().await;
             st.layers.clear();
-            st.tracking_off = false;
-            st.cut_off = false;
         }
         self.persist_loaded_projects().await;
         self.broadcast_channel(ch).await;
@@ -941,7 +937,7 @@ impl AppState {
             .collect::<Vec<_>>()
             .join(", ");
         let detail = match &cmd {
-            Command::Tracking { on } | Command::Cut { on } => if *on { "on" } else { "off" }.into(),
+            Command::Tracking { on, .. } | Command::Mask { on, .. } => if *on { "on" } else { "off" }.into(),
             _ => String::new(),
         };
         let action = crate::antenna::action_name(&cmd);
@@ -949,7 +945,7 @@ impl AppState {
             let mut st = ch.state.write().await;
             let before = st.clone();
             st.apply(project, cmd).map_err(|e| e.to_string())?;
-            if (st.tracking_off, st.cut_off) == (before.tracking_off, before.cut_off) {
+            if st.layers == before.layers {
                 *st = before;
                 return Ok(st.clone());
             }
@@ -1093,17 +1089,30 @@ impl AppState {
                     }
                 }
             }
-            // The channel's cameras: as they were before this action only
-            // (another action leaves them as they are now).
-            let camera = (st.tracking_off, st.cut_off);
-            (before.tracking_off, before.cut_off) = match step.action.as_str() {
-                "tracking" => (before.tracking_off, camera.1),
-                "cut" => (camera.0, before.cut_off),
-                _ => camera,
-            };
-            if matches!(step.action.as_str(), "tracking" | "cut") {
+            // The tracking and the mask of the graphics on air: as they
+            // were before this action only (another action leaves them as
+            // they are now).
+            let tracking = step.action == "tracking";
+            let mask = step.action == "mask";
+            if tracking || mask {
+                let was: BTreeMap<u32, cg_core::playout::CameraOff> = before.layers.iter().map(|(l, it)| (*l, it.off)).collect();
                 before.layers = st.layers.clone();
                 before.played = st.played.clone();
+                for (l, it) in before.layers.iter_mut() {
+                    if let Some(w) = was.get(l) {
+                        if tracking {
+                            it.off.no_tracking = w.no_tracking;
+                        } else {
+                            it.off.no_mask = w.no_mask;
+                        }
+                    }
+                }
+            } else {
+                for (l, it) in before.layers.iter_mut() {
+                    if let Some(now) = st.layers.get(l).filter(|n| n.template_id == it.template_id) {
+                        it.off = now.off;
+                    }
+                }
             }
             *st = before;
             if let Some(p) = &project {
@@ -1524,14 +1533,16 @@ mod tests {
         let id = s.channels.keys().next().unwrap().clone();
         let pid = s.summaries().await[0].id.clone();
         let me = Actor { kind: ActorKind::User, id: "u1".into(), name: "Ann".into() };
-        // The project's tracking off: nothing to drive.
+        // No template uses a camera: nothing to drive.
         s.load_project(&id, Some(pid.clone())).await.unwrap();
-        assert!(s.command(&id, Command::Tracking { on: false }, &me).await.is_err());
-        // On, with Caméra 1, for all its templates.
+        let off = |on: bool| Command::Tracking { on, zone: None, layer: None };
+        let mask = |on: bool| Command::Mask { on, zone: None, layer: None };
+        assert!(s.command(&id, off(false), &me).await.is_err());
+        // A template with Caméra 1, tracking and mask.
         let mut p = (*s.project(&pid).await.unwrap()).clone();
         let zone = p.zones[0].id.clone();
         let first = p.templates.iter().position(|t| t.zone == zone).unwrap();
-        p.tracking = cg_core::ProjectTracking { on: true, camera: Some("cam-1".into()), ..Default::default() };
+        p.templates[first].track = cg_core::tracking::TemplateTrack { camera: Some("cam-1".into()), tracking: true, mask: true, ..Default::default() };
         s.save_project(p.clone()).await.unwrap();
         s.load_project(&id, Some(pid.clone())).await.unwrap();
         let ch = s.channel(&id).unwrap().clone();
@@ -1550,47 +1561,30 @@ mod tests {
         let inputs = s.config.load().inputs.clone();
         let take = Command::take(&zone, &p.templates[first].id);
         s.command(&id, take, &me).await.unwrap();
-        let layers = ch.state.read().await.layers.clone();
-        // On air: the project's camera.
+        let layer = *ch.state.read().await.layers.keys().next().unwrap();
         assert_eq!(ch.cameras_on_air(&ch.state.read().await.clone()).into_iter().collect::<Vec<_>>(), vec!["cam-1".to_string()]);
         asrun();
 
-        // Its tracking cut: the pose held, its graphics as they are.
-        let st = s.command(&id, Command::Tracking { on: false }, &me).await.unwrap();
-        assert!(st.tracking_off && !st.cut_off && st.layers == layers);
+        // Its tracking cut: on the graphic, nothing else.
+        let st = s.command(&id, off(false), &me).await.unwrap();
+        assert!(st.layers[&layer].off.no_tracking && !st.layers[&layer].off.no_mask);
         assert_eq!(asrun(), vec![entry("tracking", "Caméra 1", "off")]);
         // Cut again: nothing more (no step to undo, nothing written).
         let steps = ch.ops.undo_list().len();
-        s.command(&id, Command::Tracking { on: false }, &me).await.unwrap();
+        s.command(&id, off(false), &me).await.unwrap();
         assert_eq!((ch.ops.undo_list().len(), asrun().len()), (steps, 0));
-        // Its cut out cut.
-        let st = s.command(&id, Command::Cut { on: false }, &me).await.unwrap();
-        assert_eq!((st.tracking_off, st.cut_off), (true, true));
-        assert_eq!(asrun(), vec![entry("cut", "Caméra 1", "off")]);
+        // Its mask cut.
+        let st = s.command(&id, mask(false), &me).await.unwrap();
+        assert!(st.layers[&layer].off.no_tracking && st.layers[&layer].off.no_mask);
+        assert_eq!(asrun(), vec![entry("mask", "Caméra 1", "off")]);
         // Never the cameras' settings (their delay at the mixer).
         assert_eq!(s.config.load().inputs, inputs);
-
-        // A graphic out, then undone: the switches stay as they are now.
-        s.command(&id, Command::TakeOut { zone: Some(zone.clone()), layer: None }, &me).await.unwrap();
+        // Undone one at a time: the mask, then the tracking.
         let st = s.undo(&id, &me).await.unwrap();
-        assert_eq!((st.tracking_off, st.cut_off), (true, true));
-        // Undone one at a time: the cut out, the tracking, the graphic left alone.
+        assert!(st.layers[&layer].off.no_tracking && !st.layers[&layer].off.no_mask);
         let st = s.undo(&id, &me).await.unwrap();
-        assert_eq!((st.tracking_off, st.cut_off), (true, false));
-        let st = s.undo(&id, &me).await.unwrap();
-        assert!(!st.tracking_off && !st.cut_off);
-        assert_eq!(st.layers.keys().collect::<Vec<_>>(), layers.keys().collect::<Vec<_>>());
+        assert_eq!(st.layers[&layer].off, Default::default());
         asrun();
-
-        // Another project: the switches back on.
-        s.command(&id, Command::Cut { on: false }, &me).await.unwrap();
-        s.load_project(&id, Some(pid.clone())).await.unwrap();
-        let st = ch.state.read().await.clone();
-        assert!(!st.cut_off);
-        asrun();
-        // Nothing on air: named after the camera of the project.
-        s.command(&id, Command::Tracking { on: false }, &me).await.unwrap();
-        assert_eq!(asrun(), vec![entry("tracking", "Caméra 1", "off")]);
 
         // Driven by those who drive the channel: an operator, not a viewer.
         let user = |rights: &str| {

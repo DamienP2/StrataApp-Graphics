@@ -3,10 +3,9 @@ import { MAIN_FORMAT } from '../../../engine/types';
 import { projectFormats } from '../../../engine/formats';
 import { publishState } from '../../../engine/drafts';
 import { t, tc } from '../../../i18n';
-import { useTrackPreview } from '../../../designer/Tracking';
-import { isBehind } from '../../../engine/tracking';
-import { designer, hasLayer, layers, project, selected, shown, template, withText } from '../../probe';
-import { dd, openWhenReady } from './logic';
+import { useTemplateCam } from '../../../designer/Tracking';
+import { designer, hasLayer, project, selected, shown, template, withText } from '../../probe';
+import { openWhenReady } from './logic';
 
 /*
  * Before air: what the Operator sets, the formats, the safe areas, camera
@@ -19,62 +18,19 @@ const addRect: Lesson['steps'][number] = {
   at: rectTool,
   done: () => hasLayer('rect'),
 };
-/** The camera of the preview, over the stage. */
-const cameraList = () => dd(shown('.tpv .dd-btn'));
 /** The safe areas' margins in the Display menu. */
 const safeMenuOpen = () => !!withText('.ux2-drow.open', t('Safe area'));
 /** The number of versions in the History list. */
 const versions = () => document.querySelectorAll('.history-pop .pjp-restore').length;
-/** The layer's Set section (right panel). */
-function setSection(): HTMLElement | null {
-  for (const s of document.querySelectorAll<HTMLElement>('.pp-group'))
-    if (s.querySelector(':scope > header span')?.textContent === tc('layer', 'Set') && s.getClientRects().length) return s;
-  return null;
-}
-/** A row of the Set section by its label (its header while it is folded). */
-function setRow(label: string): Element | null {
-  const s = setSection();
-  if (!s) return null;
-  if (!s.classList.contains('open')) return s.querySelector('header');
-  return [...s.querySelectorAll('.tpv-row')].find((r) => r.querySelector('span')?.textContent === t(label)) ?? s;
-}
-/** The Set section's « Place on the set ». */
-const placeButton = () => {
-  const s = setSection();
-  return s && !s.classList.contains('open') ? s.querySelector('header') : (s?.querySelector('.tpv-place') ?? null);
-};
-/** The project's tracking: All templates (no template open), Tracking on (and its cut out). */
-const projectTracking = (cut = false): Lesson['steps'][number][] => [
-  {
-    say: { fr: 'Cliquez dans le vide sous les modèles : à droite, Tous les modèles.', en: 'Click the empty space under the templates: on the right, All templates.' },
-    at: '.template-list',
-    done: () => !template(),
-  },
-  {
-    say: { fr: 'Tracking : activez-le et choisissez la caméra. Tous les modèles du projet la suivent (à l’antenne après Publier).', en: 'Tracking: switch it on and choose the camera. Every template of the project follows it (on air after Publish).' },
-    at: () => shown('.ptk > header .wk-tog'),
-    done: () => !!project()?.tracking?.on,
-  },
-  ...(cut
-    ? [
-        {
-          say: { fr: 'Sans découpe : masqués, ou devant les personnes, pour tous les calques derrière elles. La découpe se règle sur la caméra (Caméras › Masque).', en: 'Without cut out: hidden, or in front of the people, for every layer behind them. The cut out is set on the camera (Cameras › Mask).' },
-          at: () => withText('.ptk-row', t('Without cut out')),
-          done: 'next' as const,
-        },
-      ]
-    : []),
-  {
-    say: { fr: 'Rouvrez un modèle.', en: 'Open a template again.' },
-    at: '.template-list .template-item',
-    done: () => !!template(),
-  },
-];
-/** A simulated camera, chosen over the stage. */
-const simulated: Lesson['steps'][number] = {
-  say: { fr: 'Au-dessus de l’aperçu : choisissez « Simulée ». Pas besoin de la vraie.', en: 'Above the preview: choose « Simulated ». No need for the real one.' },
-  at: cameraList,
-  done: () => !!useTrackPreview.getState().sim,
+/** The template's Caméra section (right panel, nothing selected). */
+const cameraSection = () => shown('[data-testid="camera-section"]');
+/** A switch of the Caméra section by its label. */
+const cameraRow = (label: string) => [...(cameraSection()?.querySelectorAll('.ptk-row') ?? [])].find((r) => r.querySelector('span')?.textContent === tc('trk', label)) ?? null;
+/** The template's own settings: nothing selected. */
+const templateSettings: Lesson['steps'][number] = {
+  say: { fr: 'Cliquez dans le vide autour de l’image : à droite, les réglages du modèle.', en: 'Click the empty space around the picture: on the right, the template’s settings.' },
+  at: '.stage-holder',
+  done: () => !selected().length && !!cameraSection(),
 };
 /** Brings what a step points at into view once it is there (the right panel scrolls). */
 const reveal = (at: () => Element | null) => () => {
@@ -187,19 +143,18 @@ export const lessons: Lesson[] = [
     title: { fr: 'Fixé au décor', en: 'Fixed to the set' },
     setup: { kind: 'designer' },
     steps: [
-      ...projectTracking(),
-      simulated,
       addRect,
+      templateSettings,
       {
-        say: { fr: 'Décor : Fixé au décor. À l’antenne, il suit la caméra du projet (son nom à côté ; en orange s’il a été posé avec une autre).', en: 'Set: Fixed to the set. On air, it follows the project’s camera (its name beside; orange when placed with another).' },
-        before: reveal(() => setSection()),
-        at: () => setRow('Fixed to the set'),
-        done: () => selected().some((l) => !!l.anchor),
+        say: { fr: 'Caméra : choisissez-la, puis activez Tracking. Tout le modèle suit la caméra (à l’antenne après Publier).', en: 'Camera: choose it, then switch Tracking on. The whole template follows the camera (on air after Publish).' },
+        before: reveal(cameraSection),
+        at: () => cameraRow('Tracking'),
+        done: () => !!template()?.track?.tracking,
       },
       {
-        say: { fr: 'Tirez Pan : le calque reste sur le plateau.', en: 'Drag Pan: the layer stays on the set.' },
-        at: () => shown('.tpv-sl'),
-        done: () => Math.abs((useTrackPreview.getState().sim?.pan ?? 0) - (useTrackPreview.getState().rest?.pan ?? 0)) > 0.5,
+        say: { fr: 'Positionnement : Placer. Déplacez-le et agrandissez-le sur l’image de la caméra, sans changer son dessin. Puis Terminer.', en: 'Positioning: Place. Move and scale it over the camera’s picture, without changing its design. Then Done.' },
+        at: () => shown('[data-testid="pose"]') ?? shown('[data-testid="pose-place"]'),
+        done: () => !!template()?.track?.pose && !useTemplateCam.getState().placing,
       },
     ],
   },
@@ -210,19 +165,18 @@ export const lessons: Lesson[] = [
     title: { fr: 'Derrière les personnes', en: 'Behind the people' },
     setup: { kind: 'designer' },
     steps: [
-      ...projectTracking(true),
       addRect,
+      templateSettings,
       {
-        say: { fr: 'Décor : Derrière les personnes. Le calque passe derrière les gens filmés par la caméra du projet, fixé au décor ou non (la découpe se règle sur la caméra : Caméras › Masque).', en: 'Set: Behind the people. The layer goes behind the people the project’s camera films, fixed to the set or not (the cut out is set on the camera: Cameras › Mask).' },
-        before: reveal(() => setRow('Behind the people')),
-        at: () => setRow('Behind the people'),
-        done: () => layers().some(isBehind),
+        say: { fr: 'Caméra : choisissez-la, puis activez Masque. Tout le modèle passe derrière les personnes qu’elle filme (la découpe se règle sur la caméra : Caméras › Masque).', en: 'Camera: choose it, then switch Mask on. The whole template goes behind the people it films (the cut out is set on the camera: Cameras › Mask).' },
+        before: reveal(cameraSection),
+        at: () => cameraRow('Mask'),
+        done: () => !!template()?.track?.mask,
       },
       {
-        say: { fr: 'Placer sur le plateau, puis cliquez le sol dans l’aperçu : il s’y pose, à la bonne distance.', en: 'Place on the set, then click the floor in the preview: it lands there, at the right distance.' },
-        before: reveal(() => setSection()),
-        at: () => (useTrackPreview.getState().placing ? shown('.tpv-floor') : placeButton()),
-        done: () => selected().some((l) => !!l.anchor?.distance) || !useTrackPreview.getState().cam,
+        say: { fr: 'Caméra en fond : son image sous la scène, pour voir.', en: 'Camera in background: its picture under the stage, to see.' },
+        at: () => cameraRow('Camera in background'),
+        done: 'next',
       },
     ],
   },

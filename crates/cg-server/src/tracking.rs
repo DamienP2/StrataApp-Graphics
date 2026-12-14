@@ -826,8 +826,14 @@ impl Tracking {
         let running = lock(&self.inner.running);
         let frozen = lock(&self.inner.frozen);
         let mut out = BTreeMap::new();
-        // The project's camera (its tracking off: none).
-        if let Some(id) = p.camera() {
+        // The cameras of its templates fixed to the set.
+        let ids: std::collections::BTreeSet<&str> = p
+            .templates
+            .iter()
+            .filter(|t| t.track.tracking)
+            .filter_map(|t| t.track.camera.as_deref())
+            .collect();
+        for id in ids {
             let seen = running.get(id).and_then(|r| {
                 r.cam.lead.fetch_max(lead, Ordering::Relaxed);
                 r.cam.frame.store(frame.as_micros() as u64, Ordering::Relaxed);
@@ -1715,7 +1721,8 @@ mod tests {
     #[test]
     fn graphics_stay_where_a_camera_was_last_seen() {
         let mut p = cg_core::sample::demo_project();
-        p.tracking = cg_core::ProjectTracking { on: true, camera: Some("fr7".into()), ..Default::default() };
+        p.templates[0].track.camera = Some("fr7".into());
+        p.templates[0].track.tracking = true;
         let frame = Duration::from_millis(20);
         let t = Tracking::default();
         let mut c = input(free_port(), 0);

@@ -2153,9 +2153,6 @@ fn blend_name(k: &[u8; 4]) -> Option<&'static str> {
 
 fn layer(name: &str, kind: LayerKind) -> Layer {
     Layer {
-        anchor: None,
-        behind: false,
-        uncut: Default::default(),
         widget: None,
         lit: None,
         list: None,

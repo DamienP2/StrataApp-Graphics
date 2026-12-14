@@ -78,6 +78,7 @@ fn main() {
                 let _ = st.apply(
                     &p,
                     Command::Take {
+                        off: Default::default(),
                         zone: Some(zone.clone()),
                         layer: None,
                         template_id: tid.clone(),

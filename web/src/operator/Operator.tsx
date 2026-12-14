@@ -22,7 +22,7 @@ import { Centre, OperatorBound, StartStatus } from '../widgets/centre';
 import { LiveTime, useTicker } from '../engine/LiveTime';
 import { formatFor, inFormat, projectFormats } from '../engine/formats';
 import { api, can, thumbnailUrl, useApp, type Live } from '../store';
-import { Program } from '../output/Program';
+import { Placed, Program } from '../output/Program';
 import { ColorField, NumberField, Segmented, TextInput } from '../ui/fields';
 import { KeyScope, SliderNum } from '../widgets/kit';
 import { DataSetHand, DataSetPanel, DataSetSource, datasetUse, manualKey, shownData, sourcePatch, steppedDatasets, useSingleRowSets } from './DataSets';
@@ -41,8 +41,7 @@ import { lang, t, tc, tn } from '../i18n';
 import { TakenNotice, TakeOver, useZoneLocks, ZonesButton } from './ZoneBar';
 import { Avatar, OperatorTop } from './Presence';
 import { requestUndo, UndoShortcut } from './UndoToast';
-import { MonitorKeys, MonitorPeople, MonitorPicture, cameraOfTemplate, useCameraAlerts, useChannelCamera } from './ChannelCamera';
-import { cameraOf, TemplateCamera, TrackContext, TrackingShown } from '../engine/tracking';
+import { MonitorPeople, MonitorPicture, useCameraAlerts, zoneCamera, ZoneKeys, type ZoneGraphic } from './ChannelCamera';
 import { KeyCap, openShortcuts } from './ShortcutsOverlay';
 import { ScheduleCell, ScheduleTop, TimecodeChip, toggleScheduleList } from './Schedule';
 import { actionLabel, useShortcuts } from './shortcuts';
@@ -426,17 +425,20 @@ export function Operator({ channelId }: { channelId: string | null }) {
     ).catch((e) => toast((e as Error).message, 'error'));
   const item = rundown.find((r) => r.id === cued && playable(r.templateId)) ?? null;
   const template = item ? project?.templates.find((t) => t.id === item.templateId) : undefined;
-  // The camera of the graphics on air (else of the one selected): under the graphics on the monitor, its people over those behind them.
-  const cam = useChannelCamera(liveState, project, item?.templateId);
-  // The project's tracking off: no camera, no keys under the monitors (as before the tracking).
-  const tracked = !!project?.templates.some((x) => cameraOf(project, x));
+  // Tracking and Masque of each zone: the Preview's say what the cued graphic goes on air with (all on
+  // when another one is cued), On air's act on the graphics on air. Their camera under them, unless hidden.
   const [airShown, setAirShown] = useCameraShown('strata.opCamera');
   const [pvShown, setPvShown] = useCameraShown('strata.opPvCamera');
-  const airView = { cam: airShown, trk: airShown, cut: airShown };
-  const pvView = { cam: pvShown, trk: pvShown, cut: pvShown };
+  const [pvOff, setPvOff] = useState<{ id?: string; noTracking?: boolean; noMask?: boolean }>({});
+  const pvFlags = pvOff.id === cued ? { noTracking: pvOff.noTracking, noMask: pvOff.noMask } : {};
   const pvSceneRef = useRef<HTMLDivElement>(null);
-  const pvCamId = project && item?.templateId ? cameraOfTemplate(project, item.templateId) : undefined;
-  const showCam = airView.cam && !!cam.id;
+  const pvGraphics: ZoneGraphic[] = template ? [{ template, item: pvFlags }] : [];
+  const pvCam = zoneCamera(pvGraphics);
+  const airGraphics: ZoneGraphic[] = busItems(allLayers, 0).flatMap(([, it]) => {
+    const tpl = project?.templates.find((x) => x.id === it.templateId);
+    return tpl ? [{ template: tpl, item: it }] : [];
+  });
+  const airCam = zoneCamera(airGraphics);
   const readMode: ReadMode = item?.read ?? 'live';
   // Its data sets with one row at most: nothing to choose, no block for them.
   const singleRow = useSingleRowSets(template ? usedDatasets(template) : [], draft);
@@ -531,7 +533,8 @@ export function Operator({ channelId }: { channelId: string | null }) {
   };
   const takeItem = (r: RundownItem, extra?: Record<string, string>) => {
     const tpl = project?.templates.find((x) => x.id === r.templateId);
-    command({ action: 'take', zone: zoneOf(r)?.id, templateId: r.templateId, data: { ...dataOf(r), ...(tpl ? sourcePatch(tpl) : {}), ...extra }, rundownId: r.id });
+    const off = r.id === cued ? { ...(pvFlags.noTracking ? { noTracking: true } : {}), ...(pvFlags.noMask ? { noMask: true } : {}) } : {};
+    command({ action: 'take', zone: zoneOf(r)?.id, templateId: r.templateId, data: { ...dataOf(r), ...(tpl ? sourcePatch(tpl) : {}), ...extra }, rundownId: r.id, ...off });
   };
   /** The NEXT row the operator chose for a data set of the graphic on air (in the cued item), if it is that one. */
   const nextRowOf = (onAir: PlayoutItem, key: string) => (item && onAirByItem.get(item.id) === onAir ? parseInt(draft[rowKey(key)] ?? '', 10) || undefined : undefined);
@@ -618,7 +621,6 @@ export function Operator({ channelId }: { channelId: string | null }) {
   const programs = visible.length ? visible : pictures.slice(0, 1);
   const main = pictures[0];
   const previewFormat = formatFor(project, main.width, main.height);
-  const pvStage = { w: previewFormat.width, h: previewFormat.height };
   const itemZone = item ? zoneOf(item) : undefined;
   const fps = project.frameRate.num / project.frameRate.den || 1;
   const lang = project.language || 'fr';
@@ -833,23 +835,19 @@ export function Operator({ channelId }: { channelId: string | null }) {
               {mon.preview && (
               <div className="opx-monitor">
                 <Screen width={previewFormat.width} height={previewFormat.height}>
-                  {template && pvCamId && pvView.cam && <MonitorPicture id={pvCamId} w={previewFormat.width} h={previewFormat.height} />}
+                  {template && pvCam.camera && pvShown && <MonitorPicture id={pvCam.camera} w={previewFormat.width} h={previewFormat.height} />}
                   {template && (
-                    <div ref={pvSceneRef} data-cam={pvCamId} style={{ position: 'absolute', inset: 0, ...areaClip(itemZone && zoneArea(itemZone, previewFormat.id, previewFormat.height > previewFormat.width)) }}>
-                      <TrackContext.Provider value={pvCamId ? pvStage : null}>
-                        <TemplateCamera.Provider value={pvCamId ?? ''}>
-                          <TrackingShown.Provider value={pvView.trk}>
-                            <PreviewScene template={template} format={previewFormat.id} data={previewData} fps={fps} run={pv} lang={lang} />
-                          </TrackingShown.Provider>
-                        </TemplateCamera.Provider>
-                      </TrackContext.Provider>
+                    <div ref={pvSceneRef} style={{ position: 'absolute', inset: 0 }}>
+                      <Placed template={template} item={pvFlags} w={previewFormat.width} h={previewFormat.height} maxFps={MONITOR_FPS} clip={areaClip(itemZone && zoneArea(itemZone, previewFormat.id, previewFormat.height > previewFormat.width))}>
+                        <PreviewScene template={template} format={previewFormat.id} data={previewData} fps={fps} run={pv} lang={lang} />
+                      </Placed>
                     </div>
                   )}
-                  {template && pvCamId && pvView.cam && pvView.cut && <MonitorPeople id={pvCamId} w={previewFormat.width} h={previewFormat.height} scene={pvSceneRef} />}
+                  {template && pvCam.camera && pvShown && pvCam.mask && <MonitorPeople id={pvCam.camera} w={previewFormat.width} h={previewFormat.height} scene={pvSceneRef} />}
                 </Screen>
               </div>
               )}
-              {project && tracked && <MonitorKeys live={liveState} project={project} ids={[]} next={item?.templateId} shown={pvShown} onShown={setPvShown} />}
+              {pvGraphics.length > 0 && <ZoneKeys graphics={pvGraphics} shown={pvShown} onShown={setPvShown} onTracking={(on) => setPvOff({ ...pvFlags, id: cued ?? undefined, noTracking: !on })} onMask={(on) => setPvOff({ ...pvFlags, id: cued ?? undefined, noMask: !on })} />}
             </section>
             {mon.preview && <Splitter axis="y" className="opx-gap opx-pv" value={layout.preview} min={160} max={900} reset={400} onChange={(v) => setLayout('preview', v)} />}
         </>
@@ -992,12 +990,12 @@ export function Operator({ channelId }: { channelId: string | null }) {
                   programs.map((p) => (
                     <div key={p.id} className={`opx-monitor ${simulation ? 'sim' : ''}`} style={{ flex: `${p.width / p.height} 1 0` }}>
                       <Screen width={p.width} height={p.height}>
-                        {showCam && cam.id && !p.bus && <MonitorPicture id={cam.id} w={p.width} h={p.height} />}
+                        {airShown && airCam.camera && !p.bus && <MonitorPicture id={airCam.camera} w={p.width} h={p.height} />}
                         <div ref={p.bus ? undefined : sceneRef} className="opc-scene">
                           {/* A monitor: 30 frames a second are enough (the HTML5 output runs at the display rate). */}
-                          <Program project={project} live={liveState} width={p.width} height={p.height} maxFps={MONITOR_FPS} bus={p.bus ?? 0} cutOff={cam.cutOff} frozen={cam.frozen} tracking={airView.trk} />
+                          <Program project={project} live={liveState} width={p.width} height={p.height} maxFps={MONITOR_FPS} bus={p.bus ?? 0} />
                         </div>
-                        {showCam && airView.cut && cam.id && !p.bus && !cam.cutOff[cam.id] && <MonitorPeople id={cam.id} w={p.width} h={p.height} scene={sceneRef} />}
+                        {airShown && airCam.camera && airCam.mask && !p.bus && <MonitorPeople id={airCam.camera} w={p.width} h={p.height} scene={sceneRef} />}
                       </Screen>
                       {simulation && (
                         <div className="opx-sim-mark" aria-hidden>
@@ -1011,7 +1009,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
                 )}
               </div>
               )}
-              {channelInfo && project && tracked && <MonitorKeys live={liveState} project={project} ids={cam.ids} next={item?.templateId} shown={airShown} onShown={setAirShown} onAir operate={operate} command={command} />}
+              {airGraphics.length > 0 && <ZoneKeys graphics={airGraphics} disabled={!operate} shown={airShown} onShown={setAirShown} onTracking={(on) => command({ action: 'tracking', on })} onMask={(on) => command({ action: 'mask', on })} />}
             </section>
             {mon.air && <Splitter axis="y" className="opx-gap opx-pv" value={layout.preview} min={160} max={900} reset={400} onChange={(v) => setLayout('preview', v)} />}
         </>

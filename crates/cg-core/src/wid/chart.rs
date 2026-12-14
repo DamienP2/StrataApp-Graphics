@@ -1546,9 +1546,6 @@ mod tests {
 
     pub(super) fn layer(c: Config) -> Layer {
         Layer {
-            anchor: None,
-            behind: false,
-            uncut: Default::default(),
             widget: None,
             lit: None,
             list: None,

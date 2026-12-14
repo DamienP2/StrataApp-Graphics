@@ -646,6 +646,7 @@ mod tests {
         project.templates.push(t);
         let mut state = ChannelState::default();
         let take = Command::Take {
+            off: Default::default(),
             zone: None,
             layer: Some(90),
             template_id: "ct".into(),
@@ -697,6 +698,7 @@ mod tests {
         project.templates.push(t.clone());
         let mut state = ChannelState::default();
         let take = Command::Take {
+            off: Default::default(),
             zone: None,
             layer: Some(90),
             template_id: "ct".into(),

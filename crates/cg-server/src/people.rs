@@ -27,8 +27,8 @@
 //! camera's tracking is late as much (the anchored graphics stay on the
 //! delayed picture). The frames it needs (`Status::need`) are measured and
 //! only shown. People no longer found (the picture lost, the cut out
-//! failing): the last ones stand in for `HELD`, then the layers behind them
-//! do as each says (`Layer::uncut`).
+//! failing): the last ones stand in for `HELD`, then the templates with a
+//! mask are drawn in front of them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -404,66 +404,40 @@ impl People {
         }
     }
 
-    /// The people the cameras of a project's graphics behind the people
-    /// see, for a frame shown at `shown`, and the cameras whose people
-    /// cannot be found now (their picture lost, their cut out failing, off).
-    pub fn for_project(
-        &self,
-        p: &cg_core::Project,
-        shown: SystemTime,
-    ) -> (BTreeMap<String, Arc<Found>>, BTreeSet<String>) {
+    /// The people the cameras of a project's templates with their mask on
+    /// see, for a frame shown at `shown` (none found: drawn in front of them).
+    pub fn for_project(&self, p: &cg_core::Project, shown: SystemTime) -> BTreeMap<String, Arc<Found>> {
         let cams = lock(&self.cams);
-        let set = lock(&self.set);
         let mut out = BTreeMap::new();
-        let mut lost = BTreeSet::new();
-        if set.is_empty() {
-            return (out, lost);
+        if lock(&self.set).is_empty() {
+            return out;
         }
         let lead = shown
             .duration_since(SystemTime::now())
             .map_or(0.0, |d| d.as_secs_f64());
         let at = instant_of(shown);
-        // The project's camera (its tracking off: none, no cut out).
-        let Some(id) = p.camera() else {
-            return (out, lost);
-        };
-        let cam = cams.get(id);
-        if let Some(cam) = cam {
+        let masked: BTreeSet<&str> = p
+            .templates
+            .iter()
+            .filter(|t| t.track.mask)
+            .filter_map(|t| t.track.camera.as_deref())
+            .collect();
+        for id in masked {
+            let Some(cam) = cams.get(id) else {
+                continue;
+            };
             let mut l = lock(&cam.lead);
             if lead > *l {
                 *l = lead;
                 drop(l);
                 cam.update_need();
             }
-        }
-        // Behind the people, fixed to the set or not: the picture alone is enough.
-        let behind = p.templates.iter().any(|t| t.layers.iter().any(|l| l.is_behind()));
-        if !behind {
-            return (out, lost);
-        }
-        match cam {
-            Some(cam) => {
-                cam.ask();
-                match cam.for_frame(at) {
-                    Seen::Found(f) => {
-                        out.insert(id.to_string(), f);
-                    }
-                    // The camera cuts nobody out: as the project says without them.
-                    Seen::Nobody => {
-                        lost.insert(id.to_string());
-                    }
-                    Seen::Lost => {
-                        lost.insert(id.to_string());
-                    }
-                }
+            cam.ask();
+            if let Seen::Found(f) = cam.for_frame(at) {
+                out.insert(id.to_string(), f);
             }
-            // Its picture set, the camera off.
-            None if set.contains(id) => {
-                lost.insert(id.to_string());
-            }
-            None => {}
         }
-        (out, lost)
+        out
     }
 
     /// Frames camera `id` needs at the mixer for its people (0: none cut out).
@@ -1674,10 +1648,9 @@ fn keyed_preview(
 }
 
 /// Template `tid` of `project` (`data` in it) held on air with camera `id`
-/// over `still`, the camera looking as `sample` says. Its layers behind the
-/// people go behind those found, as on air; a template with none behind
-/// them goes behind them whole (the cut out is what is looked at). Nobody
-/// found (no picture, the camera cutting nobody out): as on air.
+/// over `still`, the camera looking as `sample` says, behind the people
+/// found (the cut out is what is looked at); fixed to the set as on air.
+/// Nobody found (no picture, the camera cutting nobody out): in front.
 fn keyed_frame(
     r: &mut cg_render::Renderer,
     mut project: cg_core::Project,
@@ -1688,13 +1661,8 @@ fn keyed_frame(
     sample: Option<CameraSample>,
 ) -> Option<Pixmap> {
     let mut template = project.template(tid).or(project.draft(tid))?.clone();
-    if still.found.is_some() && !template.layers.iter().any(|l| l.is_behind()) {
-        for l in template.layers.iter_mut().filter(|l| l.parent.is_none()) {
-            l.behind = true;
-        }
-    }
-    project.tracking.on = true;
-    project.tracking.camera = Some(id.to_string());
+    template.track.camera = Some(id.to_string());
+    template.track.mask = true;
     let frame = template.hold_frame();
     let layer = project
         .zones
@@ -1717,14 +1685,8 @@ fn keyed_frame(
     if let Some(sample) = sample {
         st.cameras.insert(id.to_string(), sample);
     }
-    match &still.found {
-        Some(f) => {
-            st.people.insert(id.to_string(), f.clone());
-        }
-        // Nobody cut out: as the project says without them.
-        None => {
-            st.people_lost.insert(id.to_string());
-        }
+    if let Some(f) = &still.found {
+        st.people.insert(id.to_string(), f.clone());
     }
     let out = cg_render::OutputFormat {
         width: (W * KEYED) as u32,
@@ -2037,39 +1999,23 @@ mod tests {
     }
 
     #[test]
-    fn an_off_camera_with_a_picture_has_its_people_lost() {
+    fn only_the_cameras_of_masked_templates_are_asked() {
         let people = People::new(std::env::temp_dir());
         let mut p = cg_core::sample::demo_project();
         let mut t = cg_core::Template::blank("Band", "lower", 25.0);
-        let mut l = p.templates[0].layers[0].clone();
-        l.parent = None;
-        l.behind = true;
-        t.layers = vec![l];
+        t.track.camera = Some("am7".into());
+        t.track.tracking = true;
         p.templates = vec![t];
-        p.tracking = cg_core::ProjectTracking {
-            on: true,
-            camera: Some("am7".into()),
-            ..Default::default()
-        };
         *lock(&people.set) = ["am7".to_string()].into();
-        let (found, lost) = people.for_project(&p, SystemTime::now());
-        assert!(found.is_empty());
-        assert!(lost.contains("am7"));
-        // A camera with no picture: nothing to find, nothing lost.
-        p.tracking.camera = Some("fr7".into());
-        let (_, lost) = people.for_project(&p, SystemTime::now());
-        assert!(lost.is_empty());
-        // The camera cutting nobody out: nobody found (the layers behind the
-        // people as the project says without them).
-        p.tracking.camera = Some("am7".into());
-        let cam = Arc::new(Cam::new("sdi-1", Cut { method: Method::None, ..Cut::default() }, Plate::default()));
-        lock(&people.cams).insert("am7".into(), cam);
-        let (found, lost) = people.for_project(&p, SystemTime::now());
-        assert!(found.is_empty() && lost.contains("am7"));
-        // Its tracking off: nothing asked (the layers behind the people as any layer).
-        p.tracking.on = false;
-        let (found, lost) = people.for_project(&p, SystemTime::now());
-        assert!(found.is_empty() && lost.is_empty());
+        let cam = Arc::new(Cam::new("sdi-1", Cut::default(), Plate::default()));
+        lock(&people.cams).insert("am7".into(), cam.clone());
+        // Tracking only: nobody asked.
+        assert!(people.for_project(&p, SystemTime::now()).is_empty());
+        assert!(lock(&cam.asked).is_none());
+        // Its mask on: asked (nobody found yet).
+        p.templates[0].track.mask = true;
+        assert!(people.for_project(&p, SystemTime::now()).is_empty());
+        assert!(lock(&cam.asked).is_some());
     }
 
     /// A camera cuts out as its own settings say; tried on its page, at once.
@@ -2154,7 +2100,7 @@ mod tests {
             "props": {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0, "fill": [1.0, 0.0, 0.0, 1.0]}});
         let near = |c: [u8; 3], want: [u8; 3]| c.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 12);
         let (w, h) = (W * KEYED, H * KEYED);
-        // None of its layers behind the people: all of it goes behind them.
+        // All of it goes behind them.
         let p = tagged(serde_json::json!([red.clone()]));
         let pm = keyed_frame(&mut r, p, "tag", BTreeMap::new(), "cam", &still, None).unwrap();
         assert!(near(at(&pm, w / 4, h / 2), [128, 128, 128]), "{:?}", at(&pm, w / 4, h / 2));
@@ -2164,16 +2110,6 @@ mod tests {
         let p = tagged(serde_json::json!([red.clone()]));
         let pm = keyed_frame(&mut r, p, "tag", BTreeMap::new(), "cam", &none, None).unwrap();
         assert!(near(at(&pm, w / 4, h / 2), [255, 0, 0]), "{:?}", at(&pm, w / 4, h / 2));
-        // One behind them, one in front: as on air.
-        let mut back = red;
-        back["behind"] = serde_json::json!(true);
-        let front = serde_json::json!({"id": "front", "name": "Front", "type": "rect",
-            "props": {"x": 0.0, "y": 0.0, "width": 480.0, "height": 1080.0, "fill": [0.0, 1.0, 0.0, 1.0]}});
-        let p = tagged(serde_json::json!([back, front]));
-        let pm = keyed_frame(&mut r, p, "tag", BTreeMap::new(), "cam", &still, None).unwrap();
-        assert!(near(at(&pm, w / 16, h / 2), [0, 255, 0]), "{:?}", at(&pm, w / 16, h / 2));
-        assert!(near(at(&pm, w * 3 / 8, h / 2), [128, 128, 128]), "{:?}", at(&pm, w * 3 / 8, h / 2));
-        assert!(near(at(&pm, w * 3 / 4, h / 2), [255, 0, 0]), "{:?}", at(&pm, w * 3 / 4, h / 2));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

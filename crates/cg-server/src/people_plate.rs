@@ -63,8 +63,6 @@ fn track_of(c: &CameraSample) -> Track {
         zoom: false,
         distance: 0.0,
         distortion: c.distortion,
-        behind: false,
-        camera: None,
     }
 }
 

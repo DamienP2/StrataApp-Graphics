@@ -197,19 +197,7 @@ pub async fn serve(
         let mut config = config::ServerConfig::load(&data_dir);
         let listener = bind_retry(args.bind).await?;
         let bind = listener.local_addr()?;
-        let mut library = library::Library::load(&data_dir)?;
-        // How the projects cut their people out (the version before): on their camera, once.
-        if let Err(e) = cameras::migrate_cuts(&mut config, &mut library, &data_dir) {
-            tracing::warn!("cut out of the projects not put on their cameras: {e}");
-        }
-        // The cameras of the channels of 0.1.29: on the templates they play.
-        if let Err(e) = cameras::migrate(&mut config, &mut library, &data_dir) {
-            tracing::warn!("cameras of the channels not put on their templates: {e}");
-        }
-        // The templates' cameras of older versions: the project's, once.
-        if let Err(e) = cameras::migrate_tracking(&mut library) {
-            tracing::warn!("tracking of the projects not moved from their templates: {e}");
-        }
+        let library = library::Library::load(&data_dir)?;
         // The delays at the mixer of older settings: set to what was applied.
         if cameras::set_mixer(&mut config, &cameras::by_project(&library)) {
             if let Err(e) = config.save(&data_dir) {

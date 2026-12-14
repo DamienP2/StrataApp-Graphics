@@ -2,7 +2,7 @@
 //! project follow: its tracking no longer comes (its graphics held where it was
 //! last seen), its picture no longer comes, the delay set at the mixer is
 //! shorter than it needs, its people found otherwise than asked or not at
-//! all (the layers behind them do as each says, `Layer::uncut`).
+//! all (the templates with a mask drawn in front of them).
 //!
 //! Shown with each camera (`GET /api/inputs`, the Tracking page), with each
 //! channel's health (control API), and written to the log once per cause

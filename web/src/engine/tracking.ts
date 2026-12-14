@@ -1,15 +1,15 @@
-import { createContext, useContext } from 'react';
+import type React from 'react';
 import { clientNow, useApp } from '../store';
 import { useFrameNow } from './frameClock';
 import { create } from 'zustand';
-import type { Resolved } from './evaluate';
-import type { CameraSample, Distortion, Layer, Project, ProjectTracking, Template, Track } from './types';
+import type { CameraSample, Distortion, Template, TemplateTrack, Track } from './types';
 
 /**
- * Camera tracking (mirror of cg_core::tracking): a layer anchored to the
- * scene keeps the direction its anchor point was seen in, and goes where the
- * camera sees that direction now. OpenTrackIO: Z up, Y forward, X to the
- * camera's right; pan, tilt, roll in degrees, intrinsic about Z, X then Y.
+ * Camera tracking (mirror of cg_core::tracking): a template fixed to the set
+ * keeps the direction its point was seen in when it was placed, and goes
+ * where the camera sees that direction now. OpenTrackIO: Z up, Y forward, X
+ * to the camera's right; pan, tilt, roll in degrees, intrinsic about Z, X
+ * then Y.
  */
 
 /** The FR7's full-frame sensor width (16:9 area), when the camera does not tell it. */
@@ -96,17 +96,7 @@ export function follow(track: Track, cam: CameraSample, w: number, h: number, px
   return [u - px, v - py, scale];
 }
 
-/** A layer's values moved where the camera sees its anchor point now (mirror of cg_core::anim::apply_track). */
-export function applyTrack(r: Resolved, track: Track, cam: CameraSample, w: number, h: number): Resolved {
-  const n = (v: unknown, d = 0) => (typeof v === 'number' ? v : d);
-  const px = n(r.x) + n(r.anchorX) * n(r.width);
-  const py = n(r.y) + n(r.anchorY) * n(r.height);
-  const m = follow(track, cam, w, h, px, py);
-  if (!m) return { ...r, opacity: 0 };
-  return { ...r, x: n(r.x) + m[0], y: n(r.y) + m[1], scaleX: n(r.scaleX, 1) * m[2], scaleY: n(r.scaleY, 1) * m[2] };
-}
-
-/** The anchor of a layer seen by `cam` now (its lens kept), `distance` m away (0: far away). */
+/** The camera `cam` as an anchor (its lens kept), `distance` m away (0: far away). */
 export const anchorFrom = (cam: CameraSample, zoom = true, distance = 0): Track => ({ pan: cam.pan, tilt: cam.tilt, roll: cam.roll, focal: cam.focal, sensor: cam.sensor, zoom, ...(distance > 0 ? { distance } : {}), ...(cam.distortion ? { distortion: cam.distortion } : {}) });
 
 /** A camera's sample and when it is to be shown (server clock, ms; its delay added). */
@@ -172,47 +162,50 @@ export function cameraAt(list: TimedSample[] | undefined, t: number): CameraSamp
   return mix(a, b, Math.min((t - a.t) / span, 1 + AHEAD));
 }
 
-/** The picture the layers are laid out in, and the camera shown instead of the received one (the Designer's preview). */
-export interface TrackStage {
-  w: number;
-  h: number;
-  /** The Designer's simulated camera; none: the received one. */
-  sim?: CameraSample;
-}
-export const TrackContext = createContext<TrackStage | null>(null);
-/** The tracking input the template drawn follows. */
-export const TemplateCamera = createContext<string | undefined>(undefined);
-/** The channel's tracking cut by the operator: by camera, the pose its graphics stay at (none: the camera's, as it moves). */
-export const FrozenCamera = createContext<Record<string, CameraSample> | null>(null);
+/** A template's camera while it uses it (tracking or mask). */
+export const cameraOf = (t: Template | null | undefined): string | undefined => (t?.track?.camera && (t.track.tracking || t.track.mask) ? t.track.camera : undefined);
+/** Its camera for its tracking (on, with a camera). */
+export const trackedBy = (t: Template | null | undefined): string | undefined => (t?.track?.tracking && t.track.camera ? t.track.camera : undefined);
+/** Its camera for its mask (on, with a camera). */
+export const maskedBy = (t: Template | null | undefined): string | undefined => (t?.track?.mask && t.track.camera ? t.track.camera : undefined);
+
 /**
- * Without a cut out (cut by the operator, or the picture lost): the layers
- * behind the people do as each says (Layer.uncut). On air, by camera (a
- * template without a camera has no cut out).
+ * Where a template fixed to the set goes (mirror of
+ * cg_core::tracking::TemplateTrack::place): `[s, x, y]`, a point (px, py) of
+ * its w × h picture at (px · s + x, py · s + y); its pose, moved as `cam`
+ * sees the set it was placed on (none: at its pose). Null: the camera looks
+ * away.
  */
-export const CutOff = createContext<boolean | Record<string, boolean>>(false);
-/** A monitor showing the graphics without the tracking: each anchored layer stays where it was placed. */
-export const TrackingShown = createContext(true);
-/** The project's choice while the people cannot be found (ProjectTracking.uncut): the layers behind them drawn in front, else hidden. */
-export const UncutFront = createContext(false);
-
-/** The project's tracking, when on. */
-export const trackingOf = (p: Project | null | undefined): ProjectTracking | undefined => (p?.tracking?.on ? p.tracking : undefined);
-/** The camera a template of the project follows: the project's; none while its tracking is off. */
-export const cameraOf = (p: Project | null | undefined, tpl: Template | null | undefined): string | undefined => (tpl ? trackingOf(p)?.camera : undefined);
-
-/** Where the camera of the template drawn looks when this frame is shown (re-renders the caller on each frame); none: not anchored or no camera. */
-export function useTrackedCamera(layer: Layer): { cam: CameraSample; w: number; h: number } | null {
-  const stage = useContext(TrackContext);
-  const id = useContext(TemplateCamera);
-  const frozen = useContext(FrozenCamera);
-  const shownTrk = useContext(TrackingShown);
-  const anchored = !!layer.anchor && !layer.parent && !!id && !!stage;
-  const now = useFrameNow(anchored && shownTrk && !stage?.sim && !frozen?.[id!]);
-  const offset = useApp((s) => s.serverOffset);
-  if (!anchored) return null;
-  const cam = stage!.sim ?? frozen?.[id!] ?? (!shownTrk ? (layer.anchor as unknown as CameraSample) : undefined) ?? cameraAt(useCameras.getState().history[id!], now + offset - lagOf(id!));
-  return cam ? { cam, w: stage!.w, h: stage!.h } : null;
+export function placeOf(track: TemplateTrack, cam: CameraSample | undefined, w: number, h: number): [number, number, number] | null {
+  const p = track.pose ?? { x: 0, y: 0, s: 1 };
+  const s = p.s > 0 ? p.s : 1;
+  if (!p.anchor || !cam) return [s, p.x, p.y];
+  const [cx, cy] = p.at ?? [(w / 2) * s + p.x, (h / 2) * s + p.y];
+  const m = follow(p.anchor, cam, w, h, cx, cy);
+  if (!m) return null;
+  const [dx, dy, k] = m;
+  return [s * k, cx + dx + (p.x - cx) * k, cy + dy + (p.y - cy) * k];
 }
+
+/**
+ * Where the template `t` is drawn now (re-renders the caller on each frame
+ * while its camera moves it): `[s, x, y]` while its tracking is on (`on`),
+ * null when the camera looks away, undefined: where it was designed.
+ * `maxFps`: a monitor's pace.
+ */
+export function usePlace(t: Template | undefined, on: boolean, w: number, h: number, maxFps?: number): [number, number, number] | null | undefined {
+  const id = on ? trackedBy(t) : undefined;
+  const moving = !!id && !!t?.track?.pose?.anchor;
+  const now = useFrameNow(moving, maxFps);
+  const offset = useApp((s) => s.serverOffset);
+  if (!id || !t?.track) return undefined;
+  const cam = moving ? cameraAt(useCameras.getState().history[id], now + offset - lagOf(id)) : undefined;
+  return placeOf(t.track, cam, w, h);
+}
+
+/** The CSS of a place (`usePlace`): moved and scaled from the top left; hidden when null. */
+export const placeStyle = (p: [number, number, number] | null | undefined): React.CSSProperties | undefined =>
+  p === undefined ? undefined : p === null ? { display: 'none' } : { transform: `translate(${p[1]}px, ${p[2]}px) scale(${p[0]})`, transformOrigin: '0 0' };
 
 /** Height of the optical centre above the floor when the camera does not send its position, m (mirror of cg_core::tracking::LENS_HEIGHT_M). */
 export const LENS_HEIGHT_M = 1.5;
@@ -222,24 +215,6 @@ function overFloor(cam: CameraSample): { r: M3; centre: number[]; height: number
   const r = rotation(cam.pan, cam.tilt, cam.roll);
   const centre = apply3(r, [0, cam.pupil ?? 0, 0]);
   return { r, centre, height: ((cam.z ?? 0) > 0.01 ? cam.z! : LENS_HEIGHT_M) + centre[2] };
-}
-
-/**
- * How far from the optical centre the floor (Z = 0) is seen at the point
- * (px, py) of a w × h picture, m: where the ray through it meets the floor,
- * from the camera's pose; null above the horizon (mirror of
- * cg_core::tracking::floor_distance).
- */
-export function floorDistance(cam: CameraSample, w: number, h: number, px: number, py: number): number | null {
-  const f = focalPx(cam.focal, cam.sensor, w);
-  let [x, y] = [(px - w / 2) / f, (py - h / 2) / f];
-  if (cam.distortion) [x, y] = undistort(cam.distortion, x, y);
-  const local = [x, 1, -y];
-  const { r, height } = overFloor(cam);
-  const dir = apply3(r, local);
-  if (dir[2] >= -1e-9 || height <= 0) return null;
-  const d = (height / -dir[2]) * Math.hypot(...local);
-  return d <= 200 ? d : null;
 }
 
 /** Where the point of the floor `x`, `y` m from below the optical centre (world axes) is seen in a w × h picture; null behind the camera. */
@@ -252,7 +227,4 @@ export function floorPoint(cam: CameraSample, w: number, h: number, x: number, y
   const f = focalPx(cam.focal, cam.sensor, w);
   return [f * u + w / 2, f * v + h / 2];
 }
-
-/** A top-level layer passes behind the people: said so, or fixed to the set behind them (older versions) (mirror of cg_core::Layer::is_behind). */
-export const isBehind = (l: Layer) => !l.parent && (!!l.behind || !!l.anchor?.behind);
 

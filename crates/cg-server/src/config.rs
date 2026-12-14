@@ -251,11 +251,6 @@ pub struct ChannelConfig {
     /// not started.
     #[serde(default, skip_serializing_if = "OutputsConfig::is_empty")]
     pub unwired: OutputsConfig,
-    /// Older versions: the tracked camera its graphics followed (now the
-    /// project's, `Project::camera`): read, put on the project it plays
-    /// (`crate::cameras::migrate`), never written.
-    #[serde(default, rename = "camera", skip_serializing)]
-    pub old_camera: Option<String>,
 }
 
 fn default_render_ahead() -> u32 {
@@ -338,7 +333,6 @@ impl ChannelConfig {
             slate_style: None,
             render_ahead: default_render_ahead(),
             unwired: OutputsConfig::default(),
-            old_camera: None,
         }
     }
 

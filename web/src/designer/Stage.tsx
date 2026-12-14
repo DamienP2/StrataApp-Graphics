@@ -1,9 +1,9 @@
 import { openBuilderPage } from './builder';
 import { repeatPreview } from '../engine/built';
 import { useTableEditor } from '../widgets/table-editor-store';
-import { TemplateCamera, TrackContext } from '../engine/tracking';
-import { StageCamera, StageFloor, StagePeople } from './StageSet';
-import { useTrackPreview } from './Tracking';
+import { placeStyle } from '../engine/tracking';
+import { StageCamera, StagePeople } from './StageSet';
+import { PoseOverlay, useTemplateCam } from './Tracking';
 import { clientNow } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 import { settingDefaults } from '../engine/settings';
@@ -256,10 +256,30 @@ export function Stage({ project: _project, size, showZones, background, bgInput 
   const ghostTemplates = template && ghostPick.on ? designTemplates(_project).filter((tpl) => tpl.id !== template.id && (ghostPick.ids === null || ghostPick.ids.includes(tpl.id))) : [];
   const ghostOn = ghostTemplates.length > 0;
   const ghostOpacity = ghostPick.opacity;
-  // Anchored layers: where they are drawn, or where the project's camera
-  // looks (received, or moved by hand).
-  const { sim, live, cam: previewCam } = useTrackPreview();
-  const trackStage = useMemo(() => (previewCam && (sim || live) ? { w: size.width, h: size.height, sim: sim ?? undefined } : null), [size.width, size.height, sim, live, previewCam]);
+  // The template's camera under it (Caméra en fond), its pose while it is shown or placed (tracking on).
+  const track = template && !template.builder ? template.track : undefined;
+  const camShown = useTemplateCam((s) => !!template && !!s.shown[template.id]);
+  const placing = useTemplateCam((s) => s.placing) && !!track?.tracking;
+  const previewCam = track?.camera && (track.tracking || track.mask) && camShown ? track.camera : undefined;
+  const pose = track?.pose ?? { x: 0, y: 0, s: 1 };
+  const posed = !!track?.tracking && (!!previewCam || placing);
+  // While placing: the box of the template as designed (design pixels), read from the stage.
+  useLayoutEffect(() => {
+    if (!placing) return;
+    const root = sceneRef.current;
+    if (!root) return;
+    const o = root.getBoundingClientRect();
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const n of root.querySelectorAll<HTMLElement>('[data-layer-id]')) {
+      const r = n.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      [x0, y0, x1, y1] = [Math.min(x0, r.left), Math.min(y0, r.top), Math.max(x1, r.right), Math.max(y1, r.bottom)];
+    }
+    const un = (v: number, from: number, d: number) => ((v - from) / scale - d) / (pose.s || 1);
+    const box = x0 < x1 ? { x: Math.round(un(x0, o.left, pose.x)), y: Math.round(un(y0, o.top, pose.y)), w: Math.round((x1 - x0) / scale / (pose.s || 1)), h: Math.round((y1 - y0) / scale / (pose.s || 1)) } : { x: 0, y: 0, w: project.width, h: project.height };
+    const was = useTemplateCam.getState().box;
+    if (!was || was.x !== box.x || was.y !== box.y || was.w !== box.w || was.h !== box.h) useTemplateCam.setState({ box });
+  });
   // The Widget Builder's grid: the elements snap to it too.
   const builderGrid = useBuilderUi((s) => s.grid) && !!template?.builder;
   const targets = () => {
@@ -761,15 +781,11 @@ export function Stage({ project: _project, size, showZones, background, bgInput 
                 {/* The camera of the preview: what it films under the layers, its people over those behind them. */}
                 {!zonesEdit && previewCam && <StageCamera id={previewCam} w={project.width} h={project.height} />}
                 {!zonesEdit && (
-                  <div style={{ position: 'absolute', inset: 0, filter: shown.filter }}>
-                    <TrackContext.Provider value={trackStage}>
-                      <TemplateCamera.Provider value={previewCam ?? undefined}>
-                        <Scene template={builderShown ?? template} frame={frame} data={data} interactive />
-                      </TemplateCamera.Provider>
-                    </TrackContext.Provider>
+                  <div style={{ position: 'absolute', inset: 0, filter: shown.filter, ...(posed ? placeStyle([pose.s, pose.x, pose.y]) : {}) }}>
+                    <Scene template={builderShown ?? template} frame={frame} data={data} interactive />
                   </div>
                 )}
-                {!zonesEdit && previewCam && <StagePeople id={previewCam} w={project.width} h={project.height} template={builderShown ?? template} scene={sceneRef} />}
+                {!zonesEdit && previewCam && track?.mask && <StagePeople id={previewCam} w={project.width} h={project.height} scene={sceneRef} />}
               </LiveTime>
             </Viewport>
             {/* What is outside the picture still shows, greyed (it is cut on air). */}
@@ -781,7 +797,7 @@ export function Stage({ project: _project, size, showZones, background, bgInput 
             </div>
             <StageGuides project={_project} width={project.width} height={project.height} scale={scale} frameRef={sceneRef} />
             {builderGrid && <div className="bl-grid" aria-hidden style={{ width: W, height: H, backgroundSize: `${GRID * scale}px ${GRID * scale}px` }} />}
-            {zonesEdit ? <ZonesEditOverlay format={format} width={project.width} height={project.height} scale={scale} /> : showZones && !template.builder && <ZoneOverlay zones={_project.zones ?? []} only={template.zone} format={format} width={project.width} height={project.height} scale={scale} current={template.zone} />}
+            {zonesEdit ? <ZonesEditOverlay format={format} width={project.width} height={project.height} scale={scale} /> : showZones && !template.builder && !posed && <ZoneOverlay zones={_project.zones ?? []} only={template.zone} format={format} width={project.width} height={project.height} scale={scale} current={template.zone} />}
             {view.frames && !zonesEdit && ghosts.map((b) => (
               <div key={`g${b.id}`} className="ghost-box" style={{ left: b.left, top: b.top, width: b.width, height: b.height }} />
             ))}
@@ -798,7 +814,7 @@ export function Stage({ project: _project, size, showZones, background, bgInput 
               </div>
             ))}
             {!zonesEdit && quad && selected.length === 1 && quad.id === selected[0] && <TransformFrame quad={quad} onDown={(e, mode) => beginDrag(e, mode, [quad.id])} />}
-            {previewCam && <StageFloor id={previewCam} w={project.width} h={project.height} scale={scale} />}
+            {placing && !zonesEdit && <PoseOverlay template={template} scale={scale} />}
           </div>
         </div>
       </div>

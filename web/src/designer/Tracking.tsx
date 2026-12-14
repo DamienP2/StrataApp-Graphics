@@ -1,45 +1,32 @@
-import { Anchor, EyeOff, Folder, Timer, MousePointerClick, Users, Video } from 'lucide-react';
+import { Crosshair, Eye, Move, RotateCcw, Users, Video } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { api, can, useApp } from '../store';
-import { navigate } from '../router';
-import { t, tc, tn } from '../i18n';
-import { Segmented } from '../ui/fields';
+import { api } from '../store';
+import { t, tc } from '../i18n';
+import { NumberField } from '../ui/fields';
 import { Dropdown } from '../ui/Dropdown';
-import { anchorFrom, cameraOf, floorDistance, follow, isBehind, useCameras } from '../engine/tracking';
-import type { CameraSample, Layer, Project, ProjectTracking, Template } from '../engine/types';
+import { anchorFrom, useCameras } from '../engine/tracking';
+import type { Pose, Template, TemplateTrack } from '../engine/types';
 import type { InputInfo } from '../outputs/types';
-import { Section as SpecSection } from '../widgets/kit';
-import { findLayer, useDesigner } from './designerStore';
+import { useDesigner } from './designerStore';
 import './tracking.css';
 
-/**
- * The set in the Designer: the project's tracking (All templates: on or
- * off, the camera every template follows (how it cuts the people out is its
- * own: Cameras › Mask), what the layers behind them do without them; on air
- * at Publish), the
- * stage showing that camera (received, or moved by hand), and a layer fixed
- * to the set, placed on its floor, behind the people. An anchor holds for
- * the camera it was placed with (kept, shown: placed with another one, it
- * moves wrong). The project's tracking off: nothing of the set on its
- * layers; its camera cutting nobody out: none behind the people.
+/*
+ * A template's camera (Designer › template › Caméra): one camera for its
+ * tracking (fixed to the set it films) and its mask (the whole template cut
+ * where it sees people). Its pose (Positionnement): where it starts on the
+ * camera's picture, moved and scaled without changing its design, seen by
+ * the camera as it was then. All of it waits for Publish, as the template.
  */
 
 /**
- * The camera the stage shows: none (the layers where they are drawn), one
- * received (`live`), or one moved by hand (`sim`; `rest`: where the camera
- * was then, the picture kept from then moves with it). `placing`: the layer
- * being put on the floor (a click on the stage).
+ * The Designer's view of the template's camera: shown under the stage
+ * (Caméra en fond, by template), the pose being placed, and the box of the
+ * template as designed (read from the stage, design pixels).
  */
-export const useTrackPreview = create<{ cam: string | null; sim: CameraSample | null; rest: CameraSample | null; live: boolean; placing: string | null }>(() => ({ cam: null, sim: null, rest: null, live: false, placing: null }));
+export const useTemplateCam = create<{ shown: Record<string, boolean>; placing: boolean; box: { x: number; y: number; w: number; h: number } | null }>(() => ({ shown: {}, placing: false, box: null }));
 
-const SIM: CameraSample = { pan: 0, tilt: 0, roll: 0, focal: 35, sensor: 0 };
-
-/** An anchor of where the stage's camera looks now, said to be of that camera. */
-const anchorNow = (cam: CameraSample, distance: number) => {
-  const id = useTrackPreview.getState().cam;
-  return { ...anchorFrom(cam, true, distance), ...(id ? { camera: id } : {}) };
-};
+const REST: Pose = { x: 0, y: 0, s: 1 };
 
 /** The tracking inputs of the server. */
 function useTrackingInputs(): InputInfo[] {
@@ -56,99 +43,141 @@ function useTrackingInputs(): InputInfo[] {
   return list;
 }
 
-/** Where the stage's camera looks now (simulated or received). */
-export function useShownCamera(): CameraSample | undefined {
-  const { cam, sim } = useTrackPreview();
-  const received = useCameras((s) => (cam ? s.samples[cam] : undefined));
-  return sim ?? received;
+/** The template's camera changed (waits for Publish). */
+function setTrack(patch: Partial<TemplateTrack>, key?: string) {
+  useDesigner.getState().update((tt) => {
+    const next: TemplateTrack = { ...tt.track, ...patch };
+    if (!next.camera && !next.tracking && !next.mask && !next.pose) delete tt.track;
+    else tt.track = next;
+  }, key);
 }
-
-/** The preview turned off by hand (the project's camera is shown otherwise). */
-let previewOff = false;
-
-/** The project's tracking, waiting for Publish (as its other settings). */
-function saveTracking(project: Project, next: ProjectTracking) {
-  void api('PUT', `/api/projects/${encodeURIComponent(project.id)}/tracking`, next).catch((e) => useApp.getState().toast((e as Error).message, 'error'));
-}
-
-/** The camera's cut out method, as the Operator names it. */
-const methodName = (m?: InputInfo['cut']) => (m === 'fine' ? tc('cut', 'Fine AI') : m === 'plate' ? tc('cut', 'Plate') : m === 'auto' ? tc('cut', 'Automatic') : tc('cut', 'None'));
 
 /**
- * Designer › All templates › Tracking: on or off for the whole project, its
- * camera (its delay at the mixer and how it cuts its people out, set on the
- * camera: Cameras), and what the layers behind the people do while they
- * cannot be found.
+ * Its pose moved or scaled (`key`: one step for a drag): held by the
+ * camera as it looks now, by the middle of the template as placed.
  */
-export function ProjectTrackingSection({ project }: { project: Project }) {
+export function setPose(template: Template, pose: Pose, key?: string) {
+  const id = template.track?.camera;
+  const cam = id ? useCameras.getState().samples[id] : undefined;
+  const box = useTemplateCam.getState().box;
+  const rest = pose.x === 0 && pose.y === 0 && pose.s === 1;
+  const at: [number, number] | undefined = box ? [Math.round(box.x * pose.s + pose.x + (box.w * pose.s) / 2), Math.round(box.y * pose.s + pose.y + (box.h * pose.s) / 2)] : undefined;
+  const next: Pose | undefined = rest && !cam ? undefined : { x: pose.x, y: pose.y, s: pose.s, ...(cam ? { anchor: anchorFrom(cam) } : {}), ...(at ? { at } : {}) };
+  setTrack({ pose: next }, key);
+}
+
+const toggle = (on: boolean, label: string, onClick: () => void) => (
+  <button type="button" className={`wk-tog ${on ? 'on' : ''}`} aria-pressed={on} aria-label={label} onClick={onClick}>
+    <i />
+  </button>
+);
+
+/** Designer › template: its camera, Tracking, Masque, and the camera under the stage. */
+export function TemplateCameraSection({ template }: { template: Template }) {
   const inputs = useTrackingInputs();
-  const admin = useApp((s) => can.admin(s.auth?.user));
-  const trk: ProjectTracking = project.tracking ?? { on: false };
-  const set = (patch: Partial<ProjectTracking>) => saveTracking(project, { ...trk, ...patch });
-  const cam = inputs.find((i) => i.id === trk.camera);
+  const trk = template.track ?? {};
+  const shown = useTemplateCam((s) => !!s.shown[template.id]);
   const dot = (on: boolean) => <span className={`tpl-cam-dot ${on ? 'on' : ''}`} />;
-  const toggle = (on: boolean, onClick: () => void, label: string) => (
-    <button type="button" className={`wk-tog ${on ? 'on' : ''}`} aria-pressed={on} aria-label={label} onClick={onClick}>
-      <i />
-    </button>
+  const camera = trk.camera ?? '';
+  // On with no camera: the first one.
+  const first = !trk.camera && inputs[0] ? { camera: inputs[0].id } : {};
+  /** Its pose held by camera `id` as it looks now (none received: not held yet). */
+  const held = (id: string | undefined, pose: Pose | undefined): Pose | undefined => {
+    const cam = id ? useCameras.getState().samples[id] : undefined;
+    const p = pose ?? REST;
+    const { anchor: _, ...rest } = p;
+    return cam ? { ...rest, anchor: anchorFrom(cam) } : pose && rest;
+  };
+  return (
+    <section className="insp-section ptk" data-testid="camera-section">
+      <header>
+        <span>{tc('trk', 'Camera')}</span>
+      </header>
+      <div className="ptk-body">
+        <div className="ptk-row">
+          <Video size={14} />
+          <span>{tc('trk', 'Camera')}</span>
+          <Dropdown
+            value={camera}
+            title={tc('trk', 'Camera')}
+            className="ptk-dd"
+            options={[
+              ...(camera ? [] : [{ value: '', label: '—' }]),
+              ...inputs.map((i) => ({ value: i.id, label: i.name, icon: dot(i.live) })),
+              ...(camera && !inputs.some((i) => i.id === camera) ? [{ value: camera, label: t('(missing: {source})', { source: camera }), icon: dot(false) }] : []),
+            ]}
+            onChange={(v) => v && setTrack({ camera: v, ...(trk.pose ? { pose: held(v, trk.pose) } : {}) })}
+          />
+        </div>
+        <div className="ptk-row">
+          <Crosshair size={14} />
+          <span>{tc('trk', 'Tracking')}</span>
+          {toggle(!!trk.tracking, tc('trk', 'Tracking'), () =>
+            setTrack({ tracking: !trk.tracking, ...first, ...(!trk.tracking && !trk.pose?.anchor ? { pose: held(trk.camera ?? first.camera, trk.pose) } : {}) }),
+          )}
+        </div>
+        <div className="ptk-row">
+          <Users size={14} />
+          <span>{tc('trk', 'Mask')}</span>
+          {toggle(!!trk.mask, tc('trk', 'Mask'), () => setTrack({ mask: !trk.mask, ...first }))}
+        </div>
+        {(trk.tracking || trk.mask) && (
+          <div className="ptk-row">
+            <Eye size={14} />
+            <span>{tc('trk', 'Camera in background')}</span>
+            {toggle(shown, tc('trk', 'Camera in background'), () => useTemplateCam.setState((s) => ({ shown: { ...s.shown, [template.id]: !shown } })))}
+          </div>
+        )}
+      </div>
+    </section>
   );
-  const delay = cam?.mixerDelay;
-  const need = cam?.mixerNeed;
-  const short = delay != null && need != null && delay < need;
-  const settings = () => cam && navigate(`/cameras/${encodeURIComponent(cam.id)}`);
+}
+
+/** Designer › template › Positionnement (its tracking on): its pose placed on the camera's picture. */
+export function PoseSection({ template }: { template: Template }) {
+  const placing = useTemplateCam((s) => s.placing);
+  const box = useTemplateCam((s) => s.box);
+  const pose = template.track?.pose ?? REST;
+  const moved = pose.x !== 0 || pose.y !== 0 || pose.s !== 1;
+  // Another template, its tracking off: done.
+  useEffect(() => () => useTemplateCam.setState({ placing: false }), [template.id]);
+  if (!template.track?.tracking) return null;
+  const bx = box?.x ?? 0;
+  const by = box?.y ?? 0;
+  const place = () => {
+    const on = !placing;
+    if (on) useDesigner.getState().select([]);
+    useTemplateCam.setState((s) => ({ placing: on, ...(on ? { shown: { ...s.shown, [template.id]: true } } : {}) }));
+  };
   return (
     <section className="insp-section ptk">
       <header>
-        <span>{tc('camera', 'Tracking')}</span>
-        {toggle(trk.on, () => set({ on: !trk.on, ...(!trk.on && !trk.camera && inputs[0] ? { camera: inputs[0].id } : {}) }), tc('camera', 'Tracking'))}
+        <span>{tc('trk', 'Positioning')}</span>
+        {placing && (
+          <button className="icon-btn ghost ptk-reset" title={tc('trk', 'Reset')} disabled={!moved} onClick={() => setPose(template, REST)} data-testid="pose-reset">
+            <RotateCcw size={13} />
+          </button>
+        )}
+        <button className={`btn small ptk-place ${placing ? 'on' : ''}`} aria-pressed={placing} onClick={place} data-testid="pose-place">
+          <Move size={13} /> {placing ? tc('trk', 'Done') : tc('trk', 'Place')}
+        </button>
       </header>
-      {trk.on && (
+      {placing && (
         <div className="ptk-body">
-          <div className="ptk-row">
-            <Video size={14} />
-            <span>{t('Camera')}</span>
-            <Dropdown
-              value={trk.camera ?? ''}
-              title={t('Camera')}
-              className="ptk-dd"
-              options={[
-                ...(trk.camera ? [] : [{ value: '', label: '—' }]),
-                ...inputs.map((i) => ({ value: i.id, label: i.name, icon: dot(i.live) })),
-                ...(trk.camera && !inputs.some((i) => i.id === trk.camera) ? [{ value: trk.camera, label: t('(missing: {source})', { source: trk.camera }), icon: dot(false) }] : []),
-              ]}
-              onChange={(v) => v && set({ camera: v })}
-            />
-          </div>
-          {cam && (
-            <>
-              <div className="ptk-row">
-                <Timer size={14} />
-                <span>{t('Delay at the mixer')}</span>
-                <button type="button" className={`ptk-ro ${short ? 'warn' : ''}`} disabled={!admin} title={t('Camera settings')} onClick={settings}>
-                  {delay != null ? tn(delay, '{n} frame', '{n} frames') : '—'}
-                  {short && need != null && <em>≥ {need}</em>}
-                </button>
-              </div>
-              <div className="ptk-row">
-                <Users size={14} />
-                <span>{tc('trkview', 'Cut out')}</span>
-                <button type="button" className="ptk-ro" disabled={!admin} title={t('Camera settings')} onClick={settings}>
-                  {methodName(cam.cut)}
-                </button>
-              </div>
-            </>
-          )}
-          <div className="ptk-row">
-            <EyeOff size={14} />
-            <span>{t('Without cut out')}</span>
-            <Segmented
-              className="ptk-seg"
-              value={trk.uncut === 'front' ? 'front' : 'hide'}
-              options={[
-                { value: 'hide', label: t('Hide') },
-                { value: 'front', label: tc('trk', 'In front') },
-              ]}
-              onChange={(v) => set({ uncut: v === 'front' ? 'front' : undefined })}
+          <div className="ptk-stack">
+            <NumberField label="X" value={Math.round(bx * pose.s + pose.x)} suffix="px" onChange={(v) => setPose(template, { ...pose, x: Math.round(v - bx * pose.s) }, 'pose-x')} />
+            <NumberField label="Y" value={Math.round(by * pose.s + pose.y)} suffix="px" onChange={(v) => setPose(template, { ...pose, y: Math.round(v - by * pose.s) }, 'pose-y')} />
+            <NumberField
+              label={tc('trk', 'Scale')}
+              value={Math.round(pose.s * 100)}
+              suffix="%"
+              min={20}
+              max={400}
+              onChange={(v) => {
+                // Scaled from the box's top left (it stays where it is).
+                const s = Math.max(0.2, Math.min(4, v / 100));
+                setPose(template, { ...pose, s, x: Math.round(bx * pose.s + pose.x - bx * s), y: Math.round(by * pose.s + pose.y - by * s) }, 'pose-s');
+              }}
             />
           </div>
         </div>
@@ -157,177 +186,55 @@ export function ProjectTrackingSection({ project }: { project: Project }) {
   );
 }
 
-/** Over the stage: the project's camera (direct or simulated), its pan, tilt and focal length when simulated. */
-export function PreviewCamera({ template }: { template: Template }) {
-  const { cam, sim, rest } = useTrackPreview();
-  const project = useApp((s) => s.project);
-  const id = cameraOf(project, template) ?? null;
-  // The stage shows the project's camera (none: no camera).
-  useEffect(() => {
-    if (useTrackPreview.getState().cam === (previewOff ? null : id)) return;
-    useTrackPreview.setState({ cam: previewOff ? null : id, live: !!id && !previewOff, sim: null, rest: null, placing: null });
-  }, [id]);
-  if (!id) return null;
-  const value = !cam ? '' : sim ? 'sim' : 'live';
-  const options = [
-    { value: '', label: t('No camera preview') },
-    { value: 'live', label: tc('cam', 'Live') },
-    { value: 'sim', label: tc('cam', 'Simulated') },
-  ];
-  const pick = (how: string) => {
-    previewOff = !how;
-    if (!how) return useTrackPreview.setState({ cam: null, sim: null, rest: null, live: false, placing: null });
-    const now = useCameras.getState().samples[id];
-    useTrackPreview.setState({ cam: id, live: how === 'live', sim: how === 'sim' ? { ...SIM, ...now } : null, rest: how === 'sim' ? (now ?? SIM) : null });
+/**
+ * Over the stage while placing: the template as designed (dashed) and its
+ * pose, moved by a drag, scaled by its corners (`scale`: the stage's).
+ */
+export function PoseOverlay({ template, scale }: { template: Template; scale: number }) {
+  const box = useTemplateCam((s) => s.box);
+  if (!box) return null;
+  const pose = template.track?.pose ?? REST;
+  const k = scale;
+  const left = (box.x * pose.s + pose.x) * k;
+  const top = (box.y * pose.s + pose.y) * k;
+  const drag = (e: React.PointerEvent, h: 'move' | 'nw' | 'ne' | 'sw' | 'se') => {
+    e.preventDefault();
+    e.stopPropagation();
+    const start = { cx: e.clientX, cy: e.clientY, ...pose };
+    // The box's corners as placed (design pixels).
+    const bx0 = box.x * start.s + start.x;
+    const by0 = box.y * start.s + start.y;
+    const west = h === 'nw' || h === 'sw';
+    const north = h === 'nw' || h === 'ne';
+    // The corner that stays.
+    const fx = west ? bx0 + box.w * start.s : bx0;
+    const fy = north ? by0 + box.h * start.s : by0;
+    const key = `pose-${Date.now()}`;
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - start.cx) / k;
+      const dy = (ev.clientY - start.cy) / k;
+      if (h === 'move') return setPose(template, { ...start, x: Math.round(start.x + dx), y: Math.round(start.y + dy) }, key);
+      const cx = (west ? bx0 : bx0 + box.w * start.s) + dx;
+      const s = Math.round(Math.max(0.2, Math.min(4, Math.abs(cx - fx) / Math.max(1, box.w))) * 100) / 100;
+      const nx = west ? fx - box.w * s : fx;
+      const ny = north ? fy - box.h * s : fy;
+      setPose(template, { ...start, s, x: Math.round(nx - box.x * s), y: Math.round(ny - box.y * s) }, key);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   };
-  const set = (k: keyof CameraSample, v: number) => useTrackPreview.setState((s) => ({ sim: { ...(s.sim ?? SIM), [k]: v } }));
-  const slider = (k: 'pan' | 'tilt' | 'focal', label: string, min: number, max: number, step: number) => (
-    <label className="tpv-sl">
-      <span>{label}</span>
-      <input type="range" min={min} max={max} step={step} value={(sim?.[k] as number) ?? 0} onChange={(e) => set(k, Number(e.target.value))} />
-    </label>
-  );
   return (
-    <div className="tpv">
-      <Video size={15} className="tpv-label" aria-hidden />
-      <Dropdown value={value} title={t('Preview')} options={options} onChange={pick} className="tpv-dd" />
-      {sim && (
-        <>
-          {slider('pan', 'Pan', (rest?.pan ?? 0) - 30, (rest?.pan ?? 0) + 30, 0.1)}
-          {slider('tilt', 'Tilt', -30, 30, 0.1)}
-          {slider('focal', t('Focal length'), 12, 120, 1)}
-        </>
-      )}
-    </div>
-  );
-}
-
-/**
- * A layer put where the floor was clicked (`x`, `y`: the picture's pixels,
- * seen by `cam`): its foot there, fixed to the set as far away as that
- * point of the floor (the ray through it meets the floor there). False
- * above the horizon.
- */
-export function placeOnFloor(layerId: string, cam: CameraSample, x: number, y: number, w: number, h: number): boolean {
-  const distance = floorDistance(cam, w, h, x, y);
-  if (distance === null) return false;
-  useDesigner.getState().update((tt) => {
-    const l = findLayer(tt, layerId);
-    if (!l) return;
-    const lw = Number(l.props.width ?? 0);
-    const lh = Number(l.props.height ?? 0);
-    l.props = { ...l.props, x: Math.round(x - lw / 2), y: Math.round(y - lh) };
-    l.anchor = { ...anchorNow(cam, distance), ...(l.anchor?.behind ? { behind: true } : {}) };
-  });
-  return true;
-}
-
-/** How far the picture kept when the camera was at `rest` moves for `cam` (the simulated camera): [dx, dy, scale]. */
-export const pictureShift = (rest: CameraSample, cam: CameraSample, w: number, h: number) => follow({ pan: rest.pan, tilt: rest.tilt, roll: rest.roll, focal: rest.focal, sensor: rest.sensor, zoom: true }, cam, w, h, w / 2, h / 2);
-
-/** The top-level layer a layer is in (itself at the top). */
-function topOf(template: Template, layer: Layer): Layer {
-  let at = layer;
-  for (let i = 0; i < 64 && at.parent; i++) {
-    const up = template.layers.find((l) => l.id === at.parent);
-    if (!up) break;
-    at = up;
-  }
-  return at;
-}
-
-/**
- * Layer › Set: fixed to the set, put on its floor, behind the people. Only
- * a top-level layer is (a folder there carries its layers); a layer in a
- * folder shows its top folder's, and goes to it.
- */
-export function LayerAnchor({ layer, template }: { layer: Layer; template: Template }) {
-  const update = useDesigner((s) => s.update);
-  const select = useDesigner((s) => s.select);
-  const cam = useShownCamera();
-  const placing = useTrackPreview((s) => s.placing);
-  const project = useApp((s) => s.project);
-  const top = topOf(template, layer);
-  const inner = top.id !== layer.id;
-  const edit = (fn: (l: Layer) => void) => update((tt) => fn(findLayer(tt, layer.id)!));
-  const anchor = top.anchor;
-  // The project's camera (or the template's own): none, nothing to fix to the set.
-  const own = cameraOf(project, template);
-  const none = !own ? t('No camera') : cam ? undefined : t('Nothing received from the camera');
-  // The camera it was placed with; another than the template's: said.
-  const inputs = useTrackingInputs();
-  // The camera cuts its people out (Cameras › Mask).
-  const method = inputs.find((i) => i.id === own)?.cut;
-  const cutting = !!method && method !== 'none';
-  const placed = anchor?.camera;
-  const ownName = own ? (inputs.find((i) => i.id === own)?.name ?? own) : null;
-  const placedName = placed ? (inputs.find((i) => i.id === placed)?.name ?? placed) : null;
-  const elsewhere = !!placed && !!own && placed !== own;
-  const focus = cam?.focus && cam.focus > 0 ? cam.focus : 0;
-  const toggle = (on: boolean, disabled: string | undefined, onClick: () => void) => (
-    <button className={`wk-tog ${on ? 'on' : ''}`} disabled={!!disabled} title={disabled} aria-pressed={on} onClick={onClick}>
-      <i />
-    </button>
-  );
-  // The project's tracking off: nothing of the set.
-  if (!own) return null;
-  if (inner)
-    return (
-      <SpecSection id="layer-tracking" title={tc('layer', 'Set')}>
-        <div className="tpv-rows">
-          <button className="btn small tpv-place tpv-group" title={t('Fixed to the set with its group')} onClick={() => select([top.id])}>
-            <Folder size={13} /> {top.name}
-          </button>
-          <div className="tpv-row">
-            <Anchor size={14} />
-            <span>{t('Fixed to the set')}</span>
-            {toggle(!!anchor, top.name, () => {})}
-          </div>
-          <div className="tpv-row">
-            <Users size={14} />
-            <span>{t('Behind the people')}</span>
-            {toggle(isBehind(top), top.name, () => {})}
-          </div>
-        </div>
-      </SpecSection>
-    );
-  return (
-    <SpecSection id="layer-tracking" title={tc('layer', 'Set')}>
-      <div className="tpv-rows">
-        <div className="tpv-row">
-          <Anchor size={14} />
-          <span>{t('Fixed to the set')}</span>
-          {(ownName || placedName) && (
-            <button type="button" className={`tpv-cam ${elsewhere ? 'warn' : ''}`} title={elsewhere ? t('Placed with {camera}', { camera: placedName ?? '' }) : t('Camera')} onClick={() => select([])}>
-              {ownName ?? placedName}
-            </button>
-          )}
-          {toggle(!!anchor, !anchor ? none : undefined, () =>
-            edit((l) => {
-              if (!l.anchor) return void (cam && (l.anchor = anchorNow(cam, focus)));
-              // Behind the people still (older versions said it on the anchor).
-              if (l.anchor.behind) l.behind = true;
-              delete l.anchor;
-            }),
-          )}
-        </div>
-        <button className={`btn small tpv-place ${placing === layer.id ? 'on' : ''}`} disabled={!cam} title={none} onClick={() => useTrackPreview.setState({ placing: placing === layer.id ? null : layer.id })}>
-          <MousePointerClick size={13} /> {t('Place on the set')}
-        </button>
-        <div className="tpv-row">
-          <Users size={14} />
-          <span>{t('Behind the people')}</span>
-          {toggle(isBehind(layer) && cutting, cutting ? undefined : t('No cut out'), () =>
-            edit((l) => {
-              // Fixed to the set or not: only the camera's picture is needed.
-              if (isBehind(l)) {
-                delete l.behind;
-                if (l.anchor) delete l.anchor.behind;
-              } else l.behind = true;
-            }),
-          )}
-        </div>
+    <>
+      <div className="ptk-ghost" style={{ left: box.x * k, top: box.y * k, width: box.w * k, height: box.h * k }} />
+      <div className="ptk-pose" data-testid="pose" style={{ left, top, width: box.w * pose.s * k, height: box.h * pose.s * k }} onPointerDown={(e) => drag(e, 'move')}>
+        {(['nw', 'ne', 'sw', 'se'] as const).map((h) => (
+          <span key={h} className={`ptk-h ${h}`} onPointerDown={(e) => drag(e, h)} />
+        ))}
       </div>
-    </SpecSection>
+    </>
   );
 }

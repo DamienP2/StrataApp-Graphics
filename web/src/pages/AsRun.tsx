@@ -35,13 +35,13 @@ const GROUPS = ['take', 'out', 'update', 'continue', 'auto', 'undo', 'clear', 't
 type Group = (typeof GROUPS)[number];
 const ALWAYS: Group[] = ['take', 'out', 'update', 'continue', 'auto', 'undo'];
 /** The channel's cameras (Operator): their tracking, their cut out (another camera: older versions). */
-const CAMERA = ['tracking', 'cut', 'camera'];
+const CAMERA = ['tracking', 'mask', 'cut', 'camera'];
 const groupOf = (action: string): Group => (action.startsWith('auto-') ? 'auto' : CAMERA.includes(action) ? 'camera' : (GROUPS as readonly string[]).includes(action) ? (action as Group) : 'widget');
 
-/** What was done to the channel's cameras: their tracking or their cut out off or back on (another camera, older versions: its name alone). */
+/** What was done to the cameras of the graphics on air: their tracking or their mask off or back on (older versions: the cut out, another camera). */
 const cameraDetail = (e: AsRunEntry) =>
   e.action === 'tracking' ? (e.detail === 'off' ? t('Tracking off') : t('Tracking on'))
-  : e.action === 'cut' ? (e.detail === 'off' ? t('Cut out off') : t('Cut out on'))
+  : e.action === 'mask' || e.action === 'cut' ? (e.detail === 'off' ? t('Mask off') : t('Mask on'))
   : '';
 
 function badge(g: Group): string {

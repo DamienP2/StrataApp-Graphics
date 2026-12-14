@@ -18,7 +18,6 @@ import { fitText, type Fitted } from './textFit';
 import { applyMotion } from './motion';
 import { expandLists, ROLL, rollClock } from './lists';
 import { applyAnims, hasAnims } from './widgetAnims';
-import { applyTrack, CutOff, isBehind, TemplateCamera, UncutFront, useTrackedCamera } from './tracking';
 import { useFonts } from './fonts';
 import { widgetOf } from '../widgets';
 import { shownText } from '../widgets/text';
@@ -413,23 +412,13 @@ const LayerNode = memo(function LayerNode({ layer, childrenOf, frame, data, hold
   // A scrolling folder's moving group (`G~roll`): on the folder's clock (its Play / Pause / Reset).
   const clockOf = layer.motion && layer.id.endsWith(ROLL) ? (use(SceneLayers).find((l) => l.id === rollClock(layer.id)) ?? layer) : layer;
   const moved = layer.motion ? applyMotion(logic0 ?? resolveLayer(layer, frame, data, hold), layer.motion, frame, lt.fps ?? 50, lt.layerAge ? lt.layerAge(clockOf) : lt.ageSecs) : logic0;
-  // Anchored to the scene: where its camera sees it now (redrawn on each sample).
-  const tracked = useTrackedCamera(layer);
-  const logic = tracked ? applyTrack(moved ?? resolveLayer(layer, frame, data, hold), layer.anchor!, tracked.cam, tracked.w, tracked.h) : moved;
+  const logic = moved;
   const framed = useContext(FramedContext);
   const logics = useContext(LogicContext);
-  // Behind the people, the channel without its cut out: hidden, or drawn whole in front (ProjectTracking.uncut).
-  const cutCtx = useContext(CutOff);
-  const camId = useContext(TemplateCamera);
-  const uncutFront = useContext(UncutFront);
-  // On air without a camera (the project's tracking off): drawn as any layer.
-  const cutOff = typeof cutCtx === 'boolean' ? cutCtx && camId !== '' : !!camId && !!cutCtx[camId];
-  const behind = isBehind(layer);
   const motion = useContext(ValueMotionContext);
   const moving = motion?.layers.get(layer.id);
   // The old values' pass of a value sliding or turning over: only the layers showing it.
   if (motion?.old && !moving && layer.type !== 'group') return null;
-  if (behind && cutOff && !uncutFront) return null;
   // Outside its span on the timeline: not shown (mirror of model::Layer::shown_at).
   if (layer.span && !(frame >= layer.span.from && frame < layer.span.to)) return null;
   const self = layer;
@@ -483,7 +472,7 @@ const LayerNode = memo(function LayerNode({ layer, childrenOf, frame, data, hold
     </>
   );
   return (
-    <div style={moving ? { ...style, overflow: 'hidden' } : style} data-layer-id={interactive ? layer.id : undefined} data-fit={interactive ? fit : undefined} data-behind={behind && !cutOff ? layer.id : undefined}>
+    <div style={moving ? { ...style, overflow: 'hidden' } : style} data-layer-id={interactive ? layer.id : undefined} data-fit={interactive ? fit : undefined}>
       {moving ? (
         // Moved in its box, cut by it (mirror of the renderer's value_tf).
         <div style={{ position: 'absolute', inset: 0, display: style.display, flexDirection: style.flexDirection, justifyContent: style.justifyContent, alignItems: style.alignItems, transform: tf || undefined }}>{body}</div>

@@ -277,6 +277,7 @@ pub fn render_clip(
         .apply(
             project,
             Command::Take {
+                off: Default::default(),
                 zone: None,
                 layer: Some(1),
                 template_id: template.id.clone(),
@@ -636,6 +637,7 @@ mod tests {
         let take = ClipEvent {
             at: 0.0,
             command: Command::Take {
+                off: Default::default(),
                 zone: None,
                 layer: Some(1),
                 template_id: "lower-third".into(),

@@ -439,6 +439,7 @@ impl AppState {
         };
         Ok(match (e.action, item) {
             (Action::Take, Some(it)) => Command::Take {
+                off: Default::default(),
                 zone,
                 layer: None,
                 template_id: it.template_id.clone(),

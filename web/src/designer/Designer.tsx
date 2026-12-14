@@ -1,4 +1,4 @@
-import { BookmarkPlus, Copy, GripVertical, Link2, Plus, Redo2, RotateCcw, Trash2, Undo2, UploadCloud, X } from 'lucide-react';
+import { BookmarkPlus, Copy, Crosshair, GripVertical, Link2, Plus, Redo2, RotateCcw, Trash2, Undo2, UploadCloud, Users, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Dropdown } from '../ui/Dropdown';
@@ -7,7 +7,6 @@ import type { Layer, LayerType, Project, Template } from '../engine/types';
 import { api, importAfterEffects, thumbnailUrl, useApp } from '../store';
 import { descendants, duplicateLayers, findLayer, makeLayer, newTemplate, setProp, useDesigner } from './designerStore';
 import { useShallow } from 'zustand/react/shallow';
-import { PreviewCamera } from './Tracking';
 import { Inspector } from './Inspector';
 import { LockOverlay, TopPublish, useEditLock } from './Collab';
 import { Stage, StageZoom } from './Stage';
@@ -30,7 +29,7 @@ import { designTemplates, publishState } from '../engine/drafts';
 import { confirmDialog } from '../ui/dialogs';
 import { fromLibrary, LibraryGrid, SaveToLibrary, useTemplateLibrary, type LibTemplate } from './templateLibrary';
 import { friendlyError } from '../ui/serverError';
-import { t, tn } from '../i18n';
+import { t, tc, tn } from '../i18n';
 import { ImportModal } from '../pages/ImportModal';
 import { useDisplayPref } from '../displayPrefs';
 import { defOf, leaveBuilder, loadBuilder, refreshStale, saveBuilt } from './builder';
@@ -438,6 +437,20 @@ function TemplateList({ project }: { project: Project }) {
                 ) : null;
               })()}
             </span>
+            {(tpl.track?.tracking || tpl.track?.mask) && (
+              <span className="tpl-uses">
+                {tpl.track?.tracking && (
+                  <span title={tc('trk', 'Tracking')}>
+                    <Crosshair size={12} />
+                  </span>
+                )}
+                {tpl.track?.mask && (
+                  <span title={tc('trk', 'Mask')}>
+                    <Users size={12} />
+                  </span>
+                )}
+              </span>
+            )}
             {unpublished && !removed && <span className="tpl-draft" title={published ? t('Changes not in the Operator yet: click Publish at the top') : t('New, not in the Operator yet: click Publish at the top')} />}
             {removed ? (
               <div className="item-actions">
@@ -684,7 +697,6 @@ export const Designer = memo(function Designer({ builder: builderId }: { /** The
               topSlot,
             )}
           {!template?.builder && <FormatBar project={project} />}
-          {template && !template.builder && <PreviewCamera template={template} />}
           {template?.builder && <BuilderStageBar />}
           <div className="spacer" />
           {/* The Widget Builder has its Logic as a space of its own. */}

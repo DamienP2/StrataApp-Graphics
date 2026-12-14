@@ -7,17 +7,17 @@ import { layerAgeFrames } from '../engine/widgets';
 import { onAirKey, onAirWatched, presence } from '../engine/logic';
 import { holdFrame, motionLook } from '../engine/evaluate';
 import { areaClip, zoneArea } from '../engine/zones';
-import type { CameraSample, Layer, PlayoutItem, Project, Template } from '../engine/types';
+import type { Layer, PlayoutItem, Project, Template } from '../engine/types';
 import type { Live } from '../store';
 import { busItems } from '../engine/buses';
-import { cameraOf, CutOff, FrozenCamera, TemplateCamera, trackingOf, TrackContext, TrackingShown, UncutFront } from '../engine/tracking';
+import { maskedBy, placeStyle, usePlace } from '../engine/tracking';
 
 /**
  * Composites every playout layer of a channel into a `width` × `height`
  * picture: the project format closest to that shape (16:9, 9:16…) is used
  * and letterboxed, like the Rust renderer does for SDI / ST 2110.
  */
-export const Program = memo(function Program({ project, live, width, height, maxFps, bus = 0, cutOff = false, frozen = null, tracking = true }: { project: Project; live: Live | undefined; width: number; height: number; /** A monitor: at most this many frames a second (the HTML5 output: every frame). */ maxFps?: number; /** The output shown (0: the antenne). */ bus?: number; /** Without a cut out (by camera): the layers behind the people do as each says. */ cutOff?: boolean | Record<string, boolean>; /** The tracking cut: by camera, the pose its graphics stay at. */ frozen?: Record<string, CameraSample> | null; /** A monitor: without the tracking, each anchored layer where it was placed. */ tracking?: boolean }) {
+export const Program = memo(function Program({ project, live, width, height, maxFps, bus = 0 }: { project: Project; live: Live | undefined; width: number; height: number; /** A monitor: at most this many frames a second (the HTML5 output: every frame). */ maxFps?: number; /** The output shown (0: the antenne). */ bus?: number }) {
   const format = formatFor(project, width, height);
   // Templates laid out in that format, computed once per project change.
   const templates = useMemo(() => new Map<string, Template>(project.templates.map((t) => [t.id, inFormat(t, format.id)])), [project, format.id]);
@@ -66,13 +66,7 @@ export const Program = memo(function Program({ project, live, width, height, max
     const z = project.zones.find((x) => x.layer === layer);
     return z && zoneArea(z, format.id, format.height > format.width);
   };
-  const stage = useMemo(() => ({ w: format.width, h: format.height }), [format.width, format.height]);
   return (
-    <TrackContext.Provider value={stage}>
-    <FrozenCamera.Provider value={frozen}>
-    <CutOff.Provider value={cutOff}>
-    <UncutFront.Provider value={trackingOf(project)?.uncut === 'front'}>
-    <TrackingShown.Provider value={tracking}>
     <div
       style={{
         position: 'absolute',
@@ -109,18 +103,18 @@ export const Program = memo(function Program({ project, live, width, height, max
         const laid = (l: { alpha: number; dx: number; dy: number }) => ({ position: 'absolute' as const, inset: 0, ...(l.alpha < 1 ? { opacity: l.alpha } : {}), ...(l.dx || l.dy ? { transform: `translate(${l.dx * 100}%, ${l.dy * 100}%)` } : {}) });
         return (
           // Only what is inside the zone shows on air.
-          <div key={layer} data-cam={cameraOf(project, t)} style={{ position: 'absolute', inset: 0, ...areaClip(zoneOf(Number(layer))) }}>
+          <div key={layer} style={{ position: 'absolute', inset: 0 }}>
             {going && goingT && goingAlpha > 0 && (
               <div style={laid(goingLook)}>
-                <TemplateCamera.Provider value={cameraOf(project, goingT) ?? ''}>
+                <Placed template={goingT} item={going.item} w={format.width} h={format.height} maxFps={maxFps} clip={areaClip(zoneOf(Number(layer)))}>
                 <LayerTime item={going.item} template={goingT} ageSecs={(going.item.age ?? 0) / fps} since={live?.at ?? now} now={now} maxFps={maxFps} fps={fps} lang={project.language}>
                   <Scene template={goingT} frame={going.item.frame} data={going.item.data} />
                 </LayerTime>
-                </TemplateCamera.Provider>
+                </Placed>
               </div>
             )}
             <div style={laid(look)}>
-            <TemplateCamera.Provider value={cameraOf(project, t) ?? ''}>
+            <Placed template={t} item={item} w={format.width} h={format.height} maxFps={maxFps} clip={areaClip(zoneOf(Number(layer)))}>
             <LayerTime item={item} template={t} ageSecs={age} since={live?.at ?? now} now={now} maxFps={maxFps} fps={fps} lang={project.language}>
               {/*
                * A row or an Update fading: the graphic with the new values fades in while the one with
@@ -153,19 +147,30 @@ export const Program = memo(function Program({ project, live, width, height, max
                 );
               })()}
             </LayerTime>
-            </TemplateCamera.Provider>
+            </Placed>
             </div>
           </div>
         );
       })}
     </div>
-    </TrackingShown.Provider>
-    </UncutFront.Provider>
-    </CutOff.Provider>
-    </FrozenCamera.Provider>
-    </TrackContext.Provider>
   );
 });
+
+/**
+ * A graphic where its camera sees the set it is fixed to (its tracking on,
+ * not cut by the operator; else where it was designed), marked with the
+ * camera that cuts it where the people are (its mask on, not cut: the
+ * monitors lay the people over it).
+ */
+export function Placed({ template, item, w, h, maxFps, clip, children }: { template: Template; item: { noTracking?: boolean; noMask?: boolean }; w: number; h: number; maxFps?: number; /** Its zone's clip (it goes with it). */ clip?: React.CSSProperties; children: React.ReactNode }) {
+  const place = usePlace(template, !item.noTracking, w, h, maxFps);
+  const mask = item.noMask ? undefined : maskedBy(template);
+  return (
+    <div data-mask={mask} style={{ position: 'absolute', inset: 0, ...placeStyle(place) }}>
+      <div style={{ position: 'absolute', inset: 0, ...clip }}>{children}</div>
+    </div>
+  );
+}
 
 /** The time of one playout layer: on air, it runs on from the last state received. */
 function LayerTime({ item, template, ageSecs, since, now, maxFps, fps, lang, children }: { item: PlayoutItem; template: Template; ageSecs: number; since: number; now: number; maxFps?: number; fps: number; lang?: string; children: React.ReactNode }) {

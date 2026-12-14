@@ -188,9 +188,9 @@ pub struct ChannelStatus {
 pub struct CameraStatus {
     /// The cameras its graphics on air follow (each its template's).
     pub on_air: Vec<Named>,
-    /// Its tracking on (off: cut by the operator, the graphics held).
+    /// The tracking of a graphic on air on (off: cut by the operator, drawn where designed).
     pub tracking: bool,
-    /// Its cut out on (off: cut by the operator).
+    /// The mask of a graphic on air on (off: cut by the operator, drawn in front).
     pub cut: bool,
     /// The cameras the templates of its project follow.
     pub cameras: Vec<Named>,
@@ -212,8 +212,8 @@ fn camera_status(s: &Shared, ch: &ChannelRt, st: &ChannelState) -> Option<Camera
     };
     Some(CameraStatus {
         on_air: ch.cameras_on_air(st).iter().map(named).collect(),
-        tracking: !st.tracking_off,
-        cut: !st.cut_off,
+        tracking: st.layers.values().any(|it| !it.off.no_tracking),
+        cut: st.layers.values().any(|it| !it.off.no_mask),
         cameras: all.iter().map(named).collect(),
     })
 }
