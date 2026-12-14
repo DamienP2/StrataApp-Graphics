@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tracking et masque</title>
+    <style>
+      /* Ce que la maquette ajoute au CSS de Graphics. */
+      html, body, #root { height: 100%; margin: 0; }
+      .app { height: 100%; display: flex; flex-direction: column; }
+      .gx-body { flex: 1; min-height: 0; }
+      /* L'image 1920×1080, mise à l'échelle */
+      .mq-pic { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
+      .mq-layer { position: absolute; inset: 0; }
+      .mq-cam { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+      .mq-vp { position: absolute; overflow: hidden; }
+      /* La pose de départ : l'original en pointillés, la pose avec ses poignées (bordures neutres) */
+      .mq-ghost { position: absolute; border: 1px dashed rgba(255, 255, 255, .55); pointer-events: none; }
+      .mq-pose { position: absolute; border: 1px solid rgba(255, 255, 255, .9); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); cursor: move; touch-action: none; }
+      .mq-h { position: absolute; width: 9px; height: 9px; background: #fff; border: 1px solid #5a5f73; border-radius: 2px; transform: translate(-50%, -50%); }
+      .mq-h.nw { left: 0; top: 0; cursor: nwse-resize; }
+      .mq-h.ne { left: 100%; top: 0; cursor: nesw-resize; }
+      .mq-h.sw { left: 0; top: 100%; cursor: nesw-resize; }
+      .mq-h.se { left: 100%; top: 100%; cursor: nwse-resize; }
+      /* Les templates */
+      .g { position: absolute; box-sizing: border-box; font-family: Inter, system-ui, sans-serif; color: #fff; }
+      .g-lower { background: linear-gradient(90deg, #0d1a3a, #1b2f66); border-radius: 6px; padding: 26px 40px 0 70px; }
+      .g-lower i { position: absolute; left: 0; top: 0; bottom: 0; width: 22px; background: #e2574c; border-radius: 6px 0 0 6px; }
+      .g-lower b { display: block; font-size: 58px; font-weight: 800; letter-spacing: -.01em; }
+      .g-lower span { display: block; font-size: 32px; color: #b8c4e6; margin-top: 4px; }
+      .g-panel { background: rgba(12, 18, 40, .92); border-radius: 10px; padding: 34px 40px; display: flex; flex-direction: column; gap: 22px; }
+      .g-panel > b { font-size: 46px; font-weight: 800; }
+      .g-bar { display: grid; grid-template-columns: 130px 1fr 90px; align-items: center; gap: 14px; font-size: 28px; }
+      .g-bar i { height: 34px; border-radius: 4px; }
+      .g-bar em { font-style: normal; font-weight: 700; text-align: right; }
+      .g-logo { display: flex; align-items: baseline; gap: 16px; padding: 30px 36px; background: rgba(255, 255, 255, .1); border-radius: 12px; }
+      .g-logo b { font-size: 84px; font-weight: 900; letter-spacing: .04em; }
+      .g-logo span { font-size: 44px; font-weight: 600; color: #e2574c; }
+      .g-weather { background: linear-gradient(135deg, #1d6fd1, #0d3c80); border-radius: 12px; padding: 34px 44px; }
+      .g-weather span { font-size: 40px; font-weight: 700; letter-spacing: .06em; }
+      .g-weather b { display: block; font-size: 140px; font-weight: 800; line-height: 1; margin-top: 14px; }
+      .g-weather i { position: absolute; right: 50px; top: 60px; width: 150px; height: 150px; border-radius: 50%; background: radial-gradient(circle, #ffd45a 55%, rgba(255, 212, 90, 0) 70%); }
+      .g-clock { display: grid; place-items: center; background: rgba(10, 14, 30, .85); border-radius: 8px; font-size: 48px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      /* La liste des templates */
+      .mq-thumb { position: relative; flex: none; width: 64px; height: 36px; border-radius: 4px; overflow: hidden; background: repeating-conic-gradient(#2a2d3d 0 25%, #20232f 0 50%) 0 0 / 8px 8px; }
+      .mq-thumb-in { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+      .template-item .mq-uses { display: inline-flex; gap: 4px; color: var(--text-3); flex: none; }
+      .template-item .mq-uses > span { display: inline-flex; }
+      .mq-name { flex: 1; min-width: 0; }
+      .mq-ro { font: 12px var(--mono, ui-monospace, monospace); color: var(--text-2); }
+      .ptk > header .mq-reset { margin-left: auto; }
+      .ptk > header .mq-reset + .btn { margin-left: 4px; }
+      .mq-stack { display: flex; flex-direction: column; gap: 6px; }
+      .ptk > header .btn.on { background: var(--panel-3); color: var(--text); border-color: var(--line-2); box-shadow: none; }
+      /* La timeline, réduite */
+      .mq-tl { display: flex; min-height: 100%; }
+      .mq-tl-left { flex: none; width: 320px; border-right: 1px solid var(--line); }
+      .mq-tl .tl-corner, .mq-ruler { height: 32px; box-sizing: border-box; }
+      .mq-tl .tl-label, .mq-tl .tl-row { height: 26px; box-sizing: border-box; border-bottom: 1px solid rgba(38, 42, 58, .5); }
+      .mq-tl .tl-label { padding-left: 14px; }
+      .mq-tl-right { position: relative; flex: 1; }
+      .mq-ruler { position: relative; height: 32px; border-bottom: 1px solid var(--line); font: 10px var(--mono, ui-monospace, monospace); color: var(--text-3); }
+      .mq-ruler span { position: absolute; top: 9px; padding-left: 4px; border-left: 1px solid var(--line); }
+      .mq-head { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-2); }
+      /* L'Opérateur */
+      .mq-zone { flex: none; }
+      .mq-zone .opx-monitor { flex: none; }
+      .mq-zone .opx-screen { aspect-ratio: 16 / 9; }
+      .mq-values { flex: 1; min-height: 0; }
+      .mq-values .opx-tiles { padding: 10px; }
+      .mq-in { width: 100%; box-sizing: border-box; }
+      .mq-empty { padding: 18px; color: var(--text-3); font-size: 12px; }
+      .opc-show { width: 36px; justify-content: center; padding: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./tracking.tsx"></script>
+  </body>
+</html>
