@@ -98,6 +98,8 @@ fn ask() -> Result<Given, String> {
     crate::apiv1::ctl::set_from_runtime(&rt);
     // The limit of the media space.
     crate::space::set_from_runtime(&rt);
+    // The model cutting the people out.
+    crate::people_ai::set_from_runtime(&rt);
     let chosen = rt["appSources"].as_array().is_some_and(|a| !a.is_empty());
     let sources = list
         .sources

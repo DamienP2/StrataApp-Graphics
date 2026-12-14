@@ -235,13 +235,12 @@ pub struct Cut {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Method {
-    /// Nobody is cut out: the graphics behind the people are drawn whole.
-    None,
-    /// The model built in (MediaPipe), on the graphics card or the processor.
+    /// The model chosen in the Core (Réglages › Système › IA, `crate::people_ai`),
+    /// on the graphics card; the one built in (MediaPipe) while it cannot.
+    /// Older settings (`auto`, `none`, `fine`) are read as this.
     #[default]
-    Auto,
-    /// A finer model, fetched on demand, on the graphics card (`people_models::FINE`).
-    Fine,
+    #[serde(alias = "auto", alias = "none", alias = "fine")]
+    Ai,
     /// The picture compared with the empty set (`people_models::PLATE`, `people_plate`).
     Plate,
 }
@@ -249,7 +248,7 @@ pub enum Method {
 impl Default for Cut {
     fn default() -> Self {
         Self {
-            method: Method::Auto,
+            method: Method::Ai,
             processor: Default::default(),
             contour: 0.0,
             edge: 40.0,

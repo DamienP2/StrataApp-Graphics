@@ -7,7 +7,8 @@
 //! (`GET /strata/mos/key`), what the media space holds by kind of file
 //! (`GET /strata/storage/media`, `usage` of the space), the tracked cameras
 //! whose picture the Core shows and changes (`/strata/inputs`, Réglages ›
-//! Graphics › Flux).
+//! Graphics › Flux), the model cutting the people out chosen or tried in
+//! the Core (`/strata/ai`, `/strata/ai/test`, `crate::people_ai`).
 //! The Core's relay never forwards `/strata/…` from a browser: only the
 //! Core, on this machine, reaches these.
 
@@ -33,6 +34,8 @@ pub fn routes() -> Router<Shared> {
         .route("/strata/access", get(access))
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
+        .route("/strata/ai", post(crate::people_ai::notify))
+        .route("/strata/ai/test", post(crate::people_ai::test))
         .route("/strata/outputs", get(outputs))
         .route("/strata/inputs", get(inputs))
         .route("/strata/inputs/{id}", put(set_input))

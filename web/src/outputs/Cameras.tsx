@@ -1,4 +1,4 @@
-import { AlertTriangle, Eye, EyeOff, Home, Minus, Move3d, Plus, RotateCcw, ScanLine, Sparkles, Square, Trash2, VideoOff, Wand2 } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, Home, Minus, Move3d, Plus, RotateCcw, ScanLine, Sparkles, Square, Trash2, VideoOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, useApp } from '../store';
 import type { Project } from '../engine/types';
@@ -48,8 +48,13 @@ const ALERTS: Record<Exclude<CamAlert, 'delay'>, () => string> = {
   cut: () => t('Cut out fallback'),
 };
 
-/** The settings, the defaults where missing (and nothing of older ones). */
-const cutOf = (i: InputConfig): Cut => Object.fromEntries(Object.entries(CUT_DEFAULTS).map(([k, v]) => [k, i.cut?.[k as keyof Cut] ?? v])) as unknown as Cut;
+/** The settings, the defaults where missing (and nothing of older ones: their methods are the AI). */
+const cutOf = (i: InputConfig): Cut => {
+  const c = Object.fromEntries(Object.entries(CUT_DEFAULTS).map(([k, v]) => [k, i.cut?.[k as keyof Cut] ?? v])) as unknown as Cut;
+  return { ...c, method: c.method === 'plate' ? 'plate' : 'ai' };
+};
+/** The built-in model stands in for the one asked for: why (none: it does not). */
+const builtinOf = (i: InputConfig, info?: InputInfo) => (i.enabled !== false && info?.people?.builtin ? `${t('Built-in model')} · ${t(info.people.fallback ?? '')}` : null);
 const same = (a: Cut, b: Cut) => JSON.stringify(a) === JSON.stringify(b);
 const protocolOf = (i: InputConfig): TrackProtocol => i.protocol ?? 'opentrackio';
 const portOf = (i: InputConfig) => i.port || TRACK_PORTS[protocolOf(i)];
@@ -104,7 +109,7 @@ const listens = (i: InputConfig, f: FoundTracker) => protocolOf(i) === f.protoco
 /** A camera in the list: off, failing, sending, waiting. */
 function toneOf(i: InputConfig, info: InputInfo | undefined, picture: Tone): Tone | 'off' {
   if (i.enabled === false) return 'off';
-  if (picture === 'warn' || info?.alerts?.length) return 'warn';
+  if (picture === 'warn' || info?.alerts?.length || builtinOf(i, info)) return 'warn';
   return info?.live ? 'ok' : 'warn';
 }
 
@@ -166,7 +171,7 @@ export function CamerasMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: Se
             <button key={i.id} type="button" className={`cam-item ${i.id === current?.id ? 'on' : ''} ${i.enabled === false ? 'off' : ''}`} onClick={() => setSel(i.id)}>
               <Thumb input={i.image} />
               <span className="cam-item-meta">
-                <span className={`oc-dot ${tone === 'off' ? '' : tone}`} />
+                <span className={`oc-dot ${tone === 'off' ? '' : tone}`} title={builtinOf(i, info) ?? undefined} />
                 <b>{i.name || i.id}</b>
               </span>
             </button>
@@ -347,10 +352,11 @@ function Camera({
     <main className="cam-main">
       <nav className="oc-tabs cam-tabs" aria-label={t('Camera settings')}>
         {TABS.map(([v, label]) => {
-          const warn = v === 'image' ? pictureTone === 'warn' || short : v === 'tracking' ? !!info?.alerts?.includes('tracking') : !!info?.alerts?.includes('cut');
+          const builtin = v === 'mask' ? builtinOf(i, info) : null;
+          const warn = v === 'image' ? pictureTone === 'warn' || short : v === 'tracking' ? !!info?.alerts?.includes('tracking') : !!info?.alerts?.includes('cut') || !!builtin;
           return (
             <button key={v} type="button" className={tab === v ? 'on' : ''} onClick={() => setTab(v)}>
-              {warn && i.enabled !== false && <span className="oc-dot warn" />}
+              {warn && i.enabled !== false && <span className="oc-dot warn" title={builtin ?? undefined} />}
               {label}
             </button>
           );
@@ -1061,54 +1067,31 @@ function ZoomEnd({ label, raw, mm, now, set }: { label: string; raw: number; mm:
 
 /** Mask: how the camera cuts its people out (for every project), its empty set, what passes in front of the graphics. */
 function MaskTab({ input: i, saved, edit, cut, setCut, guardCut, info }: { input: InputConfig; saved?: InputConfig; edit: Edit; cut: Cut; setCut: (p: Partial<Cut>) => void; guardCut: (p: Partial<Cut>) => void; info?: InputInfo }) {
-  const p = info?.people;
-  const fetch = p?.fetch;
-  const fallback = p?.method === 'auto' && !!p.fallback && cut.method !== 'auto';
+  const fetch = cut.method === 'plate' ? info?.people?.fetch : undefined;
   return (
     <>
       <Group label={t('Type')}>
         <Choice
           value={cut.method}
           options={[
-            ['auto', t('Auto'), <Wand2 size={13} />],
-            ['fine', tc('cut', 'AI'), <Sparkles size={13} />],
+            ['ai', tc('cut', 'AI'), <Sparkles size={13} />],
             ['plate', tc('cut', 'Plate'), <ScanLine size={13} />],
           ]}
           onChange={(method) => guardCut({ method })}
         />
       </Group>
-      {cut.method !== 'none' && (
-        <>
-          <Group label={t('Compute')}>
-            <Choice
-              value={cut.processor}
-              options={[
-                ['auto', t('Auto')],
-                ['gpu', 'GPU'],
-                ['cpu', 'CPU'],
-              ]}
-              onChange={(processor) => guardCut({ processor })}
-            />
-          </Group>
-          {fetch?.state === 'coming' && <div className="cam-note warn">{`${t('Downloading')} · ${num(fetch.done * 100, 0)} %`}</div>}
-          {fetch?.state === 'failed' && (
-            <div className="cam-note warn" title={fetch.error}>
-              {t('Download failed')}
-            </div>
-          )}
-          {fallback && !fetch && (
-            <div className="cam-note warn" title={t(p!.fallback!)}>
-              {`${t('Automatic')} · ${t(p!.fallback!)}`}
-            </div>
-          )}
-          {cut.method === 'plate' && i.image && <Plate input={i} saved={saved} edit={edit} />}
-          <div className="cam-sep" />
-          <Slider label={t('Contour')} value={cut.contour} min={-10} max={10} suffix="px" onChange={(v) => setCut({ contour: v })} />
-          <Slider label={tc('cut', 'Edge')} value={cut.edge} min={0} max={100} suffix="%" onChange={(v) => setCut({ edge: v })} />
-          <Slider label={t('Steadiness')} value={cut.steady} min={0} max={100} suffix="%" onChange={(v) => setCut({ steady: v })} />
-          <Slider label={tc('cut', 'Shift')} value={cut.shift} min={-3} max={3} suffix={tc('frames', 'fr.')} onChange={(v) => setCut({ shift: v })} />
-        </>
+      {fetch?.state === 'coming' && <div className="cam-note warn">{`${t('Downloading')} · ${num(fetch.done * 100, 0)} %`}</div>}
+      {fetch?.state === 'failed' && (
+        <div className="cam-note warn" title={fetch.error}>
+          {t('Download failed')}
+        </div>
       )}
+      {cut.method === 'plate' && i.image && <Plate input={i} saved={saved} edit={edit} />}
+      <div className="cam-sep" />
+      <Slider label={t('Contour')} value={cut.contour} min={-10} max={10} suffix="px" onChange={(v) => setCut({ contour: v })} />
+      <Slider label={tc('cut', 'Edge')} value={cut.edge} min={0} max={100} suffix="%" onChange={(v) => setCut({ edge: v })} />
+      <Slider label={t('Steadiness')} value={cut.steady} min={0} max={100} suffix="%" onChange={(v) => setCut({ steady: v })} />
+      <Slider label={tc('cut', 'Shift')} value={cut.shift} min={-3} max={3} suffix={tc('frames', 'fr.')} onChange={(v) => setCut({ shift: v })} />
     </>
   );
 }

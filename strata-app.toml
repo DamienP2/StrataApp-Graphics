@@ -7,7 +7,7 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.140, <1"
+core = ">=0.5.146, <1"
 
 [run]
 command = "bin/strata-graphics"
@@ -29,6 +29,16 @@ channels = "/strata/outputs"
 # Ses entrées : l'image de chaque caméra suivie, une source du Core (Réglages › Graphics › Flux).
 [inputs]
 path = "/strata/inputs"
+
+# La découpe des personnes des caméras suivies (Caméras › Masque › IA) : le modèle choisi dans le
+# Core (Réglages › Système › IA), lu au lancement, puis donné à chaque changement (`notify`).
+[[ai]]
+id = "people.matte"
+name = "Découpe des personnes"
+models = ["modnet-yolox", "sam2.1-tiny", "maxine-aigs"]
+default = "modnet-yolox"
+notify = "/strata/ai"
+test = "/strata/ai/test"
 
 # Les médias (images, vidéos, sons, polices, fichiers importés dans les projets) : le Core
 # donne le dossier (STRATA_STORAGE_MEDIA) et la limite ; Graphics refuse un ajout qui la dépasse.

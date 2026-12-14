@@ -203,8 +203,9 @@ export interface Sweep {
 
 /** How a tracked camera's people are cut out. */
 export interface Cut {
-  /** What finds the people: nobody, the built-in model, a finer one fetched on demand (the AI), the picture against the empty set. */
-  method: 'none' | 'auto' | 'fine' | 'plate';
+  /** What finds the people: the AI (the model chosen in the Core), the picture against the empty set. */
+  method: 'ai' | 'plate';
+  /** Where the built-in model runs (while it stands in). */
   processor: 'auto' | 'gpu' | 'cpu';
   /** Points of a 1920-wide picture, −10 to 10. */
   contour: number;
@@ -216,7 +217,7 @@ export interface Cut {
   shift: number;
 }
 
-export const CUT_DEFAULTS: Cut = { method: 'auto', processor: 'auto', contour: 0, edge: 40, steady: 60, shift: 0 };
+export const CUT_DEFAULTS: Cut = { method: 'ai', processor: 'auto', contour: 0, edge: 40, steady: 60, shift: 0 };
 
 /** What goes wrong with a camera: its tracking lost (held where last seen), its picture lost, the delay set too short, its people cut out otherwise than asked or not at all. */
 export type CamAlert = 'tracking' | 'picture' | 'delay' | 'cut';
@@ -260,9 +261,13 @@ export interface InputInfo {
     need: number;
     message?: string;
     device?: { kind: 'gpu' | 'cpu'; provider?: string; threads?: number; noGpu?: string };
-    /** What finds them now (the built-in model while the one asked for cannot), and why not that one. */
+    /** What finds them (as set); the built-in model stands in now, and why. */
     method?: Cut['method'];
+    builtin?: boolean;
     fallback?: string;
+    /** The AI's model in use, its milliseconds a picture. */
+    model?: string;
+    modelMs?: number;
     /** The model asked for, while it is fetched or could not be. */
     fetch?: { state: 'coming'; done: number } | { state: 'failed'; error: string };
     /** The empty set: its views, taken now, how much of what the camera sees it covers. */

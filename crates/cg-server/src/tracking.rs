@@ -1703,7 +1703,7 @@ mod tests {
         give(&t, "fr7", &[1.0, 2.0, 3.0]);
         let before = late_of(&t, "fr7");
         assert_eq!(before, Duration::from_millis(100));
-        for method in [Method::None, Method::Plate, Method::Fine, Method::Auto] {
+        for method in [Method::Plate, Method::Ai] {
             c.cut.method = method;
             t.apply(std::slice::from_ref(&c), None);
             assert_eq!(late_of(&t, "fr7"), before, "{method:?}");

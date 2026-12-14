@@ -17,28 +17,36 @@ Finds the people a tracked camera sees, for the layers anchored behind them
 Input: `input_1`, 1 × 3 × 144 × 256, RGB from 0 to 1.
 Output: `segment_back`, 1 × 1 × 144 × 256, how much each point is a person (0 to 1).
 
+## The AI — « IA »
+
+Not in the server: the Core downloads them and chooses one (Réglages ›
+Système › IA, need `people.matte` of `strata-app.toml`), Graphics runs it
+(`crates/cg-server/src/people_ai.rs`, `people_matte.rs`, `people_motion.rs`)
+with ONNX Runtime on the graphics card the Core gives (TensorRT in FP16 when
+the Core installed it, else CUDA). Without a graphics card, a model ready,
+or while it loads, the camera keeps `people.onnx` and the Cameras page says so.
+
+- `modnet-yolox`: YOLOX-S (Megvii, Apache-2.0) finds the people (class
+  person only), followed from picture to picture; MODNet (ZHKKKe,
+  Apache-2.0) cuts them out, on the whole picture (960, 768 or 512 across,
+  smaller while slower than the camera) or on a 320 × 384 crop around each
+  person when they are small; what is outside their boxes is dropped.
+- `sam2.1-tiny`: SAM 2.1 tiny (Meta, Apache-2.0; its image encoder and its
+  prompt decoder, no video memory in these files) given the boxes of YOLOX
+  (the one of `modnet-yolox`, which must be downloaded too).
+- `maxine-aigs`: not supported yet (the camera keeps `people.onnx`).
+
+Between two of its masks, each picture takes the newest one carried as the
+picture moved (blocks compared at 240 × 135), mixed with the one before
+only where nothing moves.
+
 ## Fetched on demand
 
-Not in the server: fetched the first time a camera asks for them
-(Camera tracking › Cut out › Method), from where their authors publish them,
-into `<data>/models`, and kept only when their SHA-256 is the one below
-(`crates/cg-server/src/people_models.rs`). They run on the graphics card
-only; without it, or while they are fetched, the camera keeps `people.onnx`.
-
-### MODNet — « IA fine »
-
-- Model: MODNet, photographic portrait matting (`modnet_photographic_portrait_matting.onnx`),
-  by Zhanghan Ke et al.
-- Source: the official repository's model folder (Google Drive,
-  <https://github.com/ZHKKKe/MODNet>, file `1IxxExwrUe4_yQnlEx389tmQI8luX7z5m`);
-  the same file on Hugging Face (`DavG25/modnet-pretrained-models`) when it
-  cannot be reached.
-- Licence: Apache License 2.0.
-- SHA-256: `07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9` (25.9 MB).
-
-Input: `input`, 1 × 3 × h × w (sides multiples of 32; run at 960 × 544,
-768 × 448 or 512 × 288, smaller while it is slower than the camera), RGB
-from −1 to 1. Output: 1 × 1 × h × w, the alpha matte.
+Not in the server: fetched the first time a camera asks for it
+(Cameras › Mask › Plate), from where its authors publish it, into
+`<data>/models`, and kept only when its SHA-256 is the one below
+(`crates/cg-server/src/people_models.rs`). It runs on the graphics card
+only; without it, or while it is fetched, the camera keeps `people.onnx`.
 
 ### Background Matting V2 — « Plateau de référence »
 

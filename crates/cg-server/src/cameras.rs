@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cg_core::{ChannelState, Project};
 
 use crate::config::{ChannelConfig, ServerConfig};
-use crate::inputs::{InputConfig, InputKind, Method};
+use crate::inputs::{InputConfig, InputKind};
 use crate::library::Library;
 
 /// The cameras the templates of `p` use (tracking or mask).
@@ -58,7 +58,7 @@ pub fn applied_mixer(c: &InputConfig, channels: &[ChannelConfig], cams: &BTreeMa
         .max()
         .unwrap_or(2) as f64;
     let tracking = ((ahead + 0.25).ceil() as u32).saturating_sub(c.delay);
-    let people = if c.image.is_empty() || c.cut.method == Method::None {
+    let people = if c.image.is_empty() {
         0
     } else {
         1 + (ahead + crate::people::guess(c.cut.method)).ceil().max(1.0) as u32
@@ -100,11 +100,11 @@ mod tests {
             cam("fr7", serde_json::json!({})),
             // Its own delay counts.
             cam("late", serde_json::json!({"delay": 2})),
-            // Its people found (the built-in model at first): 1 + ceil(2 + 0.8) = 4.
+            // Its people found by the AI: 1 + ceil(2 + 1) = 4.
             cam("am7", serde_json::json!({"image": "sdi-1"})),
             // The empty set's model, three frames ahead: 1 + ceil(3 + 2) = 6.
             cam("plate", serde_json::json!({"image": "sdi-2", "cut": {"method": "plate"}})),
-            // Nobody cut out: tracking only.
+            // Nobody cut out, in older settings: the AI now.
             cam("none", serde_json::json!({"image": "sdi-3", "cut": {"method": "none"}})),
             // Set already: kept.
             cam("set", serde_json::json!({"mixer": 7})),
@@ -118,7 +118,7 @@ mod tests {
         let cams = BTreeMap::from([("show".to_string(), BTreeSet::from(["plate".to_string()]))]);
         assert!(set_mixer(&mut cfg, &cams));
         let got: Vec<Option<u32>> = cfg.inputs.iter().map(|i| i.mixer).collect();
-        assert_eq!(got, vec![Some(3), Some(1), Some(4), Some(6), Some(3), Some(7)]);
+        assert_eq!(got, vec![Some(3), Some(1), Some(4), Some(6), Some(4), Some(7)]);
         // Saved as set: nothing more to do, read back the same.
         assert!(!set_mixer(&mut cfg, &cams));
         let again: ServerConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();

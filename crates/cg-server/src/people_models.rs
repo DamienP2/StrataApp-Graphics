@@ -1,7 +1,7 @@
-//! The models a tracked camera can cut its people with besides the one built
-//! in (assets/models/README.md): not in the server, fetched the first time a
-//! camera asks for one, from where their authors publish them, and kept only
-//! when their SHA-256 is the one known here (`<data>/models`).
+//! The empty set's model (`Method::Plate`, assets/models/README.md): not in
+//! the server, fetched the first time a camera asks for it, from where its
+//! authors publish it, and kept only when its SHA-256 is the one known here
+//! (`<data>/models`). The AI's models are the Core's (`crate::people_ai`).
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -23,19 +23,6 @@ pub struct Model {
     /// Its licence, shown beside the choice.
     pub licence: &'static str,
 }
-
-/// MODNet, photographic portrait matting, by ZHKKKe (Apache-2.0): no
-/// picture of the set needed.
-pub const FINE: Model = Model {
-    file: "modnet_photographic_portrait_matting.onnx",
-    urls: &[
-        "https://drive.usercontent.google.com/download?id=1IxxExwrUe4_yQnlEx389tmQI8luX7z5m&export=download&confirm=t",
-        "https://huggingface.co/DavG25/modnet-pretrained-models/resolve/main/models/modnet_photographic_portrait_matting.onnx",
-    ],
-    sha256: "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9",
-    bytes: 25_888_640,
-    licence: "Apache-2.0",
-};
 
 /// Background Matting V2, MobileNetV2 HD, by the University of Washington
 /// (MIT): the picture and the empty set.

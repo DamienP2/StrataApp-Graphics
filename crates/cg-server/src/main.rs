@@ -28,7 +28,10 @@ mod mos;
 mod paths;
 mod freed;
 mod people;
+mod people_ai;
+mod people_matte;
 mod people_models;
+mod people_motion;
 mod people_net;
 mod people_plate;
 mod perf;
@@ -125,6 +128,11 @@ fn init_logging() {
 fn main() -> anyhow::Result<()> {
     let mut args = RunArgs::parse();
     args.bind = Some(bind_of(&args));
+    // The graphics cards numbered as the Core numbers them (its `gpu.index`),
+    // before any thread.
+    if std::env::var_os("CUDA_DEVICE_ORDER").is_none() {
+        std::env::set_var("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+    }
     init_logging();
     tokio::runtime::Runtime::new()?.block_on(serve(args, shutdown_signal()))
 }

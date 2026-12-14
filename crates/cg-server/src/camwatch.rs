@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::inputs::{InputConfig, InputKind, Method};
+use crate::inputs::{InputConfig, InputKind};
 use crate::state::AppState;
 
 /// One thing going wrong with a camera.
@@ -94,8 +94,8 @@ fn now(s: &AppState, c: &InputConfig, inputs: &[crate::inputs::InputStatus]) -> 
         tracking: tracking.as_ref().map(|t| t.live),
         image: !c.image.is_empty(),
         image_live: inputs.iter().any(|x| x.id == c.image && x.live),
-        cut: !c.image.is_empty() && c.cut.method != Method::None,
-        fallback: people.as_ref().is_some_and(|p| !p.fallback.is_empty() || p.fetch.is_some()),
+        cut: !c.image.is_empty(),
+        fallback: people.as_ref().is_some_and(|p| p.builtin || p.fetch.is_some()),
         lost: s.people.lost(&c.id).unwrap_or(false),
         mixer: c.mixer.unwrap_or(0),
         need: s.tracking.ahead(&c.id).unwrap_or(0).max(s.people.need(&c.id).unwrap_or(0)),

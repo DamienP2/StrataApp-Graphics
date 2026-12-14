@@ -295,34 +295,25 @@ fn gpu(model: &[u8]) -> Result<(ort::session::Session, String), String> {
     Err(why)
 }
 
-/// The models fetched on demand (`crate::people_models`): on the graphics
-/// card only (the processor is too slow for them: the camera keeps the built-in one).
+/// The empty set's model, fetched on demand (`crate::people_models::PLATE`):
+/// on the graphics card only (the processor is too slow for it: the camera
+/// keeps the built-in one).
 pub struct Fine {
     session: ort::session::Session,
-    kind: FineKind,
     pub device: Device,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FineKind {
-    /// The picture alone (MODNet: sides multiples of 32).
-    Image,
-    /// The picture and the empty set (Background Matting V2).
-    Plate,
-}
-
 impl Fine {
-    pub fn new(file: &std::path::Path, kind: FineKind) -> Result<Self, String> {
+    pub fn new(file: &std::path::Path) -> Result<Self, String> {
         let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
         let (session, provider) = match gpu(&bytes) {
             Ok(s) => s,
-            // The tests run them on the processor.
+            // The tests run it on the processor.
             Err(e) if cfg!(test) => cpu_session(&bytes).map_err(|_| e)?,
             Err(e) => return Err(e),
         };
         Ok(Self {
             session,
-            kind,
             device: Device {
                 kind: "gpu",
                 provider,
@@ -332,32 +323,89 @@ impl Fine {
     }
 
     /// How much of a person each point of `src` (1 × 3 × h × w, RGB from 0
-    /// to 1) is, `bgr` the empty set the same way (`FineKind::Plate`).
-    pub fn run(&mut self, mut src: Vec<f32>, bgr: Option<Vec<f32>>, w: usize, h: usize) -> anyhow::Result<Vec<f32>> {
+    /// to 1) is, `bgr` the empty set the same way.
+    pub fn run(&mut self, src: Vec<f32>, bgr: Vec<f32>, w: usize, h: usize) -> anyhow::Result<Vec<f32>> {
         let e = |e: ort::Error| anyhow::anyhow!("{e}");
         let t = |x: Vec<f32>| ort::value::Tensor::from_array(([1usize, 3, h, w], x));
-        let out = match self.kind {
-            FineKind::Plate => {
-                let bgr = bgr.ok_or_else(|| anyhow::anyhow!("no picture of the set"))?;
-                let o = self
-                    .session
-                    .run(ort::inputs!["src" => t(src).map_err(e)?, "bgr" => t(bgr).map_err(e)?])
-                    .map_err(e)?;
-                o["pha"].try_extract_tensor::<f32>().map_err(e)?.1.to_vec()
-            }
-            FineKind::Image => {
-                // From −1 to 1.
-                for v in &mut src {
-                    *v = *v * 2.0 - 1.0;
-                }
-                let o = self.session.run(ort::inputs![t(src).map_err(e)?]).map_err(e)?;
-                o[0].try_extract_tensor::<f32>().map_err(e)?.1.to_vec()
-            }
-        };
+        let o = self
+            .session
+            .run(ort::inputs!["src" => t(src).map_err(e)?, "bgr" => t(bgr).map_err(e)?])
+            .map_err(e)?;
+        let out = o["pha"].try_extract_tensor::<f32>().map_err(e)?.1.to_vec();
         if out.len() != w * h {
             anyhow::bail!("the model gave {} points", out.len());
         }
         Ok(out)
+    }
+}
+
+/// Where a model of the Core runs (`crate::people_ai`).
+#[derive(Debug, Clone, Default)]
+pub struct Place {
+    /// The graphics card (its CUDA number), none: the processor.
+    pub gpu: Option<i32>,
+    /// TensorRT (FP16) when the machine has it, its engines kept there.
+    pub tensorrt: Option<std::path::PathBuf>,
+    /// TensorRT's shapes for the model's input: smallest, largest, most used
+    /// (`input:1x3x288x320`…).
+    pub shapes: Option<[String; 3]>,
+}
+
+/// Whether the Core gave TensorRT (`STRATA_TENSORRT`, read at launch).
+pub fn has_tensorrt() -> bool {
+    std::env::var_os("STRATA_TENSORRT").is_some_and(|p| std::path::Path::new(&p).exists())
+}
+
+/// A model of the Core (its file, with its data beside it) where `place`
+/// says: TensorRT in FP16 then CUDA on its card, else the processor. The
+/// runtime used.
+pub fn ai_session(file: &std::path::Path, place: &Place) -> Result<(ort::session::Session, String), String> {
+    runtime()?;
+    use ort::ep;
+    let build = |eps: Vec<ep::ExecutionProviderDispatch>| {
+        ort::session::Session::builder()
+            .map_err(|e| e.to_string())
+            .and_then(|b| b.with_execution_providers(eps).map_err(|e| e.to_string()))
+            .and_then(|mut b| b.commit_from_file(file).map_err(|e| e.to_string()))
+    };
+    let Some(card) = place.gpu else {
+        let s = ort::session::Session::builder()
+            .map_err(|e| e.to_string())?
+            .with_intra_threads(threads())
+            .map_err(|e| e.to_string())?
+            .commit_from_file(file)
+            .map_err(|e| e.to_string())?;
+        return Ok((s, "CPU".into()));
+    };
+    let cuda = || ep::CUDA::default().with_device_id(card).build().error_on_failure();
+    let mut why = String::new();
+    if let Some(cache) = place.tensorrt.as_ref().filter(|_| has_tensorrt()) {
+        let _ = std::fs::create_dir_all(cache);
+        let mut trt = ep::TensorRT::default()
+            .with_device_id(card)
+            .with_fp16(true)
+            .with_engine_cache(true)
+            .with_engine_cache_path(cache.display())
+            .with_timing_cache(true)
+            .with_timing_cache_path(cache.display());
+        if let Some([min, max, opt]) = &place.shapes {
+            trt = trt
+                .with_profile_min_shapes(min)
+                .with_profile_max_shapes(max)
+                .with_profile_opt_shapes(opt);
+        }
+        match build(vec![trt.build().error_on_failure(), cuda()]) {
+            Ok(s) => return Ok((s, "TensorRT FP16".into())),
+            Err(e) => {
+                tracing::warn!("people: TensorRT: {e}");
+                why = format!("TensorRT: {e}");
+            }
+        }
+    }
+    match build(vec![cuda()]) {
+        Ok(s) => Ok((s, "CUDA".into())),
+        Err(e) if why.is_empty() => Err(format!("CUDA: {e}")),
+        Err(e) => Err(format!("{why}; CUDA: {e}")),
     }
 }
 
@@ -374,11 +422,11 @@ fn cpu_session(model: &[u8]) -> Result<(ort::session::Session, String), String> 
 mod tests {
     use super::*;
 
-    /// The models fetched on demand, on a picture of the test set of
+    /// The empty set's model, on a picture of the test set of
     /// `STRATA_TEST_PEOPLE` (`frame.png`, `plate.png`, `gt.png`, the models),
     /// with ONNX Runtime from `STRATA_ONNXRUNTIME`: skipped without them.
     #[test]
-    fn the_fine_models_find_the_people() {
+    fn the_plate_model_finds_the_people() {
         let Some(dir) = std::env::var_os("STRATA_TEST_PEOPLE").map(std::path::PathBuf::from) else {
             return;
         };
@@ -407,31 +455,9 @@ mod tests {
             let u = a.iter().zip(&gt).filter(|(a, g)| **a > 0.5 || **g > 0.5).count();
             i as f64 / u as f64
         };
-        let mut plate = Fine::new(&dir.join("bgmv2_mobilenetv2_hd.onnx"), FineKind::Plate).unwrap();
-        let a = plate.run(src.clone(), Some(bgr), w, h).unwrap();
+        let mut plate = Fine::new(&dir.join("bgmv2_mobilenetv2_hd.onnx")).unwrap();
+        let a = plate.run(src, bgr, w, h).unwrap();
         assert!(iou(&a) > 0.97, "plate: {}", iou(&a));
-        // MODNet, at its size.
-        let (mw, mh) = (960, 544);
-        let small = image::open(dir.join("frame.png"))
-            .unwrap()
-            .resize_exact(mw as u32, mh as u32, image::imageops::FilterType::Triangle)
-            .to_rgb8();
-        let n = mw * mh;
-        let mut x = vec![0f32; 3 * n];
-        for (i, p) in small.pixels().enumerate() {
-            for c in 0..3 {
-                x[c * n + i] = p.0[c] as f32 / 255.0;
-            }
-        }
-        let mut image = Fine::new(&dir.join("modnet_photographic_portrait_matting.onnx"), FineKind::Image).unwrap();
-        let a = image.run(x, None, mw, mh).unwrap();
-        let gt_small = image::open(dir.join("gt.png"))
-            .unwrap()
-            .resize_exact(mw as u32, mh as u32, image::imageops::FilterType::Triangle)
-            .to_luma8();
-        let i = a.iter().zip(gt_small.pixels()).filter(|(a, g)| **a > 0.5 && g.0[0] > 127).count();
-        let u = a.iter().zip(gt_small.pixels()).filter(|(a, g)| **a > 0.5 || g.0[0] > 127).count();
-        assert!(i as f64 / u as f64 > 0.95, "image: {}", i as f64 / u as f64);
     }
 
     #[test]
