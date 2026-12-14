@@ -1,4 +1,4 @@
-import { AlertTriangle, Box, Brush, Eraser, Eye, EyeOff, Home, Minus, Move3d, Plus, ScanLine, Square, Trash2, User, VideoOff, X } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, Home, Minus, Move3d, Plus, RotateCcw, ScanLine, Sparkles, Square, Trash2, VideoOff, Wand2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, useApp } from '../store';
 import type { Project } from '../engine/types';
@@ -6,10 +6,10 @@ import { t, tc, tn } from '../i18n';
 import { Dropdown, type DropOption } from '../ui/Dropdown';
 import { confirmDialog } from '../ui/dialogs';
 import { NumberField } from '../ui/fields';
-import { anchorFrom, floorPoint, follow, useCameras } from '../engine/tracking';
+import { floorPoint, useCameras } from '../engine/tracking';
 import { readMjpeg, useLiveFrame } from '../engine/liveInputs';
 import { num } from '../perf/format';
-import { CUT_DEFAULTS, SECRET, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type CamAlert, type Cut, type FoundTracker, type HeadState, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Stroke, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
+import { CUT_DEFAULTS, SECRET, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type CamAlert, type Cut, type FoundTracker, type HeadState, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
 import { OnSwitch } from './OnSwitch';
 import { inputState, useInputStatus } from './Inputs';
 import { coreKindLabel, useCoreSources } from './core';
@@ -20,12 +20,11 @@ import './cameras.css';
 /*
  * Cameras: the tracked cameras in the list on the left (the whole height),
  * the chosen one's picture in the middle, its properties on the right, and
- * under both the tabs Image · Tracking · Mask. Image: its picture, its type,
+ * above both the tabs Image · Tracking · Mask. Image: its picture, its type,
  * its head driven over VISCA (a joystick held, the zoom, home). Tracking: what
  * sends where it looks (a system heard on the network), and what comes now.
- * Mask: how its people are cut out (the camera's, for every project), what
- * passes in front of the graphics (painted on its picture), its empty set.
- * Saved with the rest of the settings (the save bar); what is painted or
+ * Mask: how its people are cut out (the camera's, for every project), its
+ * empty set. Saved with the rest of the settings (the save bar); what is
  * chosen in Mask is tried at once (the saved one back when the camera is
  * left). What changes the antenne is confirmed while a graphic of the
  * camera is on air. Which camera a project follows is the project's
@@ -164,16 +163,12 @@ export function CamerasMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: Se
         {cams.map((i) => {
           const info = status.find((x) => x.id === i.id);
           const tone = toneOf(i, info, pictureTone(i));
-          const hz = info?.live && info.fps ? Math.round(info.fps) : null;
           return (
             <button key={i.id} type="button" className={`cam-item ${i.id === current?.id ? 'on' : ''} ${i.enabled === false ? 'off' : ''}`} onClick={() => setSel(i.id)}>
               <Thumb input={i.image} />
               <span className="cam-item-meta">
+                <span className={`oc-dot ${tone === 'off' ? '' : tone}`} />
                 <b>{i.name || i.id}</b>
-                <small>
-                  <span className={`oc-dot ${tone === 'off' ? '' : tone}`} />
-                  {i.enabled === false ? tc('output', 'Off') : hz ? `${PROTOCOLS[protocolOf(i)]} · ${hz} Hz` : t('No tracking')}
-                </small>
               </span>
             </button>
           );
@@ -211,12 +206,6 @@ function Thumb({ input }: { input?: string }) {
   return <span className="cam-thumb">{url ? <img src={url} alt="" draggable={false} /> : <VideoOff size={14} />}</span>;
 }
 
-/** The brush or the eraser, and its width (a fraction of the picture's). */
-interface Tool {
-  erase: boolean;
-  size: number;
-}
-
 /** A field holding buttons (a `<label>` would click the first one). */
 function Group({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -245,11 +234,12 @@ function Slider({ label, value, min, max, suffix, onChange }: { label: string; v
 }
 
 /** Buttons side by side, one on. */
-function Choice<V extends string>({ value, options, onChange }: { value: V; options: [V, string][]; onChange: (v: V) => void }) {
+function Choice<V extends string>({ value, options, onChange }: { value: V; options: [V, string, React.ReactNode?][]; onChange: (v: V) => void }) {
   return (
     <div className="segmented cam-wide">
-      {options.map(([v, label]) => (
+      {options.map(([v, label, icon]) => (
         <button key={v} type="button" className={value === v ? 'on' : ''} onClick={() => v !== value && onChange(v)}>
+          {icon}
           {label}
         </button>
       ))}
@@ -296,7 +286,6 @@ function Camera({
 }) {
   const [tab, setTab] = useState<Tab>('image');
   const [view, setView] = useState<View>('result');
-  const [tool, setTool] = useState<Tool>({ erase: false, size: 0.03 });
   // The graphic keyed over the picture: a template of a project, kept by camera (this browser).
   const [keyedBy, setKeyed] = useKeyed(i.id);
   // A change the antenne sees: confirmed while on air.
@@ -304,7 +293,6 @@ function Camera({
   const guard = (fn: (x: InputConfig) => void) => void guarded(onAir, () => edit(fn));
   const cut = cutOf(i);
   const savedCut = cutOf(savedInput ?? i);
-  const chosen = cut.foreground === 'chosen' && cut.method !== 'none';
   const setCut = (patch: Partial<Cut>) =>
     edit((x) => {
       const next = { ...cutOf(x), ...patch };
@@ -336,17 +324,6 @@ function Camera({
     [],
   );
 
-  // B: the brush, E: the eraser (not while typing).
-  useEffect(() => {
-    const down = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]')) return;
-      const k = e.key.toLowerCase();
-      if (k === 'b' || k === 'e') setTool((x) => ({ ...x, erase: k === 'e' }));
-    };
-    window.addEventListener('keydown', down);
-    return () => window.removeEventListener('keydown', down);
-  }, []);
-
   const hz = info?.live && info.fps ? Math.round(info.fps) : null;
   const need = info?.mixerNeed ?? 0;
   const mixer = i.mixer ?? info?.mixerDelay;
@@ -361,9 +338,6 @@ function Camera({
     ...(cut.method === 'plate' ? ([['plate', tc('trkview', 'Empty set')]] as [View, string][]) : []),
   ];
   const shown = views.some(([v]) => v === view) ? view : 'result';
-  const picName = pictures.find((p) => p.id === i.image)?.name;
-  const tracker = found?.find((f) => listens(i, f));
-  const METHODS: Record<Cut['method'], string> = { none: tc('cut', 'None'), auto: t('Auto'), fine: tc('cut', 'AI'), plate: tc('cut', 'Plate') };
   const TABS: [Tab, string][] = [
     ['image', tc('trkview', 'Picture')],
     ['tracking', tc('camera', 'Tracking')],
@@ -372,9 +346,20 @@ function Camera({
 
   return (
     <main className="cam-main">
+      <nav className="oc-tabs cam-tabs" aria-label={t('Camera settings')}>
+        {TABS.map(([v, label]) => {
+          const warn = v === 'image' ? pictureTone === 'warn' || short : v === 'tracking' ? !!info?.alerts?.includes('tracking') : !!info?.alerts?.includes('cut');
+          return (
+            <button key={v} type="button" className={tab === v ? 'on' : ''} onClick={() => setTab(v)}>
+              {warn && i.enabled !== false && <span className="oc-dot warn" />}
+              {label}
+            </button>
+          );
+        })}
+      </nav>
       <div className="oc-body">
         <div className="cam-stage">
-          <div className={`cam-frame tk-screen ${tab === 'mask' && chosen ? 'tk-paint' : ''}`}>
+          <div className="cam-frame tk-screen">
             {!i.image ? (
               <span className="tk-none">
                 <VideoOff size={22} />
@@ -385,7 +370,6 @@ function Camera({
               <LivePicture input={i.image} />
             )}
             {tab === 'tracking' && i.image && <FloorGrid id={i.id} />}
-            {tab === 'mask' && chosen && i.image && <Paint id={i.id} strokes={cut.strokes} shown={shown !== 'image'} tool={tool} add={(st) => setCut({ strokes: [...cut.strokes, st] })} />}
             <div className="cam-badges">
               {i.enabled === false ? (
                 <span className="cam-badge">{tc('output', 'Off')}</span>
@@ -415,23 +399,12 @@ function Camera({
                 </div>
               </div>
             )}
-            {tab === 'mask' && chosen && i.image && (
-              <div className="segmented cam-tools">
-                <button type="button" className={!tool.erase ? 'on' : ''} title={`${t('Brush')} (B)`} aria-label={t('Brush')} onClick={() => setTool({ ...tool, erase: false })}>
-                  <Brush size={14} />
-                </button>
-                <button type="button" className={tool.erase ? 'on' : ''} title={`${t('Eraser')} (E)`} aria-label={t('Eraser')} onClick={() => setTool({ ...tool, erase: true })}>
-                  <Eraser size={14} />
-                </button>
-              </div>
-            )}
           </div>
         </div>
         <aside className="oc-inspector cam-inspector">
           <div className="oc-ins-head" style={{ ['--k' as string]: 'var(--accent-2)' }}>
             <span className="oc-swatch" />
             <div className="grow">
-              <small>{TABS.find(([v]) => v === tab)![1]}</small>
               <input className="cam-name" value={i.name} spellCheck={false} aria-label={t('Name')} onChange={(e) => edit((x) => void (x.name = e.target.value))} />
             </div>
             <OnSwitch on={i.enabled !== false} onChange={(v) => guard((x) => void (v ? delete x.enabled : (x.enabled = false)))} />
@@ -441,21 +414,9 @@ function Camera({
           </div>
           {tab === 'image' && <ImageTab input={i} saved={savedInput} edit={edit} guard={guard} pictures={pictures} mixer={mixer} need={need} short={short} />}
           {tab === 'tracking' && <TrackingTab input={i} info={info} edit={edit} guard={guard} found={found} others={others} />}
-          {tab === 'mask' && <MaskTab input={i} saved={savedInput} edit={edit} cut={cut} setCut={setCut} guardCut={(p) => void guarded(onAir, () => setCut(p))} info={info} tool={tool} setTool={setTool} />}
+          {tab === 'mask' && <MaskTab input={i} saved={savedInput} edit={edit} cut={cut} setCut={setCut} guardCut={(p) => void guarded(onAir, () => setCut(p))} info={info} />}
         </aside>
       </div>
-      <nav className="oc-tabs" aria-label={t('Camera settings')}>
-        {TABS.map(([v, label]) => {
-          const warn = v === 'image' ? pictureTone === 'warn' || short : v === 'tracking' ? !!info?.alerts?.includes('tracking') : !!info?.alerts?.includes('cut');
-          return (
-            <button key={v} type="button" className={tab === v ? 'on' : ''} onClick={() => setTab(v)}>
-              {warn && i.enabled !== false && <span className="oc-dot warn" />}
-              {label}
-            </button>
-          );
-        })}
-        <span className="oc-tabs-info">{[picName ?? tc('picture', 'None'), tracker ? (tracker.name ?? tracker.address) : PROTOCOLS[protocolOf(i)], `${tc('mask', 'Mask')} ${METHODS[cut.method]}`].join(' · ')}</span>
-      </nav>
     </main>
   );
 }
@@ -640,6 +601,8 @@ function ImageTab({ input: i, saved, edit, guard, pictures, mixer, need, short }
   const head = isHead(v.model);
   // Driven once switched on and saved as it is now.
   const driven = !!target(saved) && target(saved) === target(i);
+  const st = useHead(i.id, head && v.on && driven && i.enabled !== false);
+  const [tone, state] = headTone(st, i.enabled !== false, driven);
   const options: DropOption<string>[] = [
     { value: '', label: tc('picture', 'None') },
     ...pictures.map((p) => {
@@ -677,7 +640,10 @@ function ImageTab({ input: i, saved, edit, guard, pictures, mixer, need, short }
           <div className="cam-sep" />
           <div className="cam-row">
             <span className="set-label">{t('VISCA control')}</span>
-            <OnSwitch on={v.on} onChange={(on) => set({ on, address: on && !v.address ? (i.from ?? '') : v.address })} />
+            <span className="cam-row">
+              {v.on && <span className={`oc-dot ${tone}`} title={state} />}
+              <OnSwitch on={v.on} onChange={(on) => set({ on, address: on && !v.address ? (i.from ?? '') : v.address })} />
+            </span>
           </div>
           {v.on && (
             <>
@@ -685,9 +651,14 @@ function ImageTab({ input: i, saved, edit, guard, pictures, mixer, need, short }
                 <Field label={t('IP address')}>
                   <input className="mono" value={v.address} placeholder={i.from} spellCheck={false} onChange={(e) => set({ address: e.target.value.trim() })} />
                 </Field>
-                <Field label={t('Port')}>
-                  <NumberField value={v.port} min={1} max={65535} onChange={(p) => set({ port: Math.max(1, Math.min(65535, Math.round(p) || VISCA_DEFAULTS.port)) })} />
-                </Field>
+                <Group label={t('Port')}>
+                  <span className="cam-port">
+                    <NumberField value={v.port} min={1} max={65535} onChange={(p) => set({ port: Math.max(1, Math.min(65535, Math.round(p) || VISCA_DEFAULTS.port)) })} />
+                    <button type="button" className="icon-btn ghost" disabled={v.port === VISCA_DEFAULTS.port} title={`${t('Default value')} · ${VISCA_DEFAULTS.port}`} aria-label={t('Default value')} onClick={() => set({ port: VISCA_DEFAULTS.port })}>
+                      <RotateCcw size={13} />
+                    </button>
+                  </span>
+                </Group>
               </div>
               <div className="cam-two">
                 <Field label={t('Username')}>
@@ -710,7 +681,7 @@ function ImageTab({ input: i, saved, edit, guard, pictures, mixer, need, short }
                   </span>
                 </Group>
               </div>
-              <Head id={i.id} driven={driven} on={i.enabled !== false} />
+              <Head id={i.id} st={st} />
             </>
           )}
         </>
@@ -782,11 +753,8 @@ function useDrive(id: string) {
   };
 }
 
-/** The head: how it goes, the joystick and the zoom held, where it looks, home. */
-function Head({ id, driven, on }: { id: string; driven: boolean; on: boolean }) {
-  const st = useHead(id, driven && on);
-  const drive = useDrive(id);
-  const ok = st?.state === 'connected';
+/** How the head goes: a dot (green connected, orange on its way, red not reached, grey off), told in its title. */
+function headTone(st: HeadState | null, on: boolean, driven: boolean): [string, string] {
   const STATES: Record<HeadState['state'], string> = {
     off: tc('output', 'Off'),
     connecting: t('Connecting…'),
@@ -795,16 +763,20 @@ function Head({ id, driven, on }: { id: string; driven: boolean; on: boolean }) 
     unreachable: t('Unreachable'),
     silent: t('No answer'),
   };
-  const text = !on ? tc('output', 'Off') : !driven ? t('Not applied yet') : !st ? '—' : st.state === 'off' && st.error === 'sweep' ? t('Sweeping…') : [STATES[st.state], ok && st.model, ok && st.via && (st.via === 'http' ? 'HTTP' : 'VISCA')].filter(Boolean).join(' · ');
-  const tone = !on || !driven || !st || st.state === 'off' ? '' : ok && !st.error ? 'ok' : 'warn';
-  const error = on && driven && st?.error && st.error !== 'sweep' ? headError(st.error) : null;
+  const ok = st?.state === 'connected';
+  const sweep = st?.state === 'off' && st.error === 'sweep';
+  const text = !on ? tc('output', 'Off') : !driven ? t('Not applied yet') : !st ? '—' : sweep ? t('Sweeping…') : [STATES[st.state], ok && st.model, ok && st.via && (st.via === 'http' ? 'HTTP' : 'VISCA')].filter(Boolean).join(' · ');
+  const error = on && driven && st?.error && !sweep ? headError(st.error) : null;
+  const tone = !on ? '' : !driven || !st || sweep || st.state === 'connecting' ? 'warn' : ok ? 'ok' : st.state === 'off' ? '' : 'err';
+  return [tone, [text, error].filter(Boolean).join(' · ')];
+}
+
+/** The head: the joystick and the zoom held, where it looks, home (`st`: how it goes). */
+function Head({ id, st }: { id: string; st: HeadState | null }) {
+  const drive = useDrive(id);
+  const ok = st?.state === 'connected';
   return (
     <>
-      <div className="cam-state">
-        <span className={`oc-dot ${tone}`} />
-        {text}
-      </div>
-      {error && <div className="cam-note warn">{error}</div>}
       <div className={`cam-ptz ${ok ? '' : 'off'}`}>
         <Joystick disabled={!ok} onMove={(x, y) => drive.set({ pan: x, tilt: -y })} />
         <Rocker disabled={!ok} onMove={(z) => drive.set({ zoom: z })} />
@@ -962,7 +934,9 @@ function TrackingTab({ input: i, info, edit, guard, found, others }: { input: In
       else x.zoom = next;
     });
   const heard = (found ?? []).filter((f) => f.protocol === proto);
-  const mine = heard.find((f) => listens(i, f));
+  // « Manual » chosen: its port and number by hand (shown too while no system heard is it).
+  const [byHand, setByHand] = useState(false);
+  const mine = byHand ? undefined : heard.find((f) => listens(i, f));
   const s = useCameras((x) => x.samples[i.id]);
   const live = !!info?.live && i.enabled !== false;
   const hz = live && info?.fps ? Math.round(info.fps) : null;
@@ -999,18 +973,23 @@ function TrackingTab({ input: i, info, edit, guard, found, others }: { input: In
           ]}
           onChange={(v) => {
             const f = heard.find((x) => x.id === v);
+            setByHand(!f);
             if (f) pick(f);
             else manual(() => {});
           }}
         />
       </Field>
       <div className="cam-two">
-        <Field label={t('Port')}>
-          <NumberField value={portOf(i)} min={1} max={65535} onChange={(v) => manual((x) => void (x.port = Math.max(1, Math.min(65535, Math.round(v) || 0))))} />
-        </Field>
-        <Field label={proto === 'freed' ? t('Camera number') : t('Source number')}>
-          <NumberField value={i.source ?? 1} min={0} max={255} onChange={(v) => manual((x) => void (x.source = Math.max(0, Math.min(255, Math.round(v) || 0))))} />
-        </Field>
+        {!mine && (
+          <>
+            <Field label={t('Port')}>
+              <NumberField value={portOf(i)} min={1} max={65535} onChange={(v) => manual((x) => void (x.port = Math.max(1, Math.min(65535, Math.round(v) || 0))))} />
+            </Field>
+            <Field label={proto === 'freed' ? t('Camera number') : t('Source number')}>
+              <NumberField value={i.source ?? 1} min={0} max={255} onChange={(v) => manual((x) => void (x.source = Math.max(0, Math.min(255, Math.round(v) || 0))))} />
+            </Field>
+          </>
+        )}
         <Field label={tc('camera', 'Delay')}>
           <Dropdown
             value={String(i.delay ?? 0)}
@@ -1082,28 +1061,19 @@ function ZoomEnd({ label, raw, mm, now, set }: { label: string; raw: number; mm:
 }
 
 /** Mask: how the camera cuts its people out (for every project), its empty set, what passes in front of the graphics. */
-function MaskTab({ input: i, saved, edit, cut, setCut, guardCut, info, tool, setTool }: { input: InputConfig; saved?: InputConfig; edit: Edit; cut: Cut; setCut: (p: Partial<Cut>) => void; guardCut: (p: Partial<Cut>) => void; info?: InputInfo; tool: Tool; setTool: (t: Tool) => void }) {
+function MaskTab({ input: i, saved, edit, cut, setCut, guardCut, info }: { input: InputConfig; saved?: InputConfig; edit: Edit; cut: Cut; setCut: (p: Partial<Cut>) => void; guardCut: (p: Partial<Cut>) => void; info?: InputInfo }) {
   const p = info?.people;
   const fetch = p?.fetch;
   const fallback = p?.method === 'auto' && !!p.fallback && cut.method !== 'auto';
-  const chosen = cut.foreground === 'chosen';
-  const n = { person: 0, object: 0 };
-  const removeStrokes = (gone: number[]) => {
-    const left = cut.strokes.filter((_, k) => !gone.includes(k));
-    // Only erasers left: nothing.
-    setCut({ strokes: left.some((x) => !x.erase) ? left : [] });
-  };
-  const items = (p?.items ?? []).filter((it) => it.strokes.some((k) => k < cut.strokes.length));
   return (
     <>
       <Group label={t('Type')}>
         <Choice
           value={cut.method}
           options={[
-            ['none', tc('cut', 'None')],
-            ['auto', t('Auto')],
-            ['fine', tc('cut', 'AI')],
-            ['plate', tc('cut', 'Plate')],
+            ['auto', t('Auto'), <Wand2 size={13} />],
+            ['fine', tc('cut', 'AI'), <Sparkles size={13} />],
+            ['plate', tc('cut', 'Plate'), <ScanLine size={13} />],
           ]}
           onChange={(method) => guardCut({ method })}
         />
@@ -1138,39 +1108,6 @@ function MaskTab({ input: i, saved, edit, cut, setCut, guardCut, info, tool, set
           <Slider label={tc('cut', 'Edge')} value={cut.edge} min={0} max={100} suffix="%" onChange={(v) => setCut({ edge: v })} />
           <Slider label={t('Steadiness')} value={cut.steady} min={0} max={100} suffix="%" onChange={(v) => setCut({ steady: v })} />
           <Slider label={tc('cut', 'Shift')} value={cut.shift} min={-3} max={3} suffix={tc('frames', 'fr.')} onChange={(v) => setCut({ shift: v })} />
-          <Group label={t('In front of the graphics')}>
-            <Choice
-              value={cut.foreground}
-              options={[
-                ['all', t('All the people')],
-                ['chosen', t('Painted areas')],
-              ]}
-              onChange={(foreground) => setCut({ foreground })}
-            />
-          </Group>
-          {chosen && (
-            <>
-              <Group label={t('Size')}>
-                <input type="range" className="tk-size" min={10} max={120} step={1} value={Math.round(tool.size * 1280)} aria-label={t('Size')} onChange={(e) => setTool({ ...tool, size: Number(e.target.value) / 1280 })} />
-              </Group>
-              <div className="tk-items">
-                {items.map((it) => {
-                  const person = it.kind === 'person';
-                  const k = ++n[it.kind];
-                  return (
-                    <div key={`${it.kind}-${it.strokes.join('.')}`} className="tk-zi">
-                      <span>
-                        {person ? <User size={13} /> : <Box size={13} />} {person ? t('Person {n}', { n: k }) : t('Object {n}', { n: k })}
-                      </span>
-                      <button className="icon-btn ghost" title={t('Remove')} onClick={() => removeStrokes(it.strokes)}>
-                        <X size={12} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
         </>
       )}
     </>
@@ -1271,98 +1208,5 @@ function SweepLog({ sweep }: { sweep: Sweep }) {
   );
 }
 
-/** Points of a stroke closer than this to the last one kept are dropped (a fraction of the width). */
-const SPACING = 0.003;
-const round = (v: number) => Math.round(v * 10000) / 10000;
-
-/** Painting over the picture: the cursor, the stroke being painted, and the paint where the camera sees it now (`shown`). */
-function Paint({ id, strokes, shown, tool, add }: { id: string; strokes: Stroke[]; shown: boolean; tool: Tool; add: (s: Stroke) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const cursor = useRef<HTMLElement>(null);
-  const cam = useCameras((x) => x.samples[id]);
-  const [drawing, setDrawing] = useState<Stroke | null>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
-
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: Math.round(el.clientWidth * devicePixelRatio), h: Math.round(el.clientHeight * devicePixelRatio) }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const c = canvas.current;
-    const g = c?.getContext('2d');
-    if (!c || !g) return;
-    const { w, h } = size;
-    c.width = w;
-    c.height = h;
-    g.clearRect(0, 0, w, h);
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
-    g.strokeStyle = g.fillStyle = '#34d399';
-    for (const st of [...(shown ? strokes : []), ...(drawing ? [drawing] : [])]) {
-      // Where the camera sees it now (as painted without a camera).
-      const pts: [number, number, number][] = [];
-      for (const [u, v] of st.points) {
-        const m = st.anchor && cam ? follow(st.anchor, cam, w, h, u * w, v * h) : [0, 0, 1];
-        if (m) pts.push([u * w + m[0], v * h + m[1], m[2]]);
-      }
-      if (!pts.length) continue;
-      g.globalCompositeOperation = st.erase ? 'destination-out' : 'source-over';
-      g.lineWidth = st.size * w * pts[0][2];
-      g.beginPath();
-      if (pts.length === 1) {
-        g.arc(pts[0][0], pts[0][1], g.lineWidth / 2, 0, Math.PI * 2);
-        g.fill();
-        continue;
-      }
-      g.moveTo(pts[0][0], pts[0][1]);
-      for (const [x, y] of pts.slice(1)) g.lineTo(x, y);
-      g.stroke();
-    }
-  }, [size, strokes, drawing, shown, cam]);
-
-  const at = (e: React.PointerEvent): [number, number] => {
-    const r = box.current!.getBoundingClientRect();
-    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
-  };
-  const moveCursor = (e: React.PointerEvent) => {
-    const r = box.current!.getBoundingClientRect();
-    const c = cursor.current;
-    if (!c) return;
-    const d = tool.size * r.width;
-    Object.assign(c.style, { display: 'block', left: `${e.clientX - r.left}px`, top: `${e.clientY - r.top}px`, width: `${d}px`, height: `${d}px` });
-  };
-  const down = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    // The camera now: the paint stays on the set.
-    const sample = useCameras.getState().samples[id];
-    setDrawing({ ...(tool.erase ? { erase: true } : {}), size: round(tool.size), points: [at(e).map(round) as [number, number]], ...(sample ? { anchor: anchorFrom(sample) } : {}) });
-  };
-  const move = (e: React.PointerEvent) => {
-    moveCursor(e);
-    if (!drawing) return;
-    const [u, v] = at(e);
-    const [lu, lv] = drawing.points[drawing.points.length - 1];
-    const r = box.current!.getBoundingClientRect();
-    if (Math.hypot(u - lu, ((v - lv) * r.height) / r.width) < SPACING) return;
-    setDrawing({ ...drawing, points: [...drawing.points, [round(u), round(v)]] });
-  };
-  const up = () => {
-    if (drawing) add(drawing);
-    setDrawing(null);
-  };
-  return (
-    <div className="tk-brush" ref={box} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => cursor.current && (cursor.current.style.display = 'none')}>
-      <canvas ref={canvas} />
-      <i ref={cursor} className={`tk-cursor ${tool.erase ? 'erase' : ''}`} />
-    </div>
-  );
-}
 
 

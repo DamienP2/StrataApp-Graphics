@@ -61,8 +61,8 @@
 }
 .cam-item-meta {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 .cam-item-meta b {
@@ -73,16 +73,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.cam-item-meta small {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--text-3);
-  white-space: nowrap;
-}
 
-/* The picture and the settings, the tabs under them only. */
+/* The tabs, then the picture and the settings under them only. */
 .cam-main {
   flex: 1;
   min-width: 0;
@@ -150,8 +142,7 @@
   align-items: center;
   gap: 6px;
 }
-.cam-views .segmented,
-.cam-tools {
+.cam-views .segmented {
   background: rgba(5, 6, 10, 0.78);
 }
 .cam-keyed {
@@ -163,13 +154,16 @@
   height: 28px;
   background: rgba(5, 6, 10, 0.78);
 }
-.cam-tools {
-  position: absolute;
-  left: 10px;
-  bottom: 10px;
+.oc-tabs.cam-tabs {
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
 }
-.vs-page:has(.cam-main > .oc-tabs) .save-bar.show {
-  bottom: 52px;
+.oc-tabs.cam-tabs > button {
+  border-top: 0;
+  border-bottom: 2px solid transparent;
+}
+.oc-tabs.cam-tabs > button.on {
+  border-bottom-color: var(--text-2);
 }
 
 /* The settings. */
@@ -241,13 +235,18 @@
 .cam-note.warn {
   color: var(--warn);
 }
-.cam-pass {
+.cam-pass,
+.cam-port {
   display: flex;
   gap: 4px;
 }
-.cam-pass input {
+.cam-pass input,
+.cam-port > :first-child {
   flex: 1;
   min-width: 0;
+}
+.cam-inspector .oc-dot.err {
+  background: var(--live);
 }
 
 /* The head: the joystick, the zoom, where it looks. */
@@ -489,10 +488,10 @@
 }
 .cam-wide button {
   flex: 1;
-}
-.cam-inspector .tk-size {
-  flex: none;
-  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
 }
 .cam-slider-row {
   display: flex;

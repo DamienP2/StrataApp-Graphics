@@ -1,4 +1,4 @@
-import type { FrameRate, Track } from '../engine/types';
+import type { FrameRate } from '../engine/types';
 
 /** Mirrors crates/cg-server/src/config.rs, inputs.rs and strata.rs. */
 
@@ -214,24 +214,9 @@ export interface Cut {
   steady: number;
   /** Frames, −3 to 3. */
   shift: number;
-  /** What passes in front of the graphics: every person, or what was painted. */
-  foreground: 'all' | 'chosen';
-  /** What was painted, in order. */
-  strokes: Stroke[];
 }
 
-/** A stroke of the brush (or the eraser) on the camera's picture. */
-export interface Stroke {
-  erase?: boolean;
-  /** Its width, a fraction of the picture's. */
-  size: number;
-  /** 0 to 1 from the top left corner. */
-  points: [number, number][];
-  /** The camera when it was painted: it stays on the set as the camera moves. */
-  anchor?: Track;
-}
-
-export const CUT_DEFAULTS: Cut = { method: 'auto', processor: 'auto', contour: 0, edge: 40, steady: 60, shift: 0, foreground: 'all', strokes: [] };
+export const CUT_DEFAULTS: Cut = { method: 'auto', processor: 'auto', contour: 0, edge: 40, steady: 60, shift: 0 };
 
 /** What goes wrong with a camera: its tracking lost (held where last seen), its picture lost, the delay set too short, its people cut out otherwise than asked or not at all. */
 export type CamAlert = 'tracking' | 'picture' | 'delay' | 'cut';
@@ -275,8 +260,6 @@ export interface InputInfo {
     need: number;
     message?: string;
     device?: { kind: 'gpu' | 'cpu'; provider?: string; threads?: number; noGpu?: string };
-    /** What the strokes chose: a person or an object, and its strokes (their places). */
-    items?: { kind: 'person' | 'object'; strokes: number[] }[];
     /** What finds them now (the built-in model while the one asked for cannot), and why not that one. */
     method?: Cut['method'];
     fallback?: string;

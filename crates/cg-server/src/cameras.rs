@@ -40,9 +40,8 @@ pub fn on_air(p: &Project, st: &ChannelState) -> BTreeSet<String> {
     p.camera().filter(|_| airing).map(String::from).into_iter().collect()
 }
 
-/// A camera's cut out as an older project said (its method and fine
-/// settings), what was painted on the camera kept.
-pub fn from_project(own: &Cut, p: &ProjectCut) -> Cut {
+/// A camera's cut out as an older project said (its method and fine settings).
+pub fn from_project(p: &ProjectCut) -> Cut {
     Cut {
         method: match (p.on, p.method) {
             (false, _) => Method::None,
@@ -59,7 +58,6 @@ pub fn from_project(own: &Cut, p: &ProjectCut) -> Cut {
         edge: if p.edge.is_finite() { p.edge.clamp(0.0, 100.0) } else { 40.0 },
         steady: if p.steady.is_finite() { p.steady.clamp(0.0, 100.0) } else { 60.0 },
         shift: p.shift.clamp(-3, 3),
-        ..own.clone()
     }
 }
 
@@ -120,7 +118,7 @@ pub fn migrate_cuts(cfg: &mut ServerConfig, library: &mut Library, data_dir: &st
         };
         for (camera, cut) in cuts {
             match put.get(&camera) {
-                Some((first, kept)) if from_project(&Cut::default(), kept) != from_project(&Cut::default(), &cut) => {
+                Some((first, kept)) if from_project(kept) != from_project(&cut) => {
                     tracing::warn!(project = p.name, camera, kept = first, "another cut out for the same camera: the first one kept");
                 }
                 Some(_) => {}
@@ -140,7 +138,7 @@ pub fn migrate_cuts(cfg: &mut ServerConfig, library: &mut Library, data_dir: &st
             tracing::warn!(project, camera, "cut out of a project for a camera that is gone: forgotten");
             continue;
         };
-        let next = from_project(&i.cut, cut);
+        let next = from_project(cut);
         if next != i.cut {
             tracing::info!(project, camera, "cut out of the project put on its camera");
             i.cut = next;
@@ -453,7 +451,8 @@ mod tests {
         .unwrap()];
         assert!(migrate_cuts(&mut cfg, &mut lib, &dir).unwrap());
         let am7 = &cfg.inputs[0].cut;
-        assert_eq!((am7.method, am7.foreground, am7.strokes.len()), (Method::Fine, cg_core_foreground(), 1));
+        // What was painted: left out.
+        assert_eq!(am7.method, Method::Fine);
         // Its cut out off: nobody cut out, its fine settings as they were.
         let fr7 = &cfg.inputs[1].cut;
         assert_eq!((fr7.method, fr7.edge), (Method::None, 40.0));
@@ -471,10 +470,6 @@ mod tests {
         assert!(!migrate_cuts(&mut cfg2, &mut again, &dir).unwrap());
         assert_eq!(cfg2.inputs, saved.inputs);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn cg_core_foreground() -> crate::inputs::Foreground {
-        crate::inputs::Foreground::Chosen
     }
 
     /// 0.1.29: the channel's camera, put back on the templates of the
