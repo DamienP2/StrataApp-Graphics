@@ -1,5 +1,6 @@
 //! VISCA over IP: the Sony heads driven (BRC-AM7, ILME-FR7), for the sweep
-//! of the empty set (`crate::sweep`).
+//! of the empty set (`crate::sweep`) and by hand (`crate::ptz`). VISCA over
+//! IP asks for no account.
 //!
 //! UDP, port 52381. A message is an 8-byte header, then the VISCA packet
 //! (1 to 16 bytes): the payload type (0x0100 command, 0x0110 inquiry,
@@ -17,6 +18,11 @@
 //!   (vv, ww: pan and tilt speed, 01 to 18 in « Normal » speed step);
 //! - CAM_Zoom Direct: `81 01 04 47 0z 0z 0z 0z FF` (0000 wide to 4000
 //!   tele, optical; up to 6000 with Clear Image Zoom);
+//! - Pan-tiltDrive Up, Down, Left, Right…: `81 01 06 01 vv ww 0x 0y FF`
+//!   (x: 01 left, 02 right, 03 stop; y: 01 up, 02 down, 03 stop), the
+//!   head turning until told to stop; Home `81 01 06 04 FF`;
+//! - CAM_Zoom Tele (Variable) `81 01 04 07 2p FF`, Wide `3p`, Stop `00`
+//!   (p: 0 slow to 7 fast);
 //! - Pan-tiltPosInq `81 09 06 12 FF` → `90 50 0p 0p 0p 0p 0p 0t 0t 0t 0t 0t FF`;
 //! - CAM_ZoomPosInq `81 09 04 47 FF` → `90 50 0z 0z 0z 0z FF`;
 //! - Speed step `81 09 06 45 FF` → `90 50 pp FF` (08 Normal, 18 Extended);
@@ -131,6 +137,10 @@ pub enum Model {
     Am7,
     /// Sony ILME-FR7.
     Fr7,
+    /// A camera on a head or a crane not driven here.
+    Other,
+    /// A fixed camera.
+    Fixed,
 }
 
 /// Where a head can look, degrees.
@@ -194,7 +204,14 @@ impl Model {
             Self::Auto => "VISCA",
             Self::Am7 => "BRC-AM7",
             Self::Fr7 => "ILME-FR7",
+            Self::Other => "Other",
+            Self::Fixed => "Fixed",
         }
+    }
+
+    /// A head driven over VISCA (the others are not).
+    pub fn drivable(self) -> bool {
+        matches!(self, Self::Auto | Self::Am7 | Self::Fr7)
     }
 }
 
@@ -215,6 +232,8 @@ pub enum Error {
     Refused(u8),
     /// Another head than the ones known.
     Unknown(u16),
+    /// Not a head driven over VISCA (its type).
+    NotDriven,
     Io(String),
 }
 
@@ -224,6 +243,7 @@ impl std::fmt::Display for Error {
             Self::Silent => write!(f, "no answer"),
             Self::Refused(e) => write!(f, "refused (error {e:02X})"),
             Self::Unknown(m) => write!(f, "unknown model {m:04X}"),
+            Self::NotDriven => write!(f, "not driven over VISCA"),
             Self::Io(e) => write!(f, "{e}"),
         }
     }
@@ -250,6 +270,9 @@ impl Client {
     /// Talks to the head at `addr` (the sequence numbers reset), and finds
     /// its model (`model`: as set, or as it says) and its speed step.
     pub fn connect(addr: &str, port: u16, model: Model) -> Result<Self, Error> {
+        if !model.drivable() {
+            return Err(Error::NotDriven);
+        }
         let to: SocketAddr = (addr, port)
             .to_socket_addrs()
             .map_err(|e| Error::Io(e.to_string()))?
@@ -407,6 +430,29 @@ impl Client {
     pub fn zoom(&mut self, z: u16) -> Result<(), Error> {
         self.command(&zoom_direct(z))
     }
+}
+
+/// Pan-tiltDrive Home.
+pub const HOME: [u8; 5] = [0x81, 0x01, 0x06, 0x04, 0xFF];
+
+/// Pan-tiltDrive at a speed: pan −1 (left) to 1 (right), tilt −1 (down)
+/// to 1 (up), the speeds 01 to 18 (pan) and 17 (tilt), as far as asked.
+pub fn pan_tilt_drive(pan: f64, tilt: f64) -> Vec<u8> {
+    let speed = |v: f64, most: u8| ((v.abs().min(1.0) * f64::from(most)).round() as u8).clamp(1, most);
+    let (pan, tilt) = (if pan.is_finite() { pan } else { 0.0 }, if tilt.is_finite() { tilt } else { 0.0 });
+    let x = if pan.abs() < 0.02 { 0x03 } else if pan < 0.0 { 0x01 } else { 0x02 };
+    let y = if tilt.abs() < 0.02 { 0x03 } else if tilt > 0.0 { 0x01 } else { 0x02 };
+    vec![0x81, 0x01, 0x06, 0x01, speed(pan, 0x18), speed(tilt, 0x17), x, y, 0xFF]
+}
+
+/// CAM_Zoom Tele or Wide (Variable) at a speed, −1 (wide) to 1 (tele); Stop at 0.
+pub fn zoom_variable(speed: f64) -> Vec<u8> {
+    let speed = if speed.is_finite() { speed } else { 0.0 };
+    if speed.abs() < 0.02 {
+        return vec![0x81, 0x01, 0x04, 0x07, 0x00, 0xFF];
+    }
+    let p = ((speed.abs().min(1.0) * 7.0).round() as u8).min(7);
+    vec![0x81, 0x01, 0x04, 0x07, if speed > 0.0 { 0x20 } else { 0x30 } | p, 0xFF]
 }
 
 /// Pan-tiltDrive AbsolutePosition.

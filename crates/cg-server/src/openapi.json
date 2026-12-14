@@ -1737,7 +1737,7 @@
      "Projects"
     ],
     "summary": "Set the project's tracking",
-    "description": "On or off for every template, the tracked camera they all follow, how its people are cut out (`cut`: `on`, `method` auto | fine | plate, `uncut` hide | front, `processor`, `contour`, `edge`, `steady`, `shift`). Waits for Publish, like the other project settings. A camera cuts its people out as the project last taken on air with it says.\n\n**Rights:** admin, designer.",
+    "description": "On or off for every template, the tracked camera they all follow, and what the layers behind the people do while they cannot be found (`uncut`: hide, the default, or front). How the people are cut out is the camera's (the Cameras page). Waits for Publish, like the other project settings.\n\n**Rights:** admin, designer.",
     "requestBody": {
      "required": true,
      "content": {
@@ -1751,8 +1751,12 @@
          "camera": {
           "type": "string"
          },
-         "cut": {
-          "type": "object"
+         "uncut": {
+          "type": "string",
+          "enum": [
+           "hide",
+           "front"
+          ]
          }
         }
        }

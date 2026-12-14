@@ -1,0 +1,496 @@
+/* ---------- Cameras: the list, the chosen camera's picture, its settings, its tabs ---------- */
+.vs-page > .cam-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* The list, the whole height. */
+.cam-list {
+  flex: 0 0 230px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: auto;
+}
+.cam-list-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 6px;
+}
+.cam-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cam-item:hover {
+  background: var(--panel-2);
+}
+.cam-item.on {
+  background: var(--accent-soft);
+}
+.cam-item.off .cam-thumb {
+  opacity: 0.45;
+}
+.cam-thumb {
+  position: relative;
+  width: 72px;
+  height: 40.5px;
+  flex: none;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #05060a;
+}
+.cam-thumb img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.cam-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cam-item-meta b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cam-item-meta small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* The picture and the settings, the tabs under them only. */
+.cam-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cam-main.cam-empty {
+  align-items: center;
+  justify-content: center;
+}
+.cam-stage {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--bg);
+  overflow: hidden;
+  container-type: size;
+}
+.cam-frame.tk-screen {
+  width: min(100%, 1100px, calc(100cqh * 16 / 9));
+  border-radius: 6px;
+  overflow: hidden;
+  background: #05060a;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.cam-grid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.cam-badges {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  right: 40%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+.cam-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(5, 6, 10, 0.78);
+  font: 11px var(--mono, ui-monospace, monospace);
+  color: #e6e8f2;
+  white-space: nowrap;
+}
+.cam-badge.warn svg {
+  color: var(--warn);
+}
+.cam-views {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cam-views .segmented,
+.cam-tools {
+  background: rgba(5, 6, 10, 0.78);
+}
+.cam-keyed {
+  display: flex;
+  gap: 4px;
+}
+.cam-keyed .cam-keyed-dd {
+  width: 140px;
+  height: 28px;
+  background: rgba(5, 6, 10, 0.78);
+}
+.cam-tools {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+}
+.vs-page:has(.cam-main > .oc-tabs) .save-bar.show {
+  bottom: 52px;
+}
+
+/* The settings. */
+.cam-inspector .set-field input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.cam-inspector input.mono {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+.cam-name {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text);
+  font: 600 15px var(--font, Inter, sans-serif);
+  padding: 2px 4px;
+  margin-left: -5px;
+  min-width: 0;
+}
+.cam-name:hover,
+.cam-name:focus {
+  border-color: var(--line-2);
+  outline: none;
+}
+.cam-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+}
+.cam-two > * {
+  min-width: 0;
+}
+.cam-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 2px 0;
+}
+.cam-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cam-row > .dd-btn,
+.cam-row > button:first-child {
+  flex: 1;
+}
+.cam-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.cam-need {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.cam-need.warn {
+  color: var(--warn);
+}
+.cam-note {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.cam-note.warn {
+  color: var(--warn);
+}
+.cam-pass {
+  display: flex;
+  gap: 4px;
+}
+.cam-pass input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The head: the joystick, the zoom, where it looks. */
+.cam-ptz {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+}
+.cam-joy {
+  position: relative;
+  flex: 1;
+  aspect-ratio: 1;
+  max-width: 190px;
+  border-radius: 50%;
+  background: var(--panel-3);
+  border: 1px solid var(--line);
+  touch-action: none;
+  cursor: grab;
+}
+.cam-joy:active {
+  cursor: grabbing;
+}
+.cam-joy.disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cam-joy-cross {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(var(--line), var(--line)) center / 1px 70% no-repeat,
+    linear-gradient(var(--line), var(--line)) center / 70% 1px no-repeat;
+}
+.cam-joy-knob {
+  position: absolute;
+  width: 34%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition:
+    left 0.12s,
+    top 0.12s;
+}
+.cam-joy:active .cam-joy-knob {
+  transition: none;
+}
+.cam-zoom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cam-zoom.disabled {
+  opacity: 0.45;
+}
+.cam-rocker {
+  position: relative;
+  flex: 1;
+  width: 8px;
+  border-radius: 4px;
+  background: var(--panel-3);
+  border: 1px solid var(--line);
+  touch-action: none;
+  cursor: ns-resize;
+}
+.cam-zoom.disabled .cam-rocker {
+  cursor: default;
+}
+.cam-rocker i {
+  position: absolute;
+  left: 50%;
+  width: 18px;
+  height: 10px;
+  border-radius: 3px;
+  transform: translate(-50%, -50%);
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  transition: top 0.12s;
+}
+.cam-rocker:active i {
+  transition: none;
+}
+.cam-read {
+  display: grid;
+  grid-template-columns: auto 1fr auto 1fr auto 1fr;
+  gap: 4px 8px;
+  align-items: baseline;
+  font-size: 12px;
+}
+.cam-read span {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.cam-read b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+}
+.cam-read.two {
+  grid-template-columns: auto 1fr auto 1fr;
+  row-gap: 8px;
+}
+.cam-home {
+  width: 100%;
+}
+.cam-zoomend {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.cam-zoomend > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The empty set swept. */
+.tk2-plate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tk2-grid {
+  display: grid;
+  gap: 3px;
+}
+.tk2-grid i {
+  height: 12px;
+  border-radius: 2px;
+  background: var(--panel-3);
+}
+.tk2-grid i.part {
+  background: color-mix(in srgb, var(--pvw) 40%, var(--panel-3));
+}
+.tk2-grid i.ok {
+  background: var(--pvw);
+  opacity: 0.85;
+}
+.tk2-grid i.here {
+  outline: 2px solid var(--text);
+  outline-offset: -1px;
+}
+.tk2-sweep {
+  justify-content: center;
+}
+.tk2-sweep-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tk2-sweep-row .tk2-sweep {
+  flex: 1;
+}
+.tk2-sweep.on {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.tk2-sweep-row {
+  flex-wrap: wrap;
+}
+.tk2-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+.tk2-progress i {
+  display: block;
+  height: 100%;
+  background: var(--pvw);
+  transition: width 0.3s;
+}
+.tk2-range {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.tk2-range .num-field {
+  gap: 4px;
+}
+.tk2-range .num-field .scrub {
+  min-width: 0;
+  flex: none;
+  font-size: var(--fs-11);
+  color: var(--text-3);
+}
+.tk2-range .num-field input {
+  min-width: 0;
+}
+.tk2-range .num-field .suffix {
+  width: auto;
+}
+.tk2-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+}
+.tk2-log li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tk2-log span {
+  width: 40px;
+  flex: none;
+  text-align: right;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.tk2-log small {
+  margin-left: auto;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.tk2-log li.warn {
+  color: var(--warn, var(--text));
+}
+.tk2-sweep,
+.tk2-sweep:focus,
+.tk2-sweep:focus-visible,
+.tk2-sweep.on {
+  border-color: var(--line-2);
+  outline: none;
+}
+.cam-wide {
+  display: flex;
+}
+.cam-wide button {
+  flex: 1;
+}
+.cam-inspector .tk-size {
+  flex: none;
+  width: 100%;
+}

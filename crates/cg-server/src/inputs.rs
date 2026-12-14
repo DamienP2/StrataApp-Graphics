@@ -104,8 +104,9 @@ pub struct InputConfig {
     pub visca: Visca,
 }
 
-/// A head driven over VISCA over IP (`crate::visca`, `crate::sweep`):
-/// nothing is driven unless `on`.
+/// A head driven over VISCA over IP (`crate::visca`, `crate::sweep`,
+/// `crate::ptz`): nothing is driven unless `on`. `model` is the camera's
+/// type (the Cameras page), a head that cannot be driven included.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Visca {
@@ -114,6 +115,13 @@ pub struct Visca {
     pub address: String,
     pub port: u16,
     pub model: crate::visca::Model,
+    /// The camera's account, for what asks for one (VISCA over IP asks for
+    /// none: kept for the camera's web commands, HTTP/CGI).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub user: String,
+    /// Never sent back to the pages: [`HIDDEN`] when set (`ServerConfig::hide_secrets`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub password: String,
     /// The sweep: degrees each way in pan and tilt, the tightest zoom (times the widest).
     pub pan: f64,
     pub tilt: f64,
@@ -127,6 +135,8 @@ impl Default for Visca {
             address: String::new(),
             port: crate::visca::PORT,
             model: crate::visca::Model::Auto,
+            user: String::new(),
+            password: String::new(),
             pan: 45.0,
             tilt: 15.0,
             zoom: 3.0,
@@ -139,6 +149,10 @@ impl Visca {
         *self == Self::default()
     }
 }
+
+/// A secret as the pages see it once set: never read back; sent back
+/// as it is, the one saved is kept.
+pub const HIDDEN: &str = "••••";
 
 /// What a tracked camera sends (`crate::tracking`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -335,22 +349,18 @@ pub struct InputStatus {
     /// published or waiting for Publish; signed in only).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub used_by: Vec<String>,
-    /// A tracked camera: the project it cuts its people out for now (the one
-    /// last taken on air with it, `crate::cameras::Leads`), and how.
+    /// A tracked camera: what finds its people, as set (`Cut::method`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub lead: Option<Lead>,
+    pub cut: Option<Method>,
+    /// A tracked camera: milliseconds since its last sample came.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub age_ms: Option<u64>,
+    /// A tracked camera: samples that did not come (gaps in their pace).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missed: Option<u64>,
     /// A FreeD camera: its zoom as the lens counts it (the calibration).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_zoom: Option<u32>,
-}
-
-/// The project a tracked camera cuts its people out for (`InputStatus::lead`).
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Lead {
-    /// Its name.
-    pub project: String,
-    pub cut: cg_core::ProjectCut,
 }
 
 /// Pictures waiting for their time, and the one on show.
@@ -669,9 +679,8 @@ pub async fn list(
     status.extend(s.tracking.status());
     let mut alerts = crate::camwatch::all(&s);
     let on_air = crate::camwatch::on_air(&s).await;
-    // The projects that follow each camera (by name), and the one each cuts out for.
+    // The projects that follow each camera (by name).
     let mut used: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-    let mut leads: std::collections::BTreeMap<String, Lead> = Default::default();
     if me.is_some() {
         let lib = s.library.read().await;
         for p in lib.list() {
@@ -679,12 +688,6 @@ pub async fn list(
             let cams: std::collections::BTreeSet<&str> = p.camera().into_iter().chain(pending).collect();
             for c in cams {
                 used.entry(c.to_string()).or_default().push(p.name.clone());
-            }
-        }
-        for c in s.config.load().inputs.iter().filter(|c| c.kind == InputKind::Tracking) {
-            if let Some((pid, cut)) = s.people.lead(&c.id) {
-                let project = lib.get(&pid).map_or(pid, |p| p.name.clone());
-                leads.insert(c.id.clone(), Lead { project, cut });
             }
         }
     }
@@ -708,7 +711,7 @@ pub async fn list(
                 image: if c.kind == InputKind::Tracking { c.image.clone() } else { String::new() },
                 status: InputStatus {
                     used_by: used.get(&c.id).cloned().unwrap_or_default(),
-                    lead: leads.get(&c.id).cloned(),
+                    cut: (c.kind == InputKind::Tracking).then_some(c.cut.method),
                     ..status
                         .iter()
                         .find(|x| x.id == c.id)

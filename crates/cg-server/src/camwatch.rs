@@ -94,8 +94,7 @@ fn now(s: &AppState, c: &InputConfig, inputs: &[crate::inputs::InputStatus]) -> 
         tracking: tracking.as_ref().map(|t| t.live),
         image: !c.image.is_empty(),
         image_live: inputs.iter().any(|x| x.id == c.image && x.live),
-        // As its project cuts out now.
-        cut: !c.image.is_empty() && s.people.method(&c.id).unwrap_or(c.cut.method) != Method::None,
+        cut: !c.image.is_empty() && c.cut.method != Method::None,
         fallback: people.as_ref().is_some_and(|p| !p.fallback.is_empty() || p.fetch.is_some()),
         lost: s.people.lost(&c.id).unwrap_or(false),
         mixer: c.mixer.unwrap_or(0),

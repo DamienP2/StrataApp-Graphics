@@ -13,7 +13,7 @@ import { confirmDialog } from '../ui/dialogs';
 import { t, tc, tn } from '../i18n';
 import { friendlyError } from '../ui/serverError';
 import { InputsMode, SourceLogo } from './Inputs';
-import { TrackingMode } from './Tracking';
+import { CamerasMode } from './Cameras';
 import { useInputs } from '../engine/liveInputs';
 import { OnSwitch } from './OnSwitch';
 import { FrameCounts } from './FrameCounts';
@@ -235,7 +235,7 @@ const unique = (base: string, taken: Set<string>) => {
 /** Node positions, per browser (moving a node does not restart the outputs). */
 const LAYOUT_KEY = 'pulse.outputsLayout';
 type Layout = Record<string, Record<string, { x: number; y: number }>>;
-export type Mode = 'outputs' | 'inputs' | 'tracking';
+export type Mode = 'outputs' | 'inputs' | 'cameras';
 
 /** The config without its inputs (what restarts the outputs). */
 const withoutInputs = (c: ServerConfig) => JSON.stringify({ ...c, inputs: undefined });
@@ -937,8 +937,8 @@ export function Outputs({ mode }: { mode: Mode }) {
 
   return (
     <div className="vs-page">
-      {mode === 'tracking' ? (
-        <TrackingMode cfg={cfg} saved={info.config} edit={edit} />
+      {mode === 'cameras' ? (
+        <CamerasMode cfg={cfg} saved={info.config} edit={edit} />
       ) : mode !== 'outputs' ? (
         <InputsMode cfg={cfg} saved={info.config} edit={edit} />
       ) : (

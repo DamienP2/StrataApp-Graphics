@@ -206,14 +206,20 @@ struct Pace {
     steady: Steady,
     came: Option<Instant>,
     gaps: VecDeque<f64>,
+    /// Samples that did not come: the periods skipped by gaps under a second.
+    missed: u64,
 }
 
 impl Pace {
-    /// A sample came `now`: the middle of the last gaps, once enough came.
-    fn came(&mut self, now: Instant) -> Option<f64> {
+    /// A sample came `now`, one every `period` s expected: the middle of
+    /// the last gaps, once enough came.
+    fn came(&mut self, now: Instant, period: f64) -> Option<f64> {
         let mut seen = None;
         if let Some(c) = self.came {
             let gap = (now - c).as_secs_f64();
+            if period > 0.0 && gap < 1.0 {
+                self.missed += ((gap / period).round() as u64).saturating_sub(1);
+            }
             if (0.004..0.25).contains(&gap) {
                 self.gaps.push_back(gap);
                 if self.gaps.len() > 64 {
@@ -374,8 +380,9 @@ impl Cam {
         }
         let now = Instant::now();
         let at = {
+            let period = self.period();
             let mut pace = lock(&self.pace);
-            if let Some(seen) = pace.came(now) {
+            if let Some(seen) = pace.came(now, period) {
                 *lock(&self.seen) = Some(seen);
             }
             pace.steady.stamp(now, self.period())
@@ -850,16 +857,24 @@ impl Tracking {
     pub fn status(&self) -> Vec<InputStatus> {
         lock(&self.inner.running)
             .values()
-            .map(|r| InputStatus {
-                id: r.cam.id.clone(),
-                live: r.cam.live(),
-                message: lock(&r.cam.message).clone(),
-                frames: r.cam.received.load(Ordering::Relaxed),
-                fps: r.cam.live().then(|| 1.0 / r.cam.period()),
-                mixer_delay: Some(r.cam.mixer()),
-                mixer_need: Some(r.cam.ahead()),
-                raw_zoom: *lock(&r.cam.raw_zoom),
-                ..Default::default()
+            .map(|r| {
+                let (came, missed) = {
+                    let pace = lock(&r.cam.pace);
+                    (pace.came, pace.missed)
+                };
+                InputStatus {
+                    id: r.cam.id.clone(),
+                    live: r.cam.live(),
+                    message: lock(&r.cam.message).clone(),
+                    frames: r.cam.received.load(Ordering::Relaxed),
+                    fps: r.cam.live().then(|| 1.0 / r.cam.period()),
+                    mixer_delay: Some(r.cam.mixer()),
+                    mixer_need: Some(r.cam.ahead()),
+                    raw_zoom: *lock(&r.cam.raw_zoom),
+                    age_ms: came.map(|t| t.elapsed().as_millis() as u64),
+                    missed: Some(missed),
+                    ..Default::default()
+                }
             })
             .collect()
     }

@@ -1,17 +1,16 @@
 //! The tracked camera of a project (`Project::camera`, its tracking on):
 //! the layers of all its templates fixed to the set follow it, those behind
-//! the people are cut by the people it sees, as the project says
-//! (`ProjectCut`); tracking off, no camera and no cut out. On air, a channel
-//! follows its project's camera while it has graphics on air.
-//!
-//! A camera cuts its people out as the project last taken on air with it
-//! says ([`Leads`]): its method and fine settings; the camera keeps what is
-//! its own (its empty set, what was painted on its picture).
+//! the people are cut by the people it sees. How it cuts its people out is
+//! the camera's own (`InputConfig::cut`, the Cameras page); what those
+//! layers do while nobody is found is the project's (`ProjectTracking::uncut`).
+//! Tracking off: no camera, no cut out. On air, a channel follows its
+//! project's camera while it has graphics on air.
 //!
 //! Older versions chose the camera on each template (and, until 0.1.29, on
 //! each channel, `ChannelConfig::old_camera`): moved once to the project
-//! (`Project::migrate_tracking`, [`migrate_tracking`]), with how that
-//! camera cut its people out ([`project_cut`]).
+//! (`Project::migrate_tracking`, [`migrate_tracking`]). For a while the
+//! project said how its people were cut out (`ProjectTracking::old_cut`):
+//! put back once on its camera ([`migrate_cuts`]).
 //!
 //! The delay at the mixer was computed by older versions when not set
 //! (`InputConfig::mixer`): it is now applied as it is set, and set once to
@@ -41,36 +40,9 @@ pub fn on_air(p: &Project, st: &ChannelState) -> BTreeSet<String> {
     p.camera().filter(|_| airing).map(String::from).into_iter().collect()
 }
 
-/// How a camera's settings cut its people out, as a project's (older
-/// versions: the method and its fine settings were the camera's).
-pub fn project_cut(c: &Cut) -> ProjectCut {
-    ProjectCut {
-        on: c.method != Method::None,
-        method: match c.method {
-            Method::Fine => CutMethod::Fine,
-            Method::Plate => CutMethod::Plate,
-            Method::None | Method::Auto => CutMethod::Auto,
-        },
-        uncut: cg_core::Uncut::Hide,
-        processor: match c.processor {
-            Processor::Auto => CutProcessor::Auto,
-            Processor::Gpu => CutProcessor::Gpu,
-            Processor::Cpu => CutProcessor::Cpu,
-        },
-        contour: c.contour,
-        edge: c.edge,
-        steady: c.steady,
-        shift: c.shift,
-    }
-}
-
-/// A camera's people cut out as project `p` says (its own: as its
-/// settings say): the method and the fine settings the project's, what it
-/// painted its own.
-pub fn with_project(own: &Cut, p: Option<&ProjectCut>) -> Cut {
-    let Some(p) = p else {
-        return own.clone();
-    };
+/// A camera's cut out as an older project said (its method and fine
+/// settings), what was painted on the camera kept.
+pub fn from_project(own: &Cut, p: &ProjectCut) -> Cut {
     Cut {
         method: match (p.on, p.method) {
             (false, _) => Method::None,
@@ -83,75 +55,31 @@ pub fn with_project(own: &Cut, p: Option<&ProjectCut>) -> Cut {
             CutProcessor::Gpu => Processor::Gpu,
             CutProcessor::Cpu => Processor::Cpu,
         },
-        contour: p.contour.clamp(-10.0, 10.0),
-        edge: p.edge.clamp(0.0, 100.0),
-        steady: p.steady.clamp(0.0, 100.0),
+        contour: if p.contour.is_finite() { p.contour.clamp(-10.0, 10.0) } else { 0.0 },
+        edge: if p.edge.is_finite() { p.edge.clamp(0.0, 100.0) } else { 40.0 },
+        steady: if p.steady.is_finite() { p.steady.clamp(0.0, 100.0) } else { 60.0 },
         shift: p.shift.clamp(-3, 3),
         ..own.clone()
     }
 }
 
-/// By camera, the project whose cut out it follows: the one last taken on
-/// air with it; until one is, the first channel's playing a project with it.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub struct Leads(BTreeMap<String, (String, ProjectCut)>);
-
-impl Leads {
-    /// A graphic of `p` taken on air: its camera cuts out as `p` says from
-    /// now on; whether that changed.
-    pub fn took(&mut self, p: &Project) -> bool {
-        let Some(c) = p.camera() else {
-            return false;
-        };
-        let lead = (p.id.clone(), p.tracking.cut.clone());
-        self.0.insert(c.to_string(), lead.clone()).as_ref() != Some(&lead)
-    }
-
-    /// The projects the channels play now, in their order: a camera keeps
-    /// its project while a channel plays it with that camera (its cut out as
-    /// published now), else takes the first one's; whether that changed.
-    pub fn settle<'a>(&mut self, playing: impl IntoIterator<Item = &'a Project>) -> bool {
-        let playing: Vec<&Project> = playing.into_iter().collect();
-        let before = self.0.clone();
-        self.0.retain(|cam, (pid, cut)| match playing.iter().find(|p| &p.id == pid && p.camera() == Some(cam.as_str())) {
-            Some(p) => {
-                *cut = p.tracking.cut.clone();
-                true
-            }
-            None => false,
-        });
-        for p in &playing {
-            if let Some(c) = p.camera() {
-                self.0.entry(c.to_string()).or_insert_with(|| (p.id.clone(), p.tracking.cut.clone()));
-            }
-        }
-        self.0 != before
-    }
-
-    /// How camera `id` cuts out (none: no project with it, as its settings say).
-    pub fn get(&self, id: &str) -> Option<&ProjectCut> {
-        self.0.get(id).map(|(_, c)| c)
-    }
-
-    /// The project camera `id` follows.
-    pub fn project(&self, id: &str) -> Option<&str> {
-        self.0.get(id).map(|(p, _)| p.as_str())
-    }
-}
-
-/// Older projects: their templates' cameras moved to the project, with
-/// how the camera cut its people out (`inputs`); whether it changed.
-pub fn migrate_project(p: &mut Project, inputs: &[InputConfig]) -> bool {
-    p.migrate_tracking(|id| inputs.iter().find(|i| i.id == id && i.kind == InputKind::Tracking).map(|i| project_cut(&i.cut)))
+/// Older projects: their templates' cameras moved to the project, and the
+/// cut out the project said forgotten (put on the camera at start-up,
+/// [`migrate_cuts`]: a file imported, a version restored keep their
+/// camera's); whether it changed.
+pub fn migrate_project(p: &mut Project) -> bool {
+    let moved = p.migrate_tracking();
+    let cut = p.take_old_cuts().is_some();
+    moved || cut
 }
 
 /// Every project of the library brought to the project's tracking (saved
 /// when changed); how many were.
-pub fn migrate_tracking(cfg: &ServerConfig, library: &mut Library) -> std::io::Result<usize> {
+pub fn migrate_tracking(library: &mut Library) -> std::io::Result<usize> {
     let mut changed = Vec::new();
     for p in library.list() {
         let mut p = (**p).clone();
-        if migrate_project(&mut p, &cfg.inputs) {
+        if migrate_project(&mut p) {
             changed.push(p);
         }
     }
@@ -161,6 +89,71 @@ pub fn migrate_tracking(cfg: &ServerConfig, library: &mut Library) -> std::io::R
         library.save(p)?;
     }
     Ok(n)
+}
+
+/// How the projects of older versions cut their people out, put once on
+/// their camera (its tracking on; what was painted on it kept): the
+/// settings saved, then the projects without it. A camera that several
+/// projects cut out differently takes the one of the first channel playing
+/// one of them, else the one saved last (the others said in the log).
+/// Whether anything changed.
+pub fn migrate_cuts(cfg: &mut ServerConfig, library: &mut Library, data_dir: &std::path::Path) -> std::io::Result<bool> {
+    // The projects the channels play first, in their order, then the others
+    // (the one saved last first).
+    let mut order: Vec<String> = cfg.channels.iter().filter_map(|c| c.project_id.clone()).collect();
+    let mut others: Vec<(Option<u64>, String)> = library
+        .list()
+        .filter(|p| !order.contains(&p.id))
+        .map(|p| (library.summary(p).modified_at, p.id.clone()))
+        .collect();
+    others.sort_by_key(|o| std::cmp::Reverse(o.0));
+    order.extend(others.into_iter().map(|(_, id)| id));
+    let mut put: BTreeMap<String, (String, ProjectCut)> = BTreeMap::new();
+    let mut changed = Vec::new();
+    for id in &order {
+        let Some(p) = library.get(id) else {
+            continue;
+        };
+        let mut p = (*p).clone();
+        let Some(cuts) = p.take_old_cuts() else {
+            continue;
+        };
+        for (camera, cut) in cuts {
+            match put.get(&camera) {
+                Some((first, kept)) if from_project(&Cut::default(), kept) != from_project(&Cut::default(), &cut) => {
+                    tracing::warn!(project = p.name, camera, kept = first, "another cut out for the same camera: the first one kept");
+                }
+                Some(_) => {}
+                None => {
+                    put.insert(camera, (p.name.clone(), cut));
+                }
+            }
+        }
+        changed.push(p);
+    }
+    if changed.is_empty() {
+        return Ok(false);
+    }
+    let mut settings = false;
+    for (camera, (project, cut)) in &put {
+        let Some(i) = cfg.inputs.iter_mut().find(|i| i.id == *camera && i.kind == InputKind::Tracking) else {
+            tracing::warn!(project, camera, "cut out of a project for a camera that is gone: forgotten");
+            continue;
+        };
+        let next = from_project(&i.cut, cut);
+        if next != i.cut {
+            tracing::info!(project, camera, "cut out of the project put on its camera");
+            i.cut = next;
+            settings = true;
+        }
+    }
+    if settings {
+        cfg.save(data_dir)?;
+    }
+    for p in changed {
+        library.save(p)?;
+    }
+    Ok(true)
 }
 
 /// The cameras the templates of each project follow (its id → them).
@@ -258,7 +251,7 @@ pub fn migrate(cfg: &mut ServerConfig, library: &mut Library, data_dir: &std::pa
         if n > 0 {
             tracing::info!(project = p.name, camera, templates = n, "camera of the channel put on its templates");
             // Then on the project (the templates' cameras are never written).
-            migrate_project(&mut p, &cfg.inputs);
+            migrate_project(&mut p);
             library.save(p)?;
         }
     }
@@ -319,12 +312,12 @@ mod tests {
         .unwrap()
     }
 
-    fn tracked(id: &str, camera: &str, method: CutMethod) -> Project {
+    fn tracked(id: &str, camera: &str) -> Project {
         let mut p = project(id);
         p.tracking = cg_core::ProjectTracking {
             on: true,
             camera: Some(camera.into()),
-            cut: ProjectCut { on: true, method, ..Default::default() },
+            ..Default::default()
         };
         p
     }
@@ -332,7 +325,7 @@ mod tests {
     /// The camera of the graphics on air: the project's, while its tracking is on.
     #[test]
     fn every_graphic_follows_the_projects_camera() {
-        let mut p = tracked("show", "fr7", CutMethod::Auto);
+        let mut p = tracked("show", "fr7");
         for id in ["a", "b"] {
             let mut t = cg_core::Template::blank(id, "lower", 25.0);
             t.id = id.into();
@@ -356,8 +349,8 @@ mod tests {
     }
 
     /// Older projects: the camera most templates followed (a draft counts
-    /// for its template) becomes the project's, with how it cut out; « in
-    /// front » if a layer said so; once, the templates' never written again.
+    /// for its template) becomes the project's; « in front » if a layer
+    /// said so; once, the templates' never written again.
     #[test]
     fn the_templates_cameras_move_to_the_project_once() {
         let tpl = |id: &str, camera: Option<&str>, uncut: Option<&str>| {
@@ -381,17 +374,10 @@ mod tests {
             "drafts": [tpl("c", Some("am7"), None), tpl("e", Some("am7"), None)]
         }))
         .unwrap();
-        let painted = serde_json::json!([{"size": 0.03, "points": [[0.5, 0.5]]}]);
-        let inputs = vec![
-            input("am7", serde_json::json!({"method": "plate", "edge": 70.0, "processor": "gpu", "foreground": "chosen", "strokes": painted})),
-            input("fr7", serde_json::json!({"method": "fine"})),
-        ];
-        assert!(migrate_project(&mut p, &inputs));
+        assert!(migrate_project(&mut p));
         assert!(p.tracking.on);
         assert_eq!(p.camera(), Some("am7"));
-        let cut = &p.tracking.cut;
-        assert!(cut.on);
-        assert_eq!((cut.method, cut.edge, cut.processor, cut.uncut), (CutMethod::Plate, 70.0, CutProcessor::Gpu, cg_core::Uncut::Front));
+        assert_eq!(p.tracking.uncut, cg_core::Uncut::Front);
         // Written without them; read back, nothing more to move.
         let json = serde_json::to_value(&p).unwrap();
         for t in json["templates"].as_array().unwrap().iter().chain(json["drafts"].as_array().unwrap()) {
@@ -401,28 +387,17 @@ mod tests {
         }
         assert_eq!(json["tracking"]["camera"], "am7");
         let mut again: Project = serde_json::from_value(json).unwrap();
-        assert!(!migrate_project(&mut again, &inputs));
+        assert!(!migrate_project(&mut again));
         assert_eq!(again.tracking, p.tracking);
-        // What was painted on the camera stays the camera's.
-        assert_eq!(inputs[0].cut.strokes.len(), 1);
-        let used = with_project(&inputs[0].cut, Some(&p.tracking.cut));
-        assert_eq!((used.method, used.strokes.len()), (Method::Plate, 1));
 
-        // A tie: the first camera met; one that cut nobody out: cut out off; an unknown one: the built-in model.
-        let tie = |inputs: &[InputConfig]| {
-            let mut p: Project = serde_json::from_value(serde_json::json!({
-                "id": "tie", "name": "Tie", "width": 1920, "height": 1080, "frameRate": {"num": 25, "den": 1},
-                "templates": [tpl("a", Some("fr7"), None), tpl("b", Some("am7"), None)]
-            }))
-            .unwrap();
-            assert!(migrate_project(&mut p, inputs));
-            p
-        };
-        let p = tie(&[input("fr7", serde_json::json!({"method": "none"}))]);
-        assert_eq!(p.camera(), Some("fr7"));
-        assert!(!p.tracking.cut.on && !p.cuts());
-        let p = tie(&[]);
-        assert_eq!((p.camera(), p.tracking.cut.on, p.tracking.cut.method), (Some("fr7"), true, CutMethod::Auto));
+        // A tie: the first camera met.
+        let mut tie: Project = serde_json::from_value(serde_json::json!({
+            "id": "tie", "name": "Tie", "width": 1920, "height": 1080, "frameRate": {"num": 25, "den": 1},
+            "templates": [tpl("a", Some("fr7"), None), tpl("b", Some("am7"), None)]
+        }))
+        .unwrap();
+        assert!(migrate_project(&mut tie));
+        assert_eq!(tie.camera(), Some("fr7"));
 
         // No camera anywhere: tracking stays off; a layer's choice only forgotten.
         let mut none: Project = serde_json::from_value(serde_json::json!({
@@ -430,58 +405,76 @@ mod tests {
             "templates": [tpl("a", None, Some("front"))]
         }))
         .unwrap();
-        assert!(migrate_project(&mut none, &inputs));
+        assert!(migrate_project(&mut none));
         assert_eq!(none.tracking, cg_core::ProjectTracking::default());
-        assert!(!migrate_project(&mut none, &inputs));
+        assert!(!migrate_project(&mut none));
         // Already the project's (a newer copy): kept as it is.
-        let mut newer = tracked("newer", "fr7", CutMethod::Fine);
+        let mut newer = tracked("newer", "fr7");
         newer.templates.push(serde_json::from_value(tpl("a", Some("am7"), None)).unwrap());
-        assert!(migrate_project(&mut newer, &inputs));
-        assert_eq!((newer.camera(), newer.tracking.cut.method), (Some("fr7"), CutMethod::Fine));
+        assert!(migrate_project(&mut newer));
+        assert_eq!(newer.camera(), Some("fr7"));
         assert!(newer.templates[0].old_camera.is_none());
     }
 
-    /// A camera cuts out as the project last taken on air with it says;
-    /// until one is, the first channel's; its project gone, the next one.
+    /// The cut out older projects said: put once on their camera (what was
+    /// painted on it kept), the first channel's project first; « in front »
+    /// stays the project's; never written again.
     #[test]
-    fn the_last_project_taken_on_air_decides_the_cut_out() {
-        let news = tracked("news", "am7", CutMethod::Fine);
-        let sport = tracked("sport", "am7", CutMethod::Plate);
-        let other = tracked("other", "fr7", CutMethod::Auto);
-        let mut leads = Leads::default();
-        assert!(leads.settle([&news, &sport, &other]));
-        assert_eq!((leads.project("am7"), leads.project("fr7")), (Some("news"), Some("other")));
-        // Sport takes a graphic: its plate from now on, still once both play.
-        assert!(leads.took(&sport));
-        assert!(!leads.took(&sport));
-        assert_eq!(leads.get("am7").map(|c| c.method), Some(CutMethod::Plate));
-        assert!(!leads.settle([&news, &sport, &other]));
-        assert_eq!(leads.project("am7"), Some("sport"));
-        // News takes one after: its fine model.
-        assert!(leads.took(&news));
-        assert_eq!(leads.get("am7").map(|c| c.method), Some(CutMethod::Fine));
-        // News published with the built-in model: followed as published.
-        let mut news2 = news.clone();
-        news2.tracking.cut.method = CutMethod::Auto;
-        assert!(leads.settle([&news2, &sport]));
-        assert_eq!((leads.project("am7"), leads.get("am7").map(|c| c.method)), (Some("news"), Some(CutMethod::Auto)));
-        assert_eq!(leads.project("fr7"), None);
-        // News no longer played: sport's.
-        assert!(leads.settle([&sport]));
-        assert_eq!(leads.project("am7"), Some("sport"));
-        // Its tracking off: no project, the camera as its settings say.
-        let mut off = sport.clone();
-        off.tracking.on = false;
-        assert!(!leads.took(&off));
-        assert!(leads.settle([&off]));
-        assert_eq!(leads.get("am7"), None);
-        let own = input("am7", serde_json::json!({"method": "plate", "foreground": "chosen"})).cut;
-        assert_eq!(with_project(&own, None), own);
-        // The project's cut out off: nobody cut out, what was painted kept.
-        let mut quiet = news.tracking.cut.clone();
-        quiet.on = false;
-        let used = with_project(&own, Some(&quiet));
-        assert_eq!((used.method, used.foreground), (Method::None, own.foreground));
+    fn the_projects_cut_out_goes_to_its_camera_once() {
+        let dir = std::env::temp_dir().join(format!("cg-cuts-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut lib = Library::load(&dir).unwrap();
+        let old = |id: &str, camera: &str, cut: serde_json::Value| -> Project {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "width": 1920, "height": 1080, "frameRate": {"num": 25, "den": 1},
+                "templates": [], "tracking": {"on": true, "camera": camera, "cut": cut}
+            }))
+            .unwrap()
+        };
+        // As read from files of the version before (written with their cut out).
+        let news = old("news", "am7", serde_json::json!({"on": true, "method": "plate", "edge": 70.0, "processor": "gpu", "uncut": "front"}));
+        let sport = old("sport", "am7", serde_json::json!({"on": true, "method": "fine"}));
+        let quiet = old("quiet", "fr7", serde_json::json!({"on": false, "method": "auto"}));
+        let gone = old("gone", "cam9", serde_json::json!({"on": true}));
+        for p in [&news, &sport, &quiet, &gone] {
+            lib.insert(std::sync::Arc::new(p.clone()));
+        }
+        let mut cfg = ServerConfig::default();
+        let painted = serde_json::json!([{"size": 0.03, "points": [[0.5, 0.5]]}]);
+        cfg.inputs = vec![
+            input("am7", serde_json::json!({"method": "auto", "foreground": "chosen", "strokes": painted})),
+            input("fr7", serde_json::json!({"method": "fine", "edge": 20.0})),
+        ];
+        // The first channel plays sport: its cut out wins for am7.
+        cfg.channels = vec![serde_json::from_value(serde_json::json!({
+            "id": "ch", "name": "Ch", "width": 1920, "height": 1080,
+            "frameRate": {"num": 25, "den": 1}, "projectId": "sport"
+        }))
+        .unwrap()];
+        assert!(migrate_cuts(&mut cfg, &mut lib, &dir).unwrap());
+        let am7 = &cfg.inputs[0].cut;
+        assert_eq!((am7.method, am7.foreground, am7.strokes.len()), (Method::Fine, cg_core_foreground(), 1));
+        // Its cut out off: nobody cut out, its fine settings as they were.
+        let fr7 = &cfg.inputs[1].cut;
+        assert_eq!((fr7.method, fr7.edge), (Method::None, 40.0));
+        // Saved: the settings with the cut out, the projects without it (« in front » kept).
+        let saved = ServerConfig::load(&dir);
+        assert_eq!(saved.inputs[0].cut.method, Method::Fine);
+        let mut again = Library::load(&dir).unwrap();
+        let news = again.get("news").unwrap();
+        assert_eq!(news.tracking.uncut, cg_core::Uncut::Front);
+        assert!(news.tracking.old_cut.is_none());
+        let file = std::fs::read_to_string(dir.join("projects").join("news.json")).unwrap_or_default();
+        assert!(!file.contains("\"method\""), "{file}");
+        // Once: nothing more to move.
+        let mut cfg2 = ServerConfig::load(&dir);
+        assert!(!migrate_cuts(&mut cfg2, &mut again, &dir).unwrap());
+        assert_eq!(cfg2.inputs, saved.inputs);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn cg_core_foreground() -> crate::inputs::Foreground {
+        crate::inputs::Foreground::Chosen
     }
 
     /// 0.1.29: the channel's camera, put back on the templates of the
@@ -526,7 +519,7 @@ mod tests {
         let mut cfg2 = ServerConfig::load(&dir);
         assert!(cfg2.channels.iter().all(|c| c.old_camera.is_none()));
         assert!(!migrate(&mut cfg2, &mut again, &dir).unwrap());
-        assert_eq!(migrate_tracking(&cfg2, &mut again).unwrap(), 0);
+        assert_eq!(migrate_tracking(&mut again).unwrap(), 0);
         assert_eq!(by_project(&again).get("show"), Some(&BTreeSet::from(["fr7".to_string()])));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -342,12 +342,12 @@ fn a_scaled_picture_is_the_same_kept() {
 
 /// A layer anchored to the scene follows the camera: drawn where the
 /// camera sees it, kept or not, and on the other side when it pans.
-/// The project's tracking on, with `camera`, its people cut out.
+/// The project's tracking on, with `camera`.
 fn tracked(p: &mut Project, camera: &str) {
     p.tracking = cg_core::ProjectTracking {
         on: true,
         camera: Some(camera.into()),
-        cut: cg_core::ProjectCut { on: true, ..Default::default() },
+        ..Default::default()
     };
 }
 
@@ -591,16 +591,10 @@ fn a_layer_behind_the_people_does_as_it_says_when_they_are_lost() {
     assert_eq!(alpha(&p, &frames[2].0, 40), 0);
     // Lost, in front as the project says: whole.
     let mut front = (*p).clone();
-    front.tracking.cut.uncut = cg_core::Uncut::Front;
+    front.tracking.uncut = cg_core::Uncut::Front;
     assert_eq!(alpha(&front, &frames[2].0, 40), 255, "lost: whole in front");
     // Not lost, no people sent (no picture for this camera): whole, as before.
     assert_eq!(alpha(&p, &st, 40), 255);
-    // The project's cut out off: nobody, hidden, or in front, as it says.
-    let mut uncut = (*p).clone();
-    uncut.tracking.cut.on = false;
-    assert_eq!(alpha(&uncut, &frames[0].0, OUT.width - 40), 0, "cut out off: hidden");
-    uncut.tracking.cut.uncut = cg_core::Uncut::Front;
-    assert_eq!(alpha(&uncut, &frames[0].0, 40), 255, "cut out off: whole in front");
     // The project's tracking off: drawn as any layer, people or not.
     let mut off = (*p).clone();
     off.tracking.on = false;

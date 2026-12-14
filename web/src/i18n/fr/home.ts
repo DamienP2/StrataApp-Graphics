@@ -428,7 +428,6 @@ export const home: Record<string, string> = {
   'Its {n} SDI outputs and inputs are removed too.': 'Ses {n} sorties et entrées SDI sont aussi retirées.',
   'Make a connector an output fill first: the key goes with it.': 'Faites d’abord d’un connecteur une sortie fill : la key l’accompagne.',
   'Remove the card': 'Retirer la carte',
-  'Model': 'Modèle',
   'Device index': 'Index du périphérique',
   'SDI connectors': 'Connecteurs SDI',
   'Index of the card in Desktop Video (0 = first).': 'Index de la carte dans Desktop Video (0 = la première).',

@@ -154,10 +154,6 @@ pub struct People {
     set: Mutex<BTreeSet<String>>,
     /// The server's data (models fetched, the empty sets).
     data: PathBuf,
-    /// By camera, how its own settings cut out (what it painted, older
-    /// settings), and the project it cuts out for (`crate::cameras::Leads`).
-    own: Mutex<HashMap<String, Cut>>,
-    leads: Mutex<crate::cameras::Leads>,
 }
 
 struct Cam {
@@ -373,53 +369,7 @@ impl People {
             cams: Mutex::default(),
             set: Mutex::default(),
             data,
-            own: Mutex::default(),
-            leads: Mutex::default(),
         }
-    }
-
-    /// How camera `id` cuts out now: its own settings, as its project says.
-    fn cut_of(&self, id: &str, own: &Cut) -> Cut {
-        crate::cameras::with_project(own, lock(&self.leads).get(id))
-    }
-
-    /// The cameras cut out again as their projects say.
-    fn recut(&self) {
-        let leads = lock(&self.leads).clone();
-        let own = lock(&self.own).clone();
-        for (id, cam) in lock(&self.cams).iter() {
-            if let Some(o) = own.get(id) {
-                cam.set_cut(crate::cameras::with_project(o, leads.get(id)));
-            }
-        }
-    }
-
-    /// A graphic of project `p` taken on air: its camera cuts out as it says.
-    pub fn took(&self, p: &cg_core::Project) {
-        let changed = lock(&self.leads).took(p);
-        if changed {
-            self.recut();
-        }
-    }
-
-    /// The projects the channels play now (in their order): each camera
-    /// keeps the project last taken on air with it, else the first one's.
-    pub fn settle<'a>(&self, playing: impl IntoIterator<Item = &'a cg_core::Project>) {
-        let changed = lock(&self.leads).settle(playing);
-        if changed {
-            self.recut();
-        }
-    }
-
-    /// The project camera `id` cuts out for, and how.
-    pub fn lead(&self, id: &str) -> Option<(String, cg_core::ProjectCut)> {
-        let leads = lock(&self.leads);
-        Some((leads.project(id)?.to_string(), leads.get(id)?.clone()))
-    }
-
-    /// What finds camera `id`'s people now (`Method::None`: nobody cut out).
-    pub fn method(&self, id: &str) -> Option<Method> {
-        Some(lock(&lock(&self.cams).get(id)?.cut).method)
     }
 
     /// Where a camera's empty set is kept.
@@ -439,17 +389,10 @@ impl People {
             .filter(|c| c.kind == InputKind::Tracking && !c.image.is_empty())
             .map(|c| c.id.clone())
             .collect();
-        *lock(&self.own) = configs
-            .iter()
-            .filter(|c| c.kind == InputKind::Tracking)
-            .map(|c| (c.id.clone(), c.cut.clone()))
-            .collect();
-        // Each as its project says.
-        let cuts: BTreeMap<&str, Cut> = configs.iter().map(|c| (c.id.as_str(), self.cut_of(&c.id, &c.cut))).collect();
         let wanted: BTreeMap<&str, (&str, &Cut, u32)> = configs
             .iter()
             .filter(|c| c.enabled && c.kind == InputKind::Tracking && !c.image.is_empty())
-            .map(|c| (c.id.as_str(), (c.image.as_str(), &cuts[c.id.as_str()], c.mixer.unwrap_or(0))))
+            .map(|c| (c.id.as_str(), (c.image.as_str(), &c.cut, c.mixer.unwrap_or(0))))
             .collect();
         let mut cams = lock(&self.cams);
         cams.retain(|id, cam| {
@@ -520,10 +463,9 @@ impl People {
                 cam.update_need();
             }
         }
-        // Behind the people, fixed to the set or not: the picture alone is
-        // enough; its cut out off: nobody (as the project says).
+        // Behind the people, fixed to the set or not: the picture alone is enough.
         let behind = p.templates.iter().any(|t| t.layers.iter().any(|l| l.is_behind()));
-        if !behind || !p.cuts() {
+        if !behind {
             return (out, lost);
         }
         match cam {
@@ -533,7 +475,10 @@ impl People {
                     Seen::Found(f) => {
                         out.insert(id.to_string(), f);
                     }
-                    Seen::Nobody => {}
+                    // The camera cuts nobody out: as the project says without them.
+                    Seen::Nobody => {
+                        lost.insert(id.to_string());
+                    }
                     Seen::Lost => {
                         lost.insert(id.to_string());
                     }
@@ -676,14 +621,34 @@ impl People {
         ))
     }
 
+    /// Camera `id`'s newest picture and the people found in it (`W` × `H`;
+    /// none found while it cuts nobody out), its number: for a graphic drawn
+    /// over it as on air (`keyed`).
+    pub fn shot(&self, id: &str, inputs: &Inputs) -> Option<Still> {
+        let cam = lock(&self.cams).get(id)?.clone();
+        if lock(&cam.cut).method == Method::None {
+            let (n, pic, _) = inputs.latest_at(&cam.image)?;
+            return Some(Still {
+                n,
+                picture: Arc::new(shrink(&pic, W, H)),
+                found: None,
+            });
+        }
+        cam.ask();
+        let last = lock(&cam.last).clone()?;
+        Some(Still {
+            n: last.n,
+            picture: last.picture,
+            found: Some(last.found),
+        })
+    }
+
     /// Settings tried on a running camera, before they are saved.
     pub fn try_cut(&self, id: &str, cut: Cut) -> bool {
         let Some(cam) = lock(&self.cams).get(id).cloned() else {
             return false;
         };
-        // What the camera paints its own; the method its project's.
-        cam.set_cut(self.cut_of(id, &cut));
-        lock(&self.own).insert(id.to_string(), cut);
+        cam.set_cut(cut);
         true
     }
 
@@ -2028,6 +1993,104 @@ pub struct PreviewQuery {
     after: Option<u64>,
     #[serde(default)]
     view: View,
+    /// `Result`: a template of a project drawn over the picture instead of
+    /// the band (`keyed`), as on air with this camera.
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    template: Option<String>,
+}
+
+/// A camera's newest picture (`W` × `H`), its number, and the people found
+/// in it: none while the camera cuts nobody out.
+pub struct Still {
+    pub n: u64,
+    pub picture: Arc<Vec<[f32; 3]>>,
+    pub found: Option<Arc<Found>>,
+}
+
+/// How much larger than the picture (`W` × `H`) a graphic keyed over it is
+/// drawn: its texts stay sharp.
+const KEYED: usize = 2;
+
+/// `graphics` (premultiplied RGBA, `KEYED` times `W` × `H`) over `picture`
+/// (`W` × `H`, each point spread): the picture keyed as on air.
+fn keyed(picture: &[[f32; 3]], graphics: &[u8]) -> Option<Pixmap> {
+    let (w, h) = (W * KEYED, H * KEYED);
+    if graphics.len() < w * h * 4 || picture.len() < W * H {
+        return None;
+    }
+    let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    let mut data = Vec::with_capacity(w * h * 4);
+    for (i, g) in graphics.as_chunks::<4>().0.iter().take(w * h).enumerate() {
+        let p = picture[(i / w / KEYED) * W + (i % w) / KEYED];
+        let a = g[3] as f32 / 255.0;
+        for k in 0..3 {
+            data.push(byte(p[k] * (1.0 - a) + g[k] as f32 / 255.0));
+        }
+        data.push(255);
+    }
+    Pixmap::from_vec(data, IntSize::from_wh(w as u32, h as u32)?)
+}
+
+/// Template `tid` of `project` on air with camera `id` (its tracking on,
+/// that camera), drawn over the camera's picture: the layers behind the
+/// people cut by those found in that very picture (none yet: over black).
+/// A preview only: nothing is taken on air.
+fn keyed_preview(
+    s: &crate::state::AppState,
+    id: &str,
+    mut project: cg_core::Project,
+    tid: &str,
+) -> Option<(u64, Pixmap)> {
+    let template = project.template(tid).or(project.draft(tid))?.clone();
+    // No picture yet: the template alone, over black.
+    let Still { n, picture, found } = s.people.shot(id, &s.inputs).unwrap_or_else(|| Still {
+        n: 0,
+        picture: Arc::new(vec![[0.0; 3]; W * H]),
+        found: None,
+    });
+    project.tracking.on = true;
+    project.tracking.camera = Some(id.to_string());
+    let frame = template.hold_frame();
+    let mut data = template.default_data();
+    cg_core::datapath::bind_datasets(&template, &mut data, &s.data.store());
+    let layer = project
+        .zones
+        .iter()
+        .find(|z| z.id == template.zone)
+        .map_or(1, |z| z.layer);
+    let item: cg_core::PlayoutItem = serde_json::from_value(serde_json::json!({
+        "templateId": template.id,
+        "data": data,
+        "frame": frame,
+        "target": frame,
+        "phase": "holding",
+    }))
+    .ok()?;
+    let mut st = cg_core::ChannelState::default();
+    st.layers.insert(layer, item);
+    if let Some((_, sample)) = s.tracking.newest(id) {
+        st.cameras.insert(id.to_string(), sample);
+    }
+    match found {
+        Some(f) => {
+            st.people.insert(id.to_string(), f);
+        }
+        // Nobody cut out: as the project says without them.
+        None => {
+            st.people_lost.insert(id.to_string());
+        }
+    }
+    let out = cg_render::OutputFormat {
+        width: (W * KEYED) as u32,
+        height: (H * KEYED) as u32,
+    };
+    let graphics = {
+        let mut r = s.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        r.render_channel(&project, &st, out, "")
+    };
+    Some((n, keyed(&picture, &graphics.data)?))
 }
 
 /// `GET /api/inputs/<id>/people.jpg?after=<n>`: the tracked camera's newest
@@ -2039,16 +2102,34 @@ pub async fn preview(
     UrlPath(id): UrlPath<String>,
     Query(q): Query<PreviewQuery>,
 ) -> Response {
-    if me.is_none() {
+    let Some(me) = me else {
         return (StatusCode::UNAUTHORIZED, "sign in").into_response();
-    }
-    let (people, inputs) = (s.people.clone(), s.inputs.clone());
+    };
+    // A template over the picture: the project's (one this user sees).
+    let project = match (q.view, &q.project, &q.template) {
+        (View::Result, Some(pid), Some(tid)) => {
+            match crate::api::visible_project(&s, &me, pid).await {
+                Ok(p) => Some(((*p).clone(), tid.clone())),
+                Err(e) => return e.into_response(),
+            }
+        }
+        _ => None,
+    };
+    let st = s.clone();
     let shot = tokio::task::spawn_blocking(move || {
-        let (n, pm) = people.preview(&id, &inputs, q.view)?;
+        let (n, pm) = match project {
+            Some((p, tid)) => keyed_preview(&st, &id, p, &tid)?,
+            None => st.people.preview(&id, &st.inputs, q.view)?,
+        };
         if q.after == Some(n) {
             return Some((n, None));
         }
-        Some((n, if q.view == View::People { pm.encode_png().ok().map(|b| (b, "image/png")) } else { cg_render::jpeg(&pm, W as u32, 78).map(|b| (b, "image/jpeg")) }))
+        let body = if q.view == View::People {
+            pm.encode_png().ok().map(|b| (b, "image/png"))
+        } else {
+            cg_render::jpeg(&pm, pm.width(), 78).map(|b| (b, "image/jpeg"))
+        };
+        Some((n, body))
     })
     .await
     .ok()
@@ -2234,7 +2315,7 @@ mod tests {
         p.tracking = cg_core::ProjectTracking {
             on: true,
             camera: Some("am7".into()),
-            cut: cg_core::ProjectCut { on: true, ..Default::default() },
+            ..Default::default()
         };
         *lock(&people.set) = ["am7".to_string()].into();
         let (found, lost) = people.for_project(&p, SystemTime::now());
@@ -2244,55 +2325,58 @@ mod tests {
         p.tracking.camera = Some("fr7".into());
         let (_, lost) = people.for_project(&p, SystemTime::now());
         assert!(lost.is_empty());
-        // The project's cut out off, or its tracking: nothing asked (the
-        // layers behind the people as the project says, or as any layer).
+        // The camera cutting nobody out: nobody found (the layers behind the
+        // people as the project says without them).
         p.tracking.camera = Some("am7".into());
-        p.tracking.cut.on = false;
+        let cam = Arc::new(Cam::new("sdi-1", Cut { method: Method::None, ..Cut::default() }, Plate::default()));
+        lock(&people.cams).insert("am7".into(), cam);
         let (found, lost) = people.for_project(&p, SystemTime::now());
-        assert!(found.is_empty() && lost.is_empty());
-        p.tracking.cut.on = true;
+        assert!(found.is_empty() && lost.contains("am7"));
+        // Its tracking off: nothing asked (the layers behind the people as any layer).
         p.tracking.on = false;
         let (found, lost) = people.for_project(&p, SystemTime::now());
         assert!(found.is_empty() && lost.is_empty());
     }
 
-    /// A camera cuts out as the project last taken on air with it says,
-    /// what it painted kept; tried on its page, the same.
+    /// A camera cuts out as its own settings say; tried on its page, at once.
     #[test]
-    fn a_camera_cuts_out_as_its_project_says() {
+    fn a_camera_cuts_out_as_its_settings_say() {
         let people = People::new(std::env::temp_dir());
         let input: InputConfig = serde_json::from_value(serde_json::json!({
             "id": "am7", "name": "AM7", "kind": "tracking", "image": "sdi-1",
-            "cut": {"method": "none", "foreground": "chosen", "edge": 10.0}
+            "cut": {"method": "plate", "foreground": "chosen", "edge": 10.0}
         }))
         .unwrap();
         let cam = Arc::new(Cam::new("sdi-1", input.cut.clone(), Plate::default()));
         lock(&people.cams).insert("am7".into(), cam.clone());
-        *lock(&people.own) = [("am7".to_string(), input.cut.clone())].into();
-        let project = |id: &str, method: cg_core::CutMethod| {
-            let mut p = cg_core::sample::demo_project();
-            p.id = id.into();
-            p.tracking = cg_core::ProjectTracking {
-                on: true,
-                camera: Some("am7".into()),
-                cut: cg_core::ProjectCut { on: true, method, edge: 55.0, ..Default::default() },
-            };
-            p
-        };
-        let (news, sport) = (project("news", cg_core::CutMethod::Fine), project("sport", cg_core::CutMethod::Plate));
-        people.settle([&news, &sport]);
-        assert_eq!(people.method("am7"), Some(Method::Fine));
-        people.took(&sport);
-        assert_eq!(people.method("am7"), Some(Method::Plate));
-        assert_eq!(people.lead("am7").map(|(p, _)| p), Some("sport".into()));
+        assert_eq!(lock(&cam.cut).method, Method::Plate);
+        assert!(people.try_cut("am7", Cut { method: Method::Fine, edge: 55.0, ..input.cut.clone() }));
         let cut = lock(&cam.cut).clone();
-        assert_eq!((cut.edge, cut.foreground), (55.0, Foreground::Chosen));
-        // Painted on its page: kept, the method still the project's.
-        assert!(people.try_cut("am7", Cut { foreground: Foreground::All, method: Method::Auto, ..input.cut.clone() }));
-        assert_eq!((people.method("am7"), lock(&cam.cut).foreground), (Some(Method::Plate), Foreground::All));
-        // Nobody plays it: as its own settings say.
-        people.settle([]);
-        assert_eq!(people.method("am7"), Some(Method::Auto));
+        assert_eq!((cut.method, cut.edge, cut.foreground), (Method::Fine, 55.0, Foreground::Chosen));
+        assert!(!people.try_cut("fr7", Cut::default()));
+    }
+
+    /// A graphic over the picture: whole where it is opaque, the picture
+    /// where it is clear, mixed in between (premultiplied).
+    #[test]
+    fn a_graphic_is_keyed_over_the_picture() {
+        let mut picture = vec![[0.2f32, 0.4, 0.6]; W * H];
+        // The picture's second point: the third and fourth of the graphic's.
+        picture[1] = [1.0, 1.0, 1.0];
+        let mut graphics = vec![0u8; W * H * KEYED * KEYED * 4];
+        graphics[..4].copy_from_slice(&[255, 0, 0, 255]);
+        graphics[4..8].copy_from_slice(&[0, 0, 128, 128]);
+        let pm = keyed(&picture, &graphics).unwrap();
+        assert_eq!((pm.width() as usize, pm.height() as usize), (W * KEYED, H * KEYED));
+        let d = pm.data();
+        assert_eq!(&d[..4], &[255, 0, 0, 255]);
+        assert_eq!(&d[4..8], &[25, 51, 204, 255]);
+        assert_eq!(&d[8..16], &[255, 255, 255, 255, 255, 255, 255, 255]);
+        assert_eq!(&d[16..20], &[51, 102, 153, 255]);
+        // The next line of the graphic: still the picture's first.
+        let row = W * KEYED * 4;
+        assert_eq!(&d[row + 16..row + 20], &[51, 102, 153, 255]);
+        assert!(keyed(&picture, &graphics[..8]).is_none());
     }
 
     fn stroke(points: &[[f32; 2]], size: f32) -> Stroke {

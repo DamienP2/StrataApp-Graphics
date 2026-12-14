@@ -548,6 +548,26 @@ impl ServerConfig {
         c
     }
 
+    /// As the pages see it: the cameras' passwords never sent back
+    /// (`inputs::HIDDEN` when set).
+    pub fn hide_secrets(&mut self) {
+        for i in &mut self.inputs {
+            if !i.visca.password.is_empty() {
+                i.visca.password = crate::inputs::HIDDEN.into();
+            }
+        }
+    }
+
+    /// As a page sends it back: a password still hidden is the one saved
+    /// (`before`) for the same camera.
+    pub fn keep_secrets(&mut self, before: &ServerConfig) {
+        for i in &mut self.inputs {
+            if i.visca.password == crate::inputs::HIDDEN {
+                i.visca.password = before.inputs.iter().find(|b| b.id == i.id).map(|b| b.visca.password.clone()).unwrap_or_default();
+            }
+        }
+    }
+
     /// Ids for every destination; the channels of older versions' sites
     /// become one list, site after site.
     pub fn normalize(&mut self) {
@@ -745,6 +765,59 @@ impl ServerConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A camera's VISCA account: its password saved, never sent back to
+    /// the pages; sent back hidden, the one saved kept; retyped, replaced.
+    #[test]
+    fn a_cameras_password_is_kept_and_never_read_back() {
+        let dir = std::env::temp_dir().join(format!("cg-secrets-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = ServerConfig {
+            inputs: vec![serde_json::from_value(serde_json::json!({
+                "id": "am7", "name": "AM7", "kind": "tracking",
+                "visca": {"on": true, "address": "10.0.3.41", "model": "am7", "user": "admin", "password": "Strata2026"}
+            }))
+            .unwrap()],
+            ..Default::default()
+        };
+        c.save(&dir).unwrap();
+        let saved = ServerConfig::load(&dir);
+        assert_eq!((saved.inputs[0].visca.user.as_str(), saved.inputs[0].visca.password.as_str()), ("admin", "Strata2026"));
+        // As the page gets it.
+        let mut page = saved.clone();
+        page.hide_secrets();
+        let json = serde_json::to_string(&page).unwrap();
+        assert!(!json.contains("Strata2026"), "{json}");
+        assert_eq!(page.inputs[0].visca.password, crate::inputs::HIDDEN);
+        assert_eq!(page.inputs[0].visca.user, "admin");
+        // Sent back untouched: kept.
+        let mut back = page.clone();
+        back.keep_secrets(&saved);
+        assert_eq!(back.inputs[0].visca.password, "Strata2026");
+        // Retyped: the new one; cleared: none.
+        let mut typed = page.clone();
+        typed.inputs[0].visca.password = "new".into();
+        typed.keep_secrets(&saved);
+        assert_eq!(typed.inputs[0].visca.password, "new");
+        let mut cleared = page.clone();
+        cleared.inputs[0].visca.password.clear();
+        cleared.keep_secrets(&saved);
+        assert!(cleared.inputs[0].visca.password.is_empty());
+        // Hidden, for a camera not saved before: nothing (never « •••• » itself).
+        let mut other = page;
+        other.inputs[0].id = "fr7".into();
+        other.keep_secrets(&saved);
+        assert!(other.inputs[0].visca.password.is_empty());
+        // No password: nothing hidden, nothing written.
+        let mut none = ServerConfig {
+            inputs: vec![serde_json::from_value(serde_json::json!({"id": "c", "name": "C", "kind": "tracking"})).unwrap()],
+            ..Default::default()
+        };
+        none.hide_secrets();
+        assert!(none.inputs[0].visca.password.is_empty());
+        assert!(serde_json::to_value(&none.inputs[0]).unwrap().get("visca").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn older_mos_settings_still_read() {

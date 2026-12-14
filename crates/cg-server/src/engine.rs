@@ -1007,7 +1007,7 @@ impl Held {
 
 /// The channel's cut out cut by the operator: nobody found with the
 /// camera of its project, the layers behind them do as the project says
-/// (`ProjectCut::uncut`).
+/// (`ProjectTracking::uncut`).
 pub(crate) fn cut_off(st: &mut ChannelState, project: &cg_core::Project) {
     for c in crate::cameras::of_project(project) {
         st.people.remove(&c);

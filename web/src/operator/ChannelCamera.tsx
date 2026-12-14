@@ -1,6 +1,6 @@
 import { AlertTriangle, Crosshair, Eye, EyeOff, Users, Video, VideoOff } from 'lucide-react';
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { cameraAt, cameraOf, cutOn, isBehind, lagOf, trackingOf, useCameras } from '../engine/tracking';
+import { cameraAt, cameraOf, isBehind, lagOf, useCameras } from '../engine/tracking';
 import { can, useApp, type Live } from '../store';
 import { t, tc, tn } from '../i18n';
 import { busItems } from '../engine/buses';
@@ -105,7 +105,9 @@ export function camState(id: string, all: InputInfo[], live: Live | undefined, p
   const hasBehind = mine.some((x) => x.layers.some(isBehind));
   const onAir = busItems(st?.layers ?? {}, 0).some(([, item]) => mine.some((x) => x.id === item.templateId && x.layers.some(isBehind)));
   // Without a picture, nobody to find: waiting too.
-  const cut: Tone | undefined = !cutOn(project) ? undefined : !hasBehind ? 'idle' : st?.cutOff ? 'off' : !onAir || image === 'idle' ? 'idle' : image === 'warn' || alerts.includes('cut') ? 'warn' : 'ok';
+  // The camera's cut out (Cameras › Mask); none: no key.
+  const cutting = !!info?.cut && info.cut !== 'none';
+  const cut: Tone | undefined = !cutting ? undefined : !hasBehind ? 'idle' : st?.cutOff ? 'off' : !onAir || image === 'idle' ? 'idle' : image === 'warn' || alerts.includes('cut') ? 'warn' : 'ok';
   const delay = info?.mixerDelay;
   const need = info?.mixerNeed;
   const short = delay != null && need != null && delay < need;
@@ -115,7 +117,7 @@ export function camState(id: string, all: InputInfo[], live: Live | undefined, p
     : short ? t('Delay {set} < {need}', { set: delay, need })
     : cut === 'warn' ? t('Cut out fallback')
     : undefined;
-  return { name: info?.name ?? id, image, tracking, cut, method: methodLabel(info?.lead ? (info.lead.cut.on ? info.lead.cut.method : 'none') : trackingOf(project)?.cut?.method), delay, need, alert, cutOff: !!st?.cutOff || image === 'warn' };
+  return { name: info?.name ?? id, image, tracking, cut, method: methodLabel(info?.cut), delay, need, alert, cutOff: !!st?.cutOff || image === 'warn' || info?.cut === 'none' };
 }
 
 /**
@@ -175,8 +177,8 @@ export function MonitorKeys({ live, project, ids, next, shown: display, onShown,
   const states = ids.map((c) => camState(c, all, live, project));
   const tracking: Tone = !s ? 'idle' : live?.state.trackingOff ? 'off' : waiting ? 'idle' : states.some((x) => x.tracking === 'warn') ? 'warn' : 'ok';
   const cuts = states.map((x) => x.cut).filter((x): x is Tone => !!x);
-  // The cut out key: only when the project cuts the people out.
-  const anyCut = cutOn(project);
+  // The cut out key: only when a camera shown cuts the people out.
+  const anyCut = !!s?.cut || cuts.length > 0;
   const cut: Tone | undefined = !anyCut ? undefined : live?.state.cutOff ? 'off' : cuts.includes('warn') ? 'warn' : cuts.includes('ok') ? 'ok' : 'idle';
   return (
     <div className="opc-keys">
@@ -199,7 +201,7 @@ export function MonitorKeys({ live, project, ids, next, shown: display, onShown,
         </span>
       )}
       {alerted && (
-        <button className="opc-alert" disabled={!admin} title={admin ? t('Camera settings') : undefined} onClick={() => navigate(`/tracking/${encodeURIComponent(alerted.id)}`)}>
+        <button className="opc-alert" disabled={!admin} title={admin ? t('Camera settings') : undefined} onClick={() => navigate(`/cameras/${encodeURIComponent(alerted.id)}`)}>
           <AlertTriangle size={14} />
           {ids.length > 1 ? `${camState(alerted.id, all, live, project).name} · ${alerted.alert}` : alerted.alert}
         </button>

@@ -50,7 +50,7 @@ Linux. Installé, lancé, mis à jour et protégé par Strata Core : comptes, dr
 | **Widget Builder** | galerie des widgets | les widgets construits (partagés et ceux de chaque projet), leur création et leur éditeur |
 | **Ressources** | médias partagés | images, vidéos, sons et polices communs à tous les projets |
 | **Données** | sources partagées | connecteurs de données et connexions aux réseaux sociaux |
-| **Diffusion** | Sorties · Entrées · Tracking | chaînes, formats, destinations du Core et HTML5 ; sources du Core ; tracking caméra |
+| **Diffusion** | Sorties · Entrées · Caméras | chaînes, formats, destinations du Core et HTML5 ; sources du Core ; caméras suivies : image, pilotage VISCA, tracking, masque |
 | **Automatisation** | Journal d'antenne · Postes · Clés d'API · API | as-run, postes de production, automation |
 
 Les réglages de Graphics (sorties publiques, contrôle OSC / TCP) sont dans **Strata Core › Applications › Graphics** ; le projet des conducteurs, sur la ligne de Graphics dans **Strata Core › Rédaction › Connecteurs**.
@@ -309,7 +309,7 @@ Quand aucun projet n'est chargé, la chaîne envoie une **mire** (ou du transpar
 
 ### 9.2 Entrées
 
-Les **entrées** alimentent le widget *Vidéo* : une source du Core (SDI, ST 2110, NDI, flux réseau, mire…), lue en MXL et mise à la taille de la chaîne. Le tracking caméra (FreeD) reste dans Graphics ; l'image de chaque caméra suivie (une source du Core) se choisit aussi dans le Core, *Réglages › Graphics › Flux* (`/strata/inputs`, la même donnée que la page Tracking).
+Les **entrées** alimentent le widget *Vidéo* : une source du Core (SDI, ST 2110, NDI, flux réseau, mire…), lue en MXL et mise à la taille de la chaîne. Les caméras suivies se règlent dans la page **Caméras** de Graphics (administrateurs) : l'image (une source du Core, aussi choisie dans le Core, *Réglages › Graphics › Flux*, `/strata/inputs`), le type de caméra et le pilotage VISCA (joystick, zoom, position de repos), le tracking (OpenTrackIO ou FreeD, retour en direct) et le **masque** : la découpe des personnes (aucune, auto, IA, plateau) est un réglage de la caméra, pour tous les projets qui la suivent. Dans le Designer, *Tous les modèles › Tracking* garde la caméra suivie et ce que font les calques derrière les personnes sans découpe.
 
 ---
 

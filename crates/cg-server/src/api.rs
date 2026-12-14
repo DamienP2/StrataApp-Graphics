@@ -54,6 +54,7 @@ pub fn router() -> Router<Shared> {
             get(crate::people::plate_cover).post(crate::people::plate),
         )
         .route("/api/inputs/{id}/sweep", post(crate::sweep::sweep))
+        .route("/api/inputs/{id}/head", get(crate::ptz::status).post(crate::ptz::drive))
         .route("/api/tracking/discover", get(crate::tracking::discover))
         .route("/api/keys", get(list_keys).post(create_key))
         .route("/api/keys/{id}", axum::routing::delete(delete_key))
@@ -1457,7 +1458,7 @@ async fn restore_version(
     // Back as drafts and settings waiting for Publish: nothing changes on air.
     old.id = id;
     // A version of before the project's tracking: its templates' camera, the project's.
-    crate::cameras::migrate_project(&mut old, &s.config.load().inputs);
+    crate::cameras::migrate_project(&mut old);
     let mut p = (*current).clone();
     p.drafts.clear();
     p.pending = None;
@@ -1989,8 +1990,9 @@ async fn put_formats(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The project's tracking: on or off for every template, its camera, how
-/// its people are cut out. On air at Publish.
+/// The project's tracking: on or off for every template, its camera, what
+/// the layers behind the people do without them (how they are cut out is
+/// the camera's). On air at Publish.
 async fn put_tracking(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
@@ -2002,11 +2004,7 @@ async fn put_tracking(
     if t.camera.as_ref().is_some_and(|c| c.trim().is_empty()) {
         t.camera = None;
     }
-    let c = &mut t.cut;
-    if ![c.contour, c.edge, c.steady].iter().all(|v| v.is_finite()) {
-        return Err(bad("invalid cut out settings"));
-    }
-    (c.contour, c.edge, c.steady, c.shift) = (c.contour.clamp(-10.0, 10.0), c.edge.clamp(0.0, 100.0), c.steady.clamp(0.0, 100.0), c.shift.clamp(-3, 3));
+    t.old_cut = None;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     p.edit_pending(|d| d.tracking = Some(t));
     s.save_project(p).await.map_err(internal)?;
@@ -2938,8 +2936,12 @@ async fn get_system(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Js
         data_dir: s.data_dir.display().to_string(),
         uptime_secs: s.started_at.elapsed().map(|d| d.as_secs()).unwrap_or(0),
         timezone: server_timezone(&s),
-        // Re-read so the loaded projects are current.
-        config: me.is_admin().then(|| ServerConfig::load(&s.data_dir)),
+        // Re-read so the loaded projects are current; never its secrets.
+        config: me.is_admin().then(|| {
+            let mut c = ServerConfig::load(&s.data_dir);
+            c.hide_secrets();
+            c
+        }),
     })
 }
 
@@ -2967,6 +2969,8 @@ async fn put_system_config(
     }
     let dir = s.data_dir.clone();
     let before = ServerConfig::load(&dir);
+    // The cameras' passwords sent back hidden: those saved.
+    cfg.keep_secrets(&before);
     // Channels removed: their programmed takes and their place in the users' scopes go.
     let removed: Vec<String> = before
         .channels

@@ -436,8 +436,9 @@ struct Ctx<'a> {
     camera: Option<(cg_core::tracking::CameraSample, f64, f64)>,
     /// The people that camera sees (the layers anchored behind them are cut).
     people: Option<&'a cg_core::tracking::People>,
-    /// They cannot be found now (lost, or the project's cut out off) and the
-    /// project hides the layers behind them meanwhile (`ProjectCut::uncut`).
+    /// They cannot be found now (lost, its camera cutting nobody out, the cut
+    /// out cut) and the project hides the layers behind them meanwhile
+    /// (`ProjectTracking::uncut`).
     people_lost: bool,
 }
 
@@ -1013,14 +1014,13 @@ impl Renderer {
                         .map(|c| (*c, dw as f64, dh as f64)),
                     people: project
                         .camera()
-                        .filter(|_| project.cuts())
                         .and_then(|c| state.people.get(c))
                         .map(|p| &**p),
-                    // Nobody found (lost, or its cut out off): as the project says.
-                    people_lost: project.tracking.cut.uncut == cg_core::Uncut::Hide
+                    // Nobody found (lost, or its camera cutting nobody out): as the project says.
+                    people_lost: project.tracking.uncut == cg_core::Uncut::Hide
                         && project
                             .camera()
-                            .is_some_and(|c| !project.cuts() || state.people_lost.contains(c)),
+                            .is_some_and(|c| state.people_lost.contains(c)),
                 }
             }};
         }

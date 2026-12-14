@@ -245,7 +245,7 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: 'Découpe, si le projet découpe les personnes : coupée, les calques derrière elles sont masqués (ou devant, comme réglé dans l’éditeur). En attente : aucun n’est à l’antenne.', en: 'Cut out, when the project cuts the people out: cut, the layers behind them are hidden (or in front, as set in the Designer). Waiting: none is on air.' },
+        say: { fr: 'Découpe, si la caméra découpe les personnes : coupée, les calques derrière elles sont masqués (ou devant, comme réglé dans l’éditeur). En attente : aucun n’est à l’antenne.', en: 'Cut out, when the camera cuts the people out: cut, the layers behind them are hidden (or in front, as set in the Designer). Waiting: none is on air.' },
         at: () => shown('.opc-key:nth-of-type(2)') ?? shown('.opx-mon-head'),
         done: 'next',
       },
@@ -255,7 +255,7 @@ export const lessons: Lesson[] = [
         done: 'next',
       },
       {
-        say: { fr: 'À droite, une alerte à la fois : tracking perdu, image perdue, retard trop court, découpe en repli. Un administrateur l’ouvre dans Tracking.', en: 'On the right, one alert at a time: tracking lost, picture lost, delay too short, cut out fallback. An administrator opens it in Tracking.' },
+        say: { fr: 'À droite, une alerte à la fois : tracking perdu, image perdue, retard trop court, découpe en repli. Un administrateur l’ouvre dans Caméras.', en: 'On the right, one alert at a time: tracking lost, picture lost, delay too short, cut out fallback. An administrator opens it in Cameras.' },
         at: () => shown('.opc-alert') ?? shown('.opc-keys') ?? shown('.opx-mon-head'),
         done: 'next',
       },

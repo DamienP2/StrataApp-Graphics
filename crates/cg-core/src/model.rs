@@ -727,12 +727,12 @@ pub struct Layer {
     pub anchor: Option<crate::tracking::Track>,
     /// Behind the people the project's camera sees: cut where they are,
     /// fixed to the set or not ([`Layer::is_behind`]); top-level layers only
-    /// (while they cannot be found: as [`ProjectCut::uncut`] says; the
+    /// (while they cannot be found: as [`ProjectTracking::uncut`] says; the
     /// project's tracking off: drawn as any layer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
     /// Older versions: what it did while the people could not be found (now
-    /// the project's, [`ProjectCut::uncut`]); read once by
+    /// the project's, [`ProjectTracking::uncut`]); read once by
     /// [`Project::migrate_tracking`], never written.
     #[serde(default, skip_serializing)]
     pub uncut: Uncut,
@@ -1062,9 +1062,10 @@ impl Uncut {
 }
 
 /// The project's tracking (Designer › All templates): on or off for every
-/// template, the camera they all follow, how its people are cut out.
-/// Off (or no camera): no tracking, no cut out, the layers behind the
-/// people drawn as any layer.
+/// template, the camera they all follow, what the layers behind the people
+/// do while they cannot be found. How the people are cut out is the
+/// camera's (the Cameras page). Off (or no camera): no tracking, no cut
+/// out, the layers behind the people drawn as any layer.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectTracking {
@@ -1072,7 +1073,15 @@ pub struct ProjectTracking {
     /// The tracked camera (an input of kind `tracking`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<String>,
-    pub cut: ProjectCut,
+    /// The layers behind the people while they cannot be found (the
+    /// picture lost, the camera cutting nobody out, the cut out failing or
+    /// cut by the operator): hidden, or in front.
+    #[serde(skip_serializing_if = "Uncut::is_hide")]
+    pub uncut: Uncut,
+    /// Older versions: how the project cut its people out (now the
+    /// camera's); read once by [`Project::take_old_cuts`], never written.
+    #[serde(rename = "cut", skip_serializing)]
+    pub old_cut: Option<ProjectCut>,
 }
 
 impl ProjectTracking {
@@ -1081,15 +1090,15 @@ impl ProjectTracking {
     }
 }
 
-/// How the people are cut out, for every template of the project (the
-/// camera keeps what is its own: its empty set, what was painted on it).
+/// Older versions: how the people were cut out, for every template of the
+/// project (now the camera's, put there once, see [`Project::take_old_cuts`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectCut {
     pub on: bool,
     pub method: CutMethod,
-    /// The layers behind the people while they cannot be found (the
-    /// picture lost, the cut out failing or off): hidden, or in front.
+    /// The layers behind the people while they cannot be found (now
+    /// [`ProjectTracking::uncut`]).
     #[serde(skip_serializing_if = "Uncut::is_hide")]
     pub uncut: Uncut,
     pub processor: CutProcessor,
@@ -2685,19 +2694,13 @@ impl Project {
         self.tracking.camera.as_deref().filter(|_| self.tracking.on)
     }
 
-    /// Its people are cut out: its tracking on, a camera, its cut out on.
-    pub fn cuts(&self) -> bool {
-        self.camera().is_some() && self.tracking.cut.on
-    }
-
     /// Older versions chose the camera on each template, and what a layer
     /// behind the people did without them on each layer: now the project's,
     /// once. A project whose templates followed a camera gets its tracking
-    /// on, with the camera most of them followed (the first one on a tie)
-    /// and how that camera cut its people out (`cut_of`; none: the built-in
-    /// model); « in front » if a layer said so. The templates' cameras and
-    /// the layers' choices are then forgotten. Whether anything changed.
-    pub fn migrate_tracking(&mut self, cut_of: impl Fn(&str) -> Option<ProjectCut>) -> bool {
+    /// on, with the camera most of them followed (the first one on a tie);
+    /// « in front » if a layer said so. The templates' cameras and the
+    /// layers' choices are then forgotten. Whether anything changed.
+    pub fn migrate_tracking(&mut self) -> bool {
         let all = || self.templates.iter().chain(self.drafts.iter());
         let stale = all().any(|t| t.old_camera.is_some() || t.layers.iter().any(|l| l.uncut != Uncut::Hide));
         if !stale {
@@ -2727,11 +2730,12 @@ impl Project {
         let front = all().flat_map(|t| &t.layers).any(|l| l.uncut == Uncut::Front);
         let camera = best.map(|(c, _)| c.to_string());
         if let Some(camera) = camera.filter(|_| self.tracking == ProjectTracking::default()) {
-            let mut cut = cut_of(&camera).unwrap_or(ProjectCut { on: true, ..ProjectCut::default() });
-            if front {
-                cut.uncut = Uncut::Front;
-            }
-            self.tracking = ProjectTracking { on: true, camera: Some(camera), cut };
+            self.tracking = ProjectTracking {
+                on: true,
+                camera: Some(camera),
+                uncut: if front { Uncut::Front } else { Uncut::Hide },
+                old_cut: None,
+            };
         }
         for t in self.templates.iter_mut().chain(self.drafts.iter_mut()) {
             t.old_camera = None;
@@ -2740,6 +2744,45 @@ impl Project {
             }
         }
         true
+    }
+
+    /// Older versions cut the people out as the project said: now as its
+    /// camera says. What the layers behind them do without them stays the
+    /// project's ([`ProjectTracking::uncut`]); the rest is taken out, once,
+    /// with the camera it was for (its tracking on), published first, then
+    /// waiting for Publish, for the server to put on that camera. None:
+    /// nothing to take.
+    pub fn take_old_cuts(&mut self) -> Option<Vec<(String, ProjectCut)>> {
+        let pending = self.pending.as_ref().and_then(|p| p.tracking.as_ref());
+        if self.tracking.old_cut.is_none() && pending.is_none_or(|t| t.old_cut.is_none()) {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut take = |t: &mut ProjectTracking| {
+            let Some(cut) = t.old_cut.take() else {
+                return;
+            };
+            if cut.uncut == Uncut::Front {
+                t.uncut = Uncut::Front;
+            }
+            if let Some(c) = t.camera.as_ref().filter(|_| t.on) {
+                out.push((c.clone(), cut));
+            }
+        };
+        take(&mut self.tracking);
+        if let Some(t) = self.pending.as_mut().and_then(|p| p.tracking.as_mut()) {
+            take(t);
+        }
+        // The same as published now: nothing waits.
+        if let Some(p) = self.pending.as_mut() {
+            if p.tracking.as_ref() == Some(&self.tracking) {
+                p.tracking = None;
+            }
+            if **p == Pending::default() {
+                self.pending = None;
+            }
+        }
+        Some(out)
     }
 
     /// Gives every rundown item and template a zone. Pre-zone projects get
@@ -3494,7 +3537,8 @@ mod setting_tests {
         let on = ProjectTracking {
             on: true,
             camera: Some("am7".into()),
-            cut: ProjectCut { on: true, method: CutMethod::Fine, ..Default::default() },
+            uncut: Uncut::Front,
+            old_cut: None,
         };
         p.edit_pending(|d| d.tracking = Some(on.clone()));
         assert_eq!(p.camera(), None);
@@ -3502,14 +3546,45 @@ mod setting_tests {
         // Not written while off, written once on.
         assert!(serde_json::to_value(&p).unwrap().get("tracking").is_none());
         p.publish_pending();
-        assert_eq!((p.camera(), p.cuts()), (Some("am7"), true));
+        assert_eq!(p.camera(), Some("am7"));
         assert!(p.pending.is_none());
-        assert_eq!(serde_json::to_value(&p).unwrap()["tracking"]["cut"]["method"], "fine");
+        assert_eq!(serde_json::to_value(&p).unwrap()["tracking"]["uncut"], "front");
         // The same as published: nothing waits.
         p.edit_pending(|d| d.tracking = Some(on.clone()));
         assert!(p.pending.is_none());
-        // Off: no camera, nobody cut out.
+        // Off: no camera.
         p.tracking.on = false;
-        assert_eq!((p.camera(), p.cuts()), (None, false));
+        assert_eq!(p.camera(), None);
+    }
+
+    /// Older versions cut the people out as the project said: taken out
+    /// once (with the camera it was for), « in front » kept, never written.
+    #[test]
+    fn the_projects_cut_out_is_taken_out_once() {
+        let mut p: Project = serde_json::from_value(serde_json::json!({
+            "id": "show", "name": "Show", "width": 1920, "height": 1080, "frameRate": {"num": 25, "den": 1},
+            "tracking": {"on": true, "camera": "am7", "cut": {"on": true, "method": "plate", "edge": 70.0, "uncut": "front"}},
+            "pending": {"tracking": {"on": true, "camera": "fr7", "cut": {"on": false, "method": "fine"}}}
+        }))
+        .unwrap();
+        let cuts = p.take_old_cuts().unwrap();
+        assert_eq!(cuts.len(), 2);
+        assert_eq!((cuts[0].0.as_str(), cuts[0].1.method, cuts[0].1.edge), ("am7", CutMethod::Plate, 70.0));
+        assert_eq!((cuts[1].0.as_str(), cuts[1].1.on), ("fr7", false));
+        assert_eq!(p.tracking.uncut, Uncut::Front);
+        assert_eq!(p.pending.as_ref().and_then(|d| d.tracking.as_ref()).and_then(|t| t.camera.as_deref()), Some("fr7"));
+        let json = serde_json::to_value(&p).unwrap();
+        assert!(json["tracking"].get("cut").is_none(), "{json}");
+        assert_eq!(json["tracking"]["uncut"], "front");
+        let mut again: Project = serde_json::from_value(json).unwrap();
+        assert!(again.take_old_cuts().is_none());
+        // Tracking off: nothing for a camera, its old cut out forgotten all the same.
+        let mut off: Project = serde_json::from_value(serde_json::json!({
+            "id": "off", "name": "Off", "width": 1920, "height": 1080, "frameRate": {"num": 25, "den": 1},
+            "tracking": {"on": false, "camera": "am7", "cut": {"on": true}}
+        }))
+        .unwrap();
+        assert_eq!(off.take_old_cuts(), Some(vec![]));
+        assert!(off.take_old_cuts().is_none());
     }
 }

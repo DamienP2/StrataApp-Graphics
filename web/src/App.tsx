@@ -1,11 +1,11 @@
-import { ArrowUpRight, Ban, Blocks, Crosshair, MessagesSquare, Database, FolderOpen, Library as LibraryIcon, PenTool, Radio, Settings, Workflow } from 'lucide-react';
+import { ArrowUpRight, Ban, Blocks, Camera, MessagesSquare, Database, FolderOpen, Library as LibraryIcon, PenTool, Radio, Settings, Workflow } from 'lucide-react';
 import { Brand } from './ui/Brand';
 import { DialogHost } from './ui/dialogs';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { HOST_PROJECT } from './widgetLibrary';
 import { Output } from './output/Output';
-import { t, tc, useLang } from './i18n';
+import { t, useLang } from './i18n';
 import { Projects } from './pages/Projects';
 import { navigate, parseRoute, projectPath, type ProjectPage, type Route } from './router';
 import { can, cockpitUrl, coreSettingsUrl, useApp } from './store';
@@ -105,7 +105,9 @@ function Studio({ route }: { route: Exclude<Route, { page: 'output' | 'mosPlugin
   // Pre-0.10 links (/designer/…, /operator/…) and pages a role cannot see.
   useEffect(() => {
     if (!user) return;
-    if ((route.page === 'outputs' || route.page === 'inputs' || route.page === 'tracking') && !can.admin(user)) return navigate('/projects', true);
+    if ((route.page === 'outputs' || route.page === 'inputs' || route.page === 'cameras') && !can.admin(user)) return navigate('/projects', true);
+    // The Cameras page's older address.
+    if (route.page === 'cameras' && location.pathname.startsWith('/tracking')) return navigate(location.pathname.replace(/^\/tracking/, '/cameras'), true);
     // The sources are chosen in the Core (Graphics › Access).
     if (route.page === 'inputs') {
       location.href = coreSettingsUrl('acces');
@@ -211,7 +213,7 @@ function MainRail({ current }: { current: Route['page'] }) {
       {can.admin(user) && (
         <>
           <span className="gx-rail-sep" />
-          {tab('tracking', '/tracking', Crosshair, tc('camera', 'Tracking'))}
+          {tab('cameras', '/cameras', Camera, t('Cameras'))}
         </>
       )}
       <span className="gx-rail-sep" />
@@ -231,7 +233,7 @@ function homeTitle(page: Route['page']): string {
     case 'data': return t('Data');
     case 'outputs': return t('Output streams');
     case 'inputs': return t('Video inputs');
-    case 'tracking': return tc('camera', 'Tracking');
+    case 'cameras': return t('Cameras');
     case 'system': return t('Automation');
     case 'shortcuts': return t('Keyboard shortcuts');
     case 'learn': return t('Learn');
@@ -240,7 +242,7 @@ function homeTitle(page: Route['page']): string {
 }
 
 /** Projects, library, data, automation. A project opens in its own browser tab. */
-function Home({ route }: { route: Extract<Route, { page: 'projects' | 'media' | 'widgets' | 'data' | 'outputs' | 'inputs' | 'tracking' | 'system' | 'shortcuts' | 'learn' }> }) {
+function Home({ route }: { route: Extract<Route, { page: 'projects' | 'media' | 'widgets' | 'data' | 'outputs' | 'inputs' | 'cameras' | 'system' | 'shortcuts' | 'learn' }> }) {
   const user = useApp((s) => s.auth?.user);
   useEffect(() => {
     document.title = route.page === 'widgets' ? 'Widget Builder · Strata Graphics' : 'Strata Graphics';
@@ -267,7 +269,7 @@ function Home({ route }: { route: Extract<Route, { page: 'projects' | 'media' | 
           {route.page === 'media' && <MediaLibrary />}
           {route.page === 'widgets' && <WidgetGallery />}
           {route.page === 'data' && <DataPage />}
-          {(route.page === 'outputs' || route.page === 'inputs' || route.page === 'tracking') && <Outputs mode={route.page} />}
+          {(route.page === 'outputs' || route.page === 'inputs' || route.page === 'cameras') && <Outputs mode={route.page} />}
           {route.page === 'system' && <SystemPage section={route.section} />}
           {route.page === 'shortcuts' && <ShortcutsScreen />}
           {route.page === 'learn' && <LearnPage />}

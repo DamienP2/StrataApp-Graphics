@@ -124,6 +124,7 @@ impl From<visca::Error> for Fail {
             visca::Error::Refused(_) => Self::Refused,
             visca::Error::Unknown(_) => Self::Unknown,
             visca::Error::Silent | visca::Error::Io(_) => Self::Silent,
+            visca::Error::NotDriven => Self::Off,
         }
     }
 }
@@ -632,6 +633,11 @@ impl Sweeps {
         lock(&self.jobs).get(id).map(|j| j.status())
     }
 
+    /// A sweep of camera `id` runs (its head is the sweep's).
+    pub fn running(&self, id: &str) -> bool {
+        lock(&self.jobs).get(id).is_some_and(|j| j.running())
+    }
+
     /// A new sweep of camera `id` (none while one runs).
     fn begin(&self, id: &str) -> Option<Arc<Job>> {
         let mut jobs = lock(&self.jobs);
@@ -738,6 +744,8 @@ pub async fn sweep(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPat
     let Some(job) = s.sweeps.begin(&id) else {
         return StatusCode::CONFLICT.into_response();
     };
+    // Driven by hand no more: the sweep's.
+    s.ptz.release(&id);
     let eyes = Live {
         id: id.clone(),
         state: Arc::downgrade(&s),
@@ -747,7 +755,7 @@ pub async fn sweep(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPat
     let t = Timing::default();
     let spawned = std::thread::Builder::new().name(format!("cg-sweep-{id}")).spawn(move || {
         // Refused before anything is driven.
-        let why = if !v.on {
+        let why = if !v.on || !v.model.drivable() {
             Some(Fail::Off)
         } else if address.is_empty() {
             Some(Fail::NoAddress)

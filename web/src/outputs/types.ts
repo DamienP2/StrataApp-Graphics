@@ -1,4 +1,4 @@
-import type { FrameRate, ProjectCut, Track } from '../engine/types';
+import type { FrameRate, Track } from '../engine/types';
 
 /** Mirrors crates/cg-server/src/config.rs, inputs.rs and strata.rs. */
 
@@ -100,7 +100,7 @@ export interface InputConfig {
   zoom?: Partial<ZoomCal>;
   /** Tracking: video frames its picture is delayed at the mixer, as set there: applied as it is (set by the server when missing). */
   mixer?: number;
-  /** Tracking: its head driven over VISCA over IP (the sweep of the empty set); off when missing. */
+  /** Tracking: its type, its head driven over VISCA over IP (by hand, the sweep of the empty set); off when missing. */
   visca?: Partial<ViscaCfg>;
 }
 
@@ -110,7 +110,12 @@ export interface ViscaCfg {
   /** "" = the address its tracking comes from. */
   address: string;
   port: number;
-  model: 'auto' | 'am7' | 'fr7';
+  /** The camera's type: a Sony head (driven), or not driven (on a head or a crane, fixed). */
+  model: 'auto' | 'am7' | 'fr7' | 'other' | 'fixed';
+  /** The camera's account (VISCA over IP asks for none; its web commands do). */
+  user?: string;
+  /** Never read back: SECRET when set; sent back as it is, kept. */
+  password?: string;
   /** The sweep: degrees each way, the tightest zoom (times the widest). */
   pan: number;
   tilt: number;
@@ -118,6 +123,21 @@ export interface ViscaCfg {
 }
 
 export const VISCA_DEFAULTS: ViscaCfg = { on: false, address: '', port: 52381, model: 'auto', pan: 45, tilt: 15, zoom: 3 };
+
+/** A secret as the server sends it back once set (crates/cg-server/src/inputs.rs `HIDDEN`). */
+export const SECRET = '••••';
+
+/** `GET /api/inputs/<id>/head`: the head driven by hand (crates/cg-server/src/ptz.rs). */
+export interface HeadState {
+  state: 'off' | 'connecting' | 'connected' | 'failed';
+  error?: string;
+  model?: string;
+  pan?: number;
+  tilt?: number;
+  /** 0 (widest) to 1 (tele). */
+  zoom?: number;
+  sent: number;
+}
 
 export type TrackProtocol = 'opentrackio' | 'freed';
 
@@ -234,8 +254,11 @@ export interface InputInfo {
   onAir?: string[];
   /** A tracked camera: the projects that follow it (their tracking on, published or waiting for Publish). */
   usedBy?: string[];
-  /** A tracked camera: the project it cuts its people out for now (the one last taken on air with it), and how. */
-  lead?: { project: string; cut: ProjectCut };
+  /** A tracked camera: what finds its people (as set). */
+  cut?: Cut['method'];
+  /** A tracked camera: ms since its last sample came, and the samples that did not come. */
+  ageMs?: number;
+  missed?: number;
   /** A FreeD camera: its zoom as the lens counts it. */
   rawZoom?: number;
   /** A tracked camera with a picture: the people found in it. */

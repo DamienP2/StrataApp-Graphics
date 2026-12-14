@@ -58,9 +58,9 @@ const projectTracking = (cut = false): Lesson['steps'][number][] => [
   ...(cut
     ? [
         {
-          say: { fr: 'Découpe : activez-la. Sans découpe : masqués, ou devant les personnes, pour tous les calques derrière elles.', en: 'Cut out: switch it on. Without cut out: hidden, or in front of the people, for every layer behind them.' },
-          at: () => withText('.ptk-row', tc('trkview', 'Cut out'))?.querySelector('.wk-tog') ?? null,
-          done: () => !!project()?.tracking?.cut?.on,
+          say: { fr: 'Sans découpe : masqués, ou devant les personnes, pour tous les calques derrière elles. La découpe se règle sur la caméra (Caméras › Masque).', en: 'Without cut out: hidden, or in front of the people, for every layer behind them. The cut out is set on the camera (Cameras › Mask).' },
+          at: () => withText('.ptk-row', t('Without cut out')),
+          done: 'next' as const,
         },
       ]
     : []),
@@ -213,7 +213,7 @@ export const lessons: Lesson[] = [
       ...projectTracking(true),
       addRect,
       {
-        say: { fr: 'Décor : Derrière les personnes. Le calque passe derrière les gens filmés par la caméra du projet, fixé au décor ou non (la découpe se règle dans Tous les modèles › Tracking).', en: 'Set: Behind the people. The layer goes behind the people the project’s camera films, fixed to the set or not (the cut out is set in All templates › Tracking).' },
+        say: { fr: 'Décor : Derrière les personnes. Le calque passe derrière les gens filmés par la caméra du projet, fixé au décor ou non (la découpe se règle sur la caméra : Caméras › Masque).', en: 'Set: Behind the people. The layer goes behind the people the project’s camera films, fixed to the set or not (the cut out is set on the camera: Cameras › Mask).' },
         before: reveal(() => setRow('Behind the people')),
         at: () => setRow('Behind the people'),
         done: () => layers().some(isBehind),

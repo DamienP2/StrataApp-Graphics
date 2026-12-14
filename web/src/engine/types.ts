@@ -101,7 +101,7 @@ export type Layer = LayerKind & {
   motion?: Motion;
   /** Fixed to the set: follows the project's camera (Project.tracking; or the Designer's preview camera); top-level layers only (a folder carries its layers). */
   anchor?: Track;
-  /** Behind the people the project's camera sees (server outputs), fixed to the set or not; top-level layers only (older versions: `anchor.behind`); while they cannot be found, as the project says (ProjectCut.uncut). */
+  /** Behind the people the project's camera sees (server outputs), fixed to the set or not; top-level layers only (older versions: `anchor.behind`); while they cannot be found, as the project says (ProjectTracking.uncut). */
   behind?: boolean;
   /** A widget built with the Builder: this folder holds the elements generated from its definition (Project.widgets; engine/built.ts). */
   widget?: WidgetInstance;
@@ -686,25 +686,13 @@ export interface Project {
   tracking?: ProjectTracking;
 }
 
-/** The project's tracking: on or not, its camera, how the people are cut out (every template). */
+/** The project's tracking: on or not, its camera (how it cuts its people out: Cameras › Mask). */
 export interface ProjectTracking {
   on: boolean;
   /** The tracking input all its templates follow. */
   camera?: string;
-  cut?: ProjectCut;
-}
-
-/** How the people are cut out, for every template of the project. */
-export interface ProjectCut {
-  on: boolean;
-  method: 'auto' | 'fine' | 'plate';
-  /** While the people cannot be found: the layers behind them hidden, or drawn whole in front. */
+  /** While the people cannot be found (or the camera cuts nobody out): the layers behind them hidden, or drawn whole in front. */
   uncut?: 'front';
-  contour?: number;
-  edge?: number;
-  steady?: number;
-  shift?: number;
-  processor?: 'auto' | 'gpu' | 'cpu';
 }
 
 /** Guides, safe areas and areas to keep clear; fractions of the picture (0..1). */

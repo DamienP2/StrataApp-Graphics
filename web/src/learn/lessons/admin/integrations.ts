@@ -64,27 +64,27 @@ export const lessons: Lesson[] = [
     id: 'admin.integrations.tracking',
     cat: 'admin',
     chapter: 'integrations',
-    title: { fr: 'Tracking', en: 'Tracking' },
-    setup: { kind: 'page', path: '/tracking' },
+    title: { fr: 'Caméras', en: 'Cameras' },
+    setup: { kind: 'page', path: '/cameras' },
     steps: [
       {
         say: { fr: 'Caméras : cliquez +.', en: 'Cameras: click +.' },
-        at: () => shown('.trk-page .lib-nav-section .icon-btn') ?? shown('.tk-empty .btn'),
+        at: () => shown('.cam-list-head .icon-btn') ?? shown('.cam-empty .btn'),
         done: dirty,
       },
       {
-        say: { fr: 'Image : l’entrée vidéo de la caméra, et le retard réglé au mélangeur.', en: 'Picture: the camera’s video input, and the delay set at the mixer.' },
-        at: () => shown('.trk-page .set-body .dd-btn'),
+        say: { fr: 'Image : la source de la caméra, son type et, pour une tourelle, le pilotage VISCA (joystick, zoom, position de repos).', en: 'Picture: the camera’s source, its type and, for a head, VISCA control (joystick, zoom, home position).' },
+        at: () => shown('.cam-inspector .dd-btn'),
         done: 'next',
       },
       {
-        say: { fr: 'Position : cliquez le système de tracking trouvé sur le réseau (OpenTrackIO ou FreeD). Sinon : Manuel. Pilotage : la tourelle en VISCA.', en: 'Position: click the tracking system found on the network (OpenTrackIO or FreeD). Else: Manual. Head control: the head over VISCA.' },
-        at: () => shown('.tk2-found') ?? withText('.tk2-fold', t('Manual')) ?? withText('.sys-tabs button', t('Position')),
+        say: { fr: 'Tracking : le protocole et le système trouvé sur le réseau (OpenTrackIO ou FreeD), sinon Manuel. En dessous : ce qui arrive.', en: 'Tracking: the protocol and the system found on the network (OpenTrackIO or FreeD), else Manual. Below: what comes in.' },
+        at: () => withText('.cam-main .oc-tabs button', tc('camera', 'Tracking')),
         done: 'next',
       },
       {
-        say: { fr: 'Découpe : le plateau vide de la caméra (balayé à la main ou par la tourelle en VISCA) et ce qui passe devant. Le tracking, la méthode et ses réglages se choisissent dans l’éditeur, pour tout le projet (Tous les modèles).', en: 'Cut out: the camera’s empty set (swept by hand or by the head over VISCA) and what passes in front. The tracking, the method and its settings are chosen in the Designer, for the whole project (All templates).' },
-        at: () => shown('.tk2-used') ?? withText('.sys-tabs button', tc('trkview', 'Cut out')),
+        say: { fr: 'Masque : comment la caméra découpe les personnes (pour tous les projets), son plateau vide et ce qui passe devant les graphiques.', en: 'Mask: how the camera cuts the people out (for every project), its empty set and what passes in front of the graphics.' },
+        at: () => withText('.cam-main .oc-tabs button', tc('mask', 'Mask')),
         done: 'next',
       },
       {

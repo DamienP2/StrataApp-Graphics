@@ -10,7 +10,7 @@ import { areaClip, zoneArea } from '../engine/zones';
 import type { CameraSample, Layer, PlayoutItem, Project, Template } from '../engine/types';
 import type { Live } from '../store';
 import { busItems } from '../engine/buses';
-import { cameraOf, cutOn, CutOff, FrozenCamera, TemplateCamera, trackingOf, TrackContext, TrackingShown, UncutFront } from '../engine/tracking';
+import { cameraOf, CutOff, FrozenCamera, TemplateCamera, trackingOf, TrackContext, TrackingShown, UncutFront } from '../engine/tracking';
 
 /**
  * Composites every playout layer of a channel into a `width` × `height`
@@ -70,9 +70,8 @@ export const Program = memo(function Program({ project, live, width, height, max
   return (
     <TrackContext.Provider value={stage}>
     <FrozenCamera.Provider value={frozen}>
-    {/* The project's cut out off: no people, the layers behind them do as the project says. */}
-    <CutOff.Provider value={trackingOf(project) && !cutOn(project) ? true : cutOff}>
-    <UncutFront.Provider value={trackingOf(project)?.cut?.uncut === 'front'}>
+    <CutOff.Provider value={cutOff}>
+    <UncutFront.Provider value={trackingOf(project)?.uncut === 'front'}>
     <TrackingShown.Provider value={tracking}>
     <div
       style={{

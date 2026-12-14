@@ -418,7 +418,7 @@ const LayerNode = memo(function LayerNode({ layer, childrenOf, frame, data, hold
   const logic = tracked ? applyTrack(moved ?? resolveLayer(layer, frame, data, hold), layer.anchor!, tracked.cam, tracked.w, tracked.h) : moved;
   const framed = useContext(FramedContext);
   const logics = useContext(LogicContext);
-  // Behind the people, the channel without its cut out: hidden, or drawn whole in front (ProjectCut.uncut).
+  // Behind the people, the channel without its cut out: hidden, or drawn whole in front (ProjectTracking.uncut).
   const cutCtx = useContext(CutOff);
   const camId = useContext(TemplateCamera);
   const uncutFront = useContext(UncutFront);
