@@ -123,7 +123,7 @@ impl From<visca::Error> for Fail {
         match e {
             visca::Error::Refused(_) => Self::Refused,
             visca::Error::Unknown(_) => Self::Unknown,
-            visca::Error::Silent | visca::Error::Io(_) => Self::Silent,
+            visca::Error::Silent | visca::Error::Closed | visca::Error::Io(_) => Self::Silent,
             visca::Error::NotDriven => Self::Off,
         }
     }

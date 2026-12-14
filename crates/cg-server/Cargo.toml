@@ -31,6 +31,8 @@ uuid.workspace = true
 # Web pages, data sources and the Core's API.
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 sha2 = "0.10"
+# Digest authentication of the cameras' web commands (src/sonycgi.rs).
+md-5 = "0.10"
 # Signatures of the social networks' webhooks.
 ring = "0.17"
 flate2 = "1"

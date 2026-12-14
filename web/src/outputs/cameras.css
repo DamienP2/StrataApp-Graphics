@@ -494,3 +494,17 @@
   flex: none;
   width: 100%;
 }
+.cam-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cam-slider-row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.cam-slider-row .num-field {
+  flex: none;
+  width: 92px;
+}

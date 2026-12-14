@@ -7,7 +7,7 @@ import { Dropdown, type DropOption } from '../ui/Dropdown';
 import { confirmDialog } from '../ui/dialogs';
 import { NumberField } from '../ui/fields';
 import { anchorFrom, floorPoint, follow, useCameras } from '../engine/tracking';
-import { useLiveFrame } from '../engine/liveInputs';
+import { readMjpeg, useLiveFrame } from '../engine/liveInputs';
 import { num } from '../perf/format';
 import { CUT_DEFAULTS, SECRET, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type CamAlert, type Cut, type FoundTracker, type HeadState, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Stroke, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
 import { OnSwitch } from './OnSwitch';
@@ -78,7 +78,7 @@ const isHead = (m: ViscaCfg['model']) => MODELS.find((x) => x.value === m)?.head
 /** Where the head is driven (as saved): the same as now, or not driven yet. */
 const target = (i?: InputConfig) => {
   const v = viscaOf(i);
-  return v.on && isHead(v.model) ? `${v.address || i?.from || ''}:${v.port}:${v.model}` : '';
+  return v.on && isHead(v.model) ? [v.address || i?.from || '', v.port, v.model, v.http ?? 80, v.user ?? '', v.password ?? ''].join('\u0000') : '';
 };
 
 /** The tracking systems heard on the network (asked again every 2 s). */
@@ -227,6 +227,23 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+/** A setting on a slider, its number beside it (both the same value, whole, within its bounds). */
+function Slider({ label, value, min, max, suffix, onChange }: { label: string; value: number; min: number; max: number; suffix: string; onChange: (v: number) => void }) {
+  const set = (v: number) => {
+    const x = Math.max(min, Math.min(max, Math.round(v)));
+    if (Number.isFinite(x) && x !== value) onChange(x);
+  };
+  return (
+    <div className="set-field cam-slider">
+      <span className="set-label">{label}</span>
+      <div className="cam-slider-row">
+        <input type="range" min={min} max={max} step={1} value={value} aria-label={label} onChange={(e) => set(Number(e.target.value))} />
+        <NumberField value={value} min={min} max={max} suffix={suffix} onChange={set} />
+      </div>
+    </div>
+  );
+}
+
 /** Buttons side by side, one on. */
 function Choice<V extends string>({ value, options, onChange }: { value: V; options: [V, string][]; onChange: (v: V) => void }) {
   return (
@@ -362,7 +379,7 @@ function Camera({
               <span className="tk-none">
                 <VideoOff size={22} />
               </span>
-            ) : tab === 'mask' ? (
+            ) : tab === 'mask' && shown !== 'image' ? (
               <PeopleImage id={i.id} view={shown} keyed={shown === 'result' ? keyedBy : null} />
             ) : (
               <LivePicture input={i.image} />
@@ -445,7 +462,8 @@ function Camera({
 
 /** The camera's picture as it comes. */
 function LivePicture({ input }: { input: string }) {
-  const { url } = useLiveFrame(input, 'preview');
+  // Every picture, as it comes (as on the Operator's monitors).
+  const { url } = useLiveFrame(input, 'stream');
   return url ? <img src={url} alt="" draggable={false} /> : <span className="tk-none" />;
 }
 
@@ -515,30 +533,45 @@ function KeyedPicker({ value, onChange }: { value: Keyed | null; onChange: (k: K
   );
 }
 
-/** The camera's picture, its mask, or the people with a template keyed over it (a band without one), five times a second (looking keeps them found). */
+/**
+ * The camera's mask, or its people with a band or a template keyed over
+ * them, as a stream: each picture as it comes (looking keeps them found).
+ */
 function PeopleImage({ id, view, keyed }: { id: string; view: View; keyed?: Keyed | null }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     const abort = new AbortController();
-    let after: string | null = null;
     let shown: string | null = null;
+    // A picture being decoded; the newest waiting (the others dropped).
+    let busy = false;
+    let next: Blob | null = null;
+    const put = (b: Blob) => {
+      if (busy) return void (next = b);
+      busy = true;
+      const u = URL.createObjectURL(b);
+      const img = new Image();
+      img.onload = img.onerror = () => {
+        busy = false;
+        if (abort.signal.aborted) return URL.revokeObjectURL(u);
+        const old = shown;
+        shown = u;
+        setUrl(u);
+        if (old) setTimeout(() => URL.revokeObjectURL(old), 500);
+        const n = next;
+        next = null;
+        if (n) put(n);
+      };
+      img.src = u;
+    };
+    const q = new URLSearchParams({ view, ...(keyed?.project && keyed.template ? { project: keyed.project, template: keyed.template } : {}) });
     void (async () => {
       while (!abort.signal.aborted) {
         try {
-          const q = new URLSearchParams({ view, ...(after ? { after } : {}), ...(keyed?.project && keyed.template ? { project: keyed.project, template: keyed.template } : {}) });
-          const r: Response = await fetch(`/api/inputs/${encodeURIComponent(id)}/people.jpg?${q}`, { credentials: 'same-origin', signal: abort.signal, cache: 'no-store' });
-          if (r.status === 200) {
-            after = r.headers.get('x-frame');
-            const next = URL.createObjectURL(await r.blob());
-            const old = shown;
-            shown = next;
-            setUrl(next);
-            if (old) setTimeout(() => URL.revokeObjectURL(old), 500);
-          }
+          await readMjpeg(`/api/inputs/${encodeURIComponent(id)}/people.mjpeg?${q}`, abort.signal, put);
         } catch {
           if (abort.signal.aborted) break;
         }
-        await new Promise((res) => setTimeout(res, document.hidden ? 1000 : 150));
+        await new Promise((res) => setTimeout(res, 1000));
       }
     })();
     return () => {
@@ -754,14 +787,24 @@ function Head({ id, driven, on }: { id: string; driven: boolean; on: boolean }) 
   const st = useHead(id, driven && on);
   const drive = useDrive(id);
   const ok = st?.state === 'connected';
-  const text = !on ? tc('output', 'Off') : !driven ? t('Not applied yet') : !st ? '—' : st.state === 'connected' ? [t('Connected'), st.model].filter(Boolean).join(' · ') : st.state === 'failed' ? (st.error ?? t('No answer')) : st.state === 'off' ? (st.error === 'sweep' ? t('Sweeping…') : tc('output', 'Off')) : t('Connecting…');
-  const tone = !on || !driven || !st ? '' : ok && !st.error ? 'ok' : 'warn';
+  const STATES: Record<HeadState['state'], string> = {
+    off: tc('output', 'Off'),
+    connecting: t('Connecting…'),
+    connected: t('Connected'),
+    refused: t('Refused'),
+    unreachable: t('Unreachable'),
+    silent: t('No answer'),
+  };
+  const text = !on ? tc('output', 'Off') : !driven ? t('Not applied yet') : !st ? '—' : st.state === 'off' && st.error === 'sweep' ? t('Sweeping…') : [STATES[st.state], ok && st.model, ok && st.via && (st.via === 'http' ? 'HTTP' : 'VISCA')].filter(Boolean).join(' · ');
+  const tone = !on || !driven || !st || st.state === 'off' ? '' : ok && !st.error ? 'ok' : 'warn';
+  const error = on && driven && st?.error && st.error !== 'sweep' ? headError(st.error) : null;
   return (
     <>
       <div className="cam-state">
         <span className={`oc-dot ${tone}`} />
         {text}
       </div>
+      {error && <div className="cam-note warn">{error}</div>}
       <div className={`cam-ptz ${ok ? '' : 'off'}`}>
         <Joystick disabled={!ok} onMove={(x, y) => drive.set({ pan: x, tilt: -y })} />
         <Rocker disabled={!ok} onMove={(z) => drive.set({ zoom: z })} />
@@ -780,6 +823,18 @@ function Head({ id, driven, on }: { id: string; driven: boolean; on: boolean }) 
     </>
   );
 }
+
+/** The server's words for what went wrong with a head, in the interface language. */
+const HEAD_ERRORS: [string, () => string][] = [
+  ['an account is asked', () => t('An account is needed')],
+  ['account refused', () => t('Account refused')],
+  ['no VISCA answer', () => t('No VISCA answer')],
+  ['VISCA port closed', () => t('VISCA port closed')],
+  ['no answer (timeout)', () => t('No answer')],
+  ['connection refused', () => t('Connection refused')],
+  ['host not found', () => t('Host not found')],
+];
+const headError = (e: string) => HEAD_ERRORS.reduce((x, [en, fr]) => x.split(en).join(fr()), e);
 
 /** The joystick: a speed, held (back to the middle when let go). */
 function Joystick({ disabled, onMove }: { disabled: boolean; onMove: (x: number, y: number) => void }) {
@@ -1078,20 +1133,10 @@ function MaskTab({ input: i, saved, edit, cut, setCut, guardCut, info, tool, set
           )}
           {cut.method === 'plate' && i.image && <Plate input={i} saved={saved} edit={edit} />}
           <div className="cam-sep" />
-          <div className="cam-two">
-            <Field label={t('Contour')}>
-              <NumberField value={cut.contour} min={-10} max={10} suffix="px" onChange={(v) => setCut({ contour: Math.max(-10, Math.min(10, Math.round(v))) })} />
-            </Field>
-            <Field label={tc('cut', 'Edge')}>
-              <NumberField value={cut.edge} min={0} max={100} suffix="%" onChange={(v) => setCut({ edge: Math.max(0, Math.min(100, Math.round(v))) })} />
-            </Field>
-            <Field label={t('Steadiness')}>
-              <NumberField value={cut.steady} min={0} max={100} suffix="%" onChange={(v) => setCut({ steady: Math.max(0, Math.min(100, Math.round(v))) })} />
-            </Field>
-            <Field label={tc('cut', 'Shift')}>
-              <NumberField value={cut.shift} min={-3} max={3} suffix={tc('frames', 'fr.')} onChange={(v) => setCut({ shift: Math.max(-3, Math.min(3, Math.round(v))) })} />
-            </Field>
-          </div>
+          <Slider label={t('Contour')} value={cut.contour} min={-10} max={10} suffix="px" onChange={(v) => setCut({ contour: v })} />
+          <Slider label={tc('cut', 'Edge')} value={cut.edge} min={0} max={100} suffix="%" onChange={(v) => setCut({ edge: v })} />
+          <Slider label={t('Steadiness')} value={cut.steady} min={0} max={100} suffix="%" onChange={(v) => setCut({ steady: v })} />
+          <Slider label={tc('cut', 'Shift')} value={cut.shift} min={-3} max={3} suffix={tc('frames', 'fr.')} onChange={(v) => setCut({ shift: v })} />
           <Group label={t('In front of the graphics')}>
             <Choice
               value={cut.foreground}

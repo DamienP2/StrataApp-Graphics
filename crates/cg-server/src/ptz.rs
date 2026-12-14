@@ -1,7 +1,13 @@
 //! A head driven by hand (the Cameras page): turned at a speed while its
 //! joystick is held, zoomed likewise, sent home; where it looks read back.
-//! VISCA over IP (`crate::visca`), on the camera's saved settings: one
-//! thread a camera while its page asks, gone a while after.
+//! One thread a camera while its page asks, gone a while after.
+//!
+//! How it is reached: VISCA over IP (`crate::visca`) first; when that does
+//! not answer, the camera's web commands with its account (HTTP/CGI,
+//! `crate::sonycgi`). With an account, it is checked on the web commands
+//! too. How it goes is told as it is measured: connected (and by which
+//! way), the account refused, unreachable, or no answer, with the last
+//! error.
 //!
 //! Safety:
 //!
@@ -12,7 +18,7 @@
 //! - a speed lasts [`HOLD`] unless asked again: a page that goes away (the
 //!   network, the browser) leaves the head stopped;
 //! - a command at most every [`STEP`], and only when the speed asked
-//!   changes (its VISCA bytes).
+//!   changes.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::CurrentUser;
 use crate::inputs::{InputConfig, InputKind};
+use crate::sonycgi::{self, Cgi, Dialect};
 use crate::state::Shared;
 use crate::visca::{self, Model};
 
@@ -45,8 +52,18 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Where a head is driven: its address, its port, its model.
-type Target = (String, u16, Model);
+/// Where a head is driven, and with which account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub address: String,
+    /// VISCA over IP.
+    pub port: u16,
+    pub model: Model,
+    /// The web commands.
+    pub http: u16,
+    pub user: String,
+    pub password: String,
+}
 
 /// What the page asked: speeds −1 to 1 (pan to the right, tilt up, zoom
 /// tele), until when, home.
@@ -74,13 +91,19 @@ impl Want {
 #[serde(rename_all = "camelCase")]
 pub struct HeadState {
     /// `off` (not driven: its VISCA control off, not a head), `connecting`,
-    /// `connected`, `failed`.
+    /// `connected`, `refused` (the account), `unreachable` (nothing at that
+    /// address, or nothing listening), `silent` (no answer).
     pub state: &'static str,
+    /// The last error, short (connected: what does not work, e.g. the
+    /// other way).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// How it is driven: `visca`, `http`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<&'static str>,
     /// The head's model, as it says.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<&'static str>,
+    pub model: Option<String>,
     /// Degrees.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pan: Option<f64>,
@@ -91,6 +114,61 @@ pub struct HeadState {
     pub zoom: Option<f64>,
     /// Commands sent to drive it.
     pub sent: u64,
+}
+
+/// Why a head is not driven.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fail {
+    /// Nothing at that address, or nothing listening.
+    Unreachable(String),
+    /// The account refused (or one asked for).
+    Refused(String),
+    /// No answer.
+    Silent(String),
+    /// A command not taken: still connected.
+    Command(String),
+}
+
+impl Fail {
+    fn state(&self) -> &'static str {
+        match self {
+            Self::Unreachable(_) => "unreachable",
+            Self::Refused(_) => "refused",
+            Self::Silent(_) => "silent",
+            Self::Command(_) => "connected",
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Self::Unreachable(e) | Self::Refused(e) | Self::Silent(e) | Self::Command(e) => {
+                e.clone()
+            }
+        }
+    }
+}
+
+impl From<visca::Error> for Fail {
+    fn from(e: visca::Error) -> Self {
+        match e {
+            visca::Error::Silent => Self::Silent("no VISCA answer".into()),
+            visca::Error::Closed => Self::Unreachable(e.to_string()),
+            visca::Error::Io(x) => Self::Unreachable(x),
+            visca::Error::Refused(_) | visca::Error::Unknown(_) | visca::Error::NotDriven => {
+                Self::Command(format!("VISCA: {e}"))
+            }
+        }
+    }
+}
+
+impl From<sonycgi::Error> for Fail {
+    fn from(e: sonycgi::Error) -> Self {
+        match e {
+            sonycgi::Error::Unreachable(x) => Self::Unreachable(format!("HTTP: {x}")),
+            sonycgi::Error::Refused => Self::Refused("account refused".into()),
+            other => Self::Command(other.to_string()),
+        }
+    }
 }
 
 /// One head driven.
@@ -130,44 +208,223 @@ impl Head {
     }
 }
 
-/// What is sent to a head (VISCA over IP; a fake one in the tests).
+/// What drives a head (VISCA over IP, the web commands; a fake one in the
+/// tests): speeds −1 to 1.
 pub trait Drive {
-    fn command(&mut self, payload: &[u8]) -> Result<(), visca::Error>;
-    fn position(&mut self) -> Result<visca::Ptz, visca::Error>;
-    fn model(&self) -> Model;
+    fn pan_tilt(&mut self, pan: f64, tilt: f64) -> Result<(), Fail>;
+    fn zoom(&mut self, zoom: f64) -> Result<(), Fail>;
+    fn home(&mut self) -> Result<(), Fail>;
+    /// Pan and tilt (degrees), zoom (0 to 1); none when it cannot say.
+    fn position(&mut self) -> Result<Option<(f64, f64, f64)>, Fail>;
+    /// Its model, as it says.
+    fn name(&self) -> String;
+    /// `visca`, `http`.
+    fn via(&self) -> &'static str;
+    /// What does not work, connected all the same (the other way).
+    fn note(&self) -> Option<String> {
+        None
+    }
 }
 
-impl Drive for visca::Client {
-    fn command(&mut self, payload: &[u8]) -> Result<(), visca::Error> {
-        visca::Client::command(self, payload)
+fn zoom_of(z: u16) -> f64 {
+    f64::from(z.min(visca::ZOOM_TELE)) / f64::from(visca::ZOOM_TELE)
+}
+
+/// A head over VISCA over IP.
+struct ViscaHead {
+    c: visca::Client,
+    note: Option<String>,
+}
+
+impl Drive for ViscaHead {
+    fn pan_tilt(&mut self, pan: f64, tilt: f64) -> Result<(), Fail> {
+        Ok(self.c.command(&visca::pan_tilt_drive(pan, tilt))?)
     }
-    fn position(&mut self) -> Result<visca::Ptz, visca::Error> {
-        visca::Client::position(self)
+    fn zoom(&mut self, zoom: f64) -> Result<(), Fail> {
+        Ok(self.c.command(&visca::zoom_variable(zoom))?)
     }
-    fn model(&self) -> Model {
-        self.model
+    fn home(&mut self) -> Result<(), Fail> {
+        Ok(self.c.command(&visca::HOME)?)
+    }
+    fn position(&mut self) -> Result<Option<(f64, f64, f64)>, Fail> {
+        let p = self.c.position()?;
+        Ok(Some((p.pan, p.tilt, zoom_of(p.zoom))))
+    }
+    fn name(&self) -> String {
+        self.c.model.name().to_string()
+    }
+    fn via(&self) -> &'static str {
+        "visca"
+    }
+    fn note(&self) -> Option<String> {
+        self.note.clone()
+    }
+}
+
+/// A head over its web commands.
+struct CgiHead {
+    cgi: Cgi,
+    name: String,
+    model: Model,
+    /// The driving commands it takes, once known.
+    dialect: Option<Dialect>,
+    /// Where it looks cannot be asked (not answered as known).
+    blind: bool,
+    note: Option<String>,
+}
+
+impl CgiHead {
+    /// The command of `uri` in the camera's dialect (tried in turn until one is taken).
+    fn drive(&mut self, uri: impl Fn(Dialect) -> String) -> Result<(), Fail> {
+        if let Some(d) = self.dialect {
+            self.cgi.get(&uri(d))?;
+            return Ok(());
+        }
+        let mut last = sonycgi::Error::NotTaken;
+        for d in [Dialect::Move, Dialect::Continuous] {
+            match self.cgi.get(&uri(d)) {
+                Ok(_) => {
+                    self.dialect = Some(d);
+                    return Ok(());
+                }
+                Err(sonycgi::Error::Status(s)) => last = sonycgi::Error::Status(s),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(last.into())
+    }
+}
+
+impl Drive for CgiHead {
+    fn pan_tilt(&mut self, pan: f64, tilt: f64) -> Result<(), Fail> {
+        self.drive(|d| sonycgi::pan_tilt_uri(d, pan, tilt))
+    }
+    fn zoom(&mut self, zoom: f64) -> Result<(), Fail> {
+        self.drive(|d| sonycgi::zoom_uri(d, zoom))
+    }
+    fn home(&mut self) -> Result<(), Fail> {
+        self.cgi.get(sonycgi::HOME)?;
+        Ok(())
+    }
+    fn position(&mut self) -> Result<Option<(f64, f64, f64)>, Fail> {
+        if self.blind {
+            return Ok(None);
+        }
+        match self.cgi.get("/command/inquiry.cgi?inq=ptzf") {
+            Ok(body) => match sonycgi::ptzf(&body) {
+                Some((p, t, z)) => Ok(Some((
+                    self.model.degrees(p),
+                    self.model.degrees(t),
+                    zoom_of(z.min(0xFFFF) as u16),
+                ))),
+                None => {
+                    self.blind = true;
+                    Ok(None)
+                }
+            },
+            Err(sonycgi::Error::Status(_)) => {
+                self.blind = true;
+                Ok(None)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn via(&self) -> &'static str {
+        "http"
+    }
+    fn note(&self) -> Option<String> {
+        self.note.clone()
+    }
+}
+
+/// The model of the name a camera gives on the web.
+fn model_named(name: &str, set: Model) -> Model {
+    let n = name.to_ascii_uppercase();
+    if set != Model::Auto {
+        set
+    } else if n.contains("AM7") {
+        Model::Am7
+    } else if n.contains("FR7") {
+        Model::Fr7
+    } else {
+        Model::Auto
+    }
+}
+
+/// The head of `t`, reached: VISCA over IP, else the web commands (with
+/// its account); with an account, checked on the web too.
+pub fn connect(t: &Target) -> Result<Box<dyn Drive + Send>, Fail> {
+    let account = !t.user.trim().is_empty();
+    let mut cgi = Cgi::new(&t.address, t.http, t.user.trim(), &t.password);
+    match visca::Client::open(&t.address, t.port, t.model, false) {
+        Ok(c) => {
+            let note = if account {
+                match cgi.model() {
+                    Err(sonycgi::Error::Refused) => Some("HTTP: account refused".to_string()),
+                    Err(sonycgi::Error::Unreachable(e)) => Some(format!("HTTP: {e}")),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            Ok(Box::new(ViscaHead { c, note }))
+        }
+        Err(ve) => {
+            let visca = Fail::from(ve);
+            match cgi.model() {
+                Ok(name) => {
+                    let model = model_named(&name, t.model);
+                    Ok(Box::new(CgiHead {
+                        cgi,
+                        name: if name.is_empty() {
+                            model.name().to_string()
+                        } else {
+                            name
+                        },
+                        model,
+                        dialect: None,
+                        blind: false,
+                        note: Some(format!("VISCA: {}", visca.text())),
+                    }))
+                }
+                Err(sonycgi::Error::Refused) => Err(Fail::Refused(if account {
+                    "account refused".into()
+                } else {
+                    "an account is asked".into()
+                })),
+                // Something answers on the web: the VISCA error.
+                Err(sonycgi::Error::Status(_)) | Err(sonycgi::Error::NotTaken) => Err(visca),
+                // Neither way: unreachable, both said.
+                Err(sonycgi::Error::Unreachable(e)) => {
+                    Err(Fail::Unreachable(format!("{}, HTTP: {e}", visca.text())))
+                }
+            }
+        }
     }
 }
 
 /// The thread of a head: connected, driven as asked, read back.
-fn run(head: Arc<Head>, connect: impl Fn(&Target) -> Result<Box<dyn Drive + Send>, visca::Error>) {
+fn run(head: Arc<Head>, connect: impl Fn(&Target) -> Result<Box<dyn Drive + Send>, Fail>) {
     let mut client: Option<Box<dyn Drive + Send>> = None;
     let mut tried: Option<Instant> = None;
-    // The last bytes sent (none: not known, sent again).
+    // The last speeds sent (as VISCA would say them; none: not known, sent again).
     let (mut moving, mut zooming): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
     let mut read = Instant::now() - READ;
+    let still_pt = visca::pan_tilt_drive(0.0, 0.0);
+    let still_z = visca::zoom_variable(0.0);
     loop {
         let idle = lock(&head.asked).elapsed() > IDLE;
         if head.stop.load(Ordering::Relaxed) || idle {
             // Left moving: stopped.
             if let Some(c) = client.as_mut() {
-                let still = visca::pan_tilt_drive(0.0, 0.0);
-                if moving.as_ref().is_some_and(|m| *m != still) {
-                    let _ = c.command(&still);
+                if moving.as_ref().is_some_and(|m| *m != still_pt) {
+                    let _ = c.pan_tilt(0.0, 0.0);
                 }
-                let still = visca::zoom_variable(0.0);
-                if zooming.as_ref().is_some_and(|z| *z != still) {
-                    let _ = c.command(&still);
+                if zooming.as_ref().is_some_and(|z| *z != still_z) {
+                    let _ = c.zoom(0.0);
                 }
             }
             break;
@@ -175,23 +432,21 @@ fn run(head: Arc<Head>, connect: impl Fn(&Target) -> Result<Box<dyn Drive + Send
         let Some(c) = client.as_mut() else {
             if tried.is_none_or(|t| t.elapsed() > RETRY) {
                 tried = Some(Instant::now());
-                head.set(|s| {
-                    s.state = if s.state == "failed" {
-                        "failed"
-                    } else {
-                        "connecting"
-                    }
-                });
                 match connect(&head.target) {
                     Ok(c) => {
-                        let model = c.model().name();
+                        let (name, via, note) = (c.name(), c.via(), c.note());
                         head.set(|s| {
-                            (s.state, s.error, s.model) = ("connected", None, Some(model));
+                            (s.state, s.error, s.via, s.model) =
+                                ("connected", note, Some(via), Some(name));
                         });
                         client = Some(c);
                         (moving, zooming) = (None, None);
+                        read = Instant::now() - READ;
                     }
-                    Err(e) => head.set(|s| (s.state, s.error) = ("failed", Some(e.to_string()))),
+                    Err(e) => head.set(|s| {
+                        (s.state, s.error, s.via) = (e.state(), Some(e.text()), None);
+                        (s.pan, s.tilt, s.zoom) = (None, None, None);
+                    }),
                 }
             }
             std::thread::sleep(STEP);
@@ -203,51 +458,47 @@ fn run(head: Arc<Head>, connect: impl Fn(&Target) -> Result<Box<dyn Drive + Send
             (w.now(), home)
         };
         let ((pan, tilt, zoom), home) = want;
-        let mut done: Result<(), visca::Error> = Ok(());
+        let mut done: Result<(), Fail> = Ok(());
         let pt = visca::pan_tilt_drive(pan, tilt);
         if home {
-            done = c.command(&visca::HOME);
+            done = c.home();
             head.sent.fetch_add(1, Ordering::Relaxed);
             // On its way home: not stopped until driven again.
-            moving = Some(visca::pan_tilt_drive(0.0, 0.0));
+            moving = Some(still_pt.clone());
         }
         if done.is_ok() && moving.as_ref() != Some(&pt) {
-            done = c.command(&pt);
+            done = c.pan_tilt(pan, tilt);
             head.sent.fetch_add(1, Ordering::Relaxed);
             moving = Some(pt);
         }
         let z = visca::zoom_variable(zoom);
         if done.is_ok() && zooming.as_ref() != Some(&z) {
-            done = c.command(&z);
+            done = c.zoom(zoom);
             head.sent.fetch_add(1, Ordering::Relaxed);
             zooming = Some(z);
         }
         if done.is_ok() && read.elapsed() >= READ {
             read = Instant::now();
             match c.position() {
-                Ok(p) => head.set(|s| {
-                    s.state = "connected";
-                    s.error = None;
-                    s.pan = Some(p.pan);
-                    s.tilt = Some(p.tilt);
-                    s.zoom =
-                        Some(f64::from(p.zoom.min(visca::ZOOM_TELE)) / f64::from(visca::ZOOM_TELE));
-                }),
+                Ok(p) => {
+                    let note = c.note();
+                    head.set(|s| {
+                        s.state = "connected";
+                        s.error = note;
+                        (s.pan, s.tilt, s.zoom) = (p.map(|x| x.0), p.map(|x| x.1), p.map(|x| x.2));
+                    })
+                }
                 Err(e) => done = Err(e),
             }
         }
         if let Err(e) = done {
-            // Refused: said, still connected; silent: connected again.
-            let silent = !matches!(e, visca::Error::Refused(_));
-            head.set(|s| {
-                (s.state, s.error) = (
-                    if silent { "failed" } else { "connected" },
-                    Some(e.to_string()),
-                )
-            });
-            if silent {
+            // A command not taken: said, still connected; else connected again.
+            let lost = !matches!(e, Fail::Command(_));
+            head.set(|s| (s.state, s.error) = (e.state(), Some(e.text())));
+            if lost {
                 client = None;
                 tried = Some(Instant::now());
+                head.set(|s| s.via = None);
             }
             (moving, zooming) = (None, None);
         }
@@ -265,16 +516,14 @@ impl Heads {
     /// Camera `id`'s head on `target`, its thread started (again, when its
     /// settings changed); none while it cannot start.
     fn head(&self, id: &str, target: Target) -> Option<Arc<Head>> {
-        self.head_with(id, target, |t| {
-            visca::Client::connect(&t.0, t.1, t.2).map(|c| Box::new(c) as Box<dyn Drive + Send>)
-        })
+        self.head_with(id, target, connect)
     }
 
     fn head_with(
         &self,
         id: &str,
         target: Target,
-        connect: impl Fn(&Target) -> Result<Box<dyn Drive + Send>, visca::Error> + Send + 'static,
+        connect: impl Fn(&Target) -> Result<Box<dyn Drive + Send>, Fail> + Send + 'static,
     ) -> Option<Arc<Head>> {
         let mut heads = lock(&self.heads);
         if let Some(h) = heads.get(id) {
@@ -321,12 +570,13 @@ pub fn target(c: &InputConfig) -> Option<Target> {
     } else {
         v.address.trim()
     };
-    (v.on && v.model.drivable() && !address.is_empty()).then(|| {
-        (
-            address.to_string(),
-            if v.port == 0 { visca::PORT } else { v.port },
-            v.model,
-        )
+    (v.on && v.model.drivable() && !address.is_empty()).then(|| Target {
+        address: address.to_string(),
+        port: if v.port == 0 { visca::PORT } else { v.port },
+        model: v.model,
+        http: if v.http == 0 { 80 } else { v.http },
+        user: v.user.clone(),
+        password: v.password.clone(),
     })
 }
 
@@ -445,19 +695,37 @@ mod tests {
     struct Fake(Arc<Mutex<Seen>>);
 
     impl Drive for Fake {
-        fn command(&mut self, payload: &[u8]) -> Result<(), visca::Error> {
-            lock(&self.0).sent.push(payload.to_vec());
+        fn pan_tilt(&mut self, pan: f64, tilt: f64) -> Result<(), Fail> {
+            lock(&self.0).sent.push(visca::pan_tilt_drive(pan, tilt));
             Ok(())
         }
-        fn position(&mut self) -> Result<visca::Ptz, visca::Error> {
-            Ok(visca::Ptz {
-                pan: 12.5,
-                tilt: -3.0,
-                zoom: 0x2000,
-            })
+        fn zoom(&mut self, zoom: f64) -> Result<(), Fail> {
+            lock(&self.0).sent.push(visca::zoom_variable(zoom));
+            Ok(())
         }
-        fn model(&self) -> Model {
-            Model::Am7
+        fn home(&mut self) -> Result<(), Fail> {
+            lock(&self.0).sent.push(visca::HOME.to_vec());
+            Ok(())
+        }
+        fn position(&mut self) -> Result<Option<(f64, f64, f64)>, Fail> {
+            Ok(Some((12.5, -3.0, zoom_of(0x2000))))
+        }
+        fn name(&self) -> String {
+            "BRC-AM7".into()
+        }
+        fn via(&self) -> &'static str {
+            "visca"
+        }
+    }
+
+    fn at(address: &str, port: u16, model: Model) -> Target {
+        Target {
+            address: address.into(),
+            port,
+            model,
+            http: 80,
+            user: String::new(),
+            password: String::new(),
         }
     }
 
@@ -474,7 +742,7 @@ mod tests {
     fn the_head_turns_while_held_and_stops_alone() {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let heads = Heads::default();
-        let target: Target = ("10.0.0.1".into(), visca::PORT, Model::Am7);
+        let target = at("10.0.0.1", visca::PORT, Model::Am7);
         let s2 = seen.clone();
         let h = heads
             .head_with("am7", target.clone(), move |_| {
@@ -484,8 +752,14 @@ mod tests {
         wait(|| h.status().state == "connected" && h.status().pan.is_some());
         let st = h.status();
         assert_eq!(
-            (st.model, st.pan, st.tilt, st.zoom),
-            (Some("BRC-AM7"), Some(12.5), Some(-3.0), Some(0.5))
+            (st.model.as_deref(), st.via, st.pan, st.tilt, st.zoom),
+            (
+                Some("BRC-AM7"),
+                Some("visca"),
+                Some(12.5),
+                Some(-3.0),
+                Some(0.5)
+            )
         );
         // Held to the right and up, asked again and again: one command.
         for _ in 0..5 {
@@ -554,14 +828,14 @@ mod tests {
         assert_eq!(target(&cam(serde_json::json!({"on": true}), "")), None);
         assert_eq!(
             target(&cam(serde_json::json!({"on": true}), "10.0.0.9")),
-            Some(("10.0.0.9".into(), visca::PORT, Model::Auto))
+            Some(at("10.0.0.9", visca::PORT, Model::Auto))
         );
         assert_eq!(
             target(&cam(
                 serde_json::json!({"on": true, "address": "10.0.0.1", "port": 1259, "model": "fr7"}),
                 ""
             )),
-            Some(("10.0.0.1".into(), 1259, Model::Fr7))
+            Some(at("10.0.0.1", 1259, Model::Fr7))
         );
         assert_eq!(
             target(&cam(
@@ -577,6 +851,85 @@ mod tests {
             )),
             None
         );
+    }
+
+    /// A real connection: VISCA over IP answered, or the web commands with
+    /// the account; refused, unreachable, silent said as they are.
+    #[test]
+    fn the_connection_is_told_as_it_is() {
+        let free_udp = || {
+            std::net::UdpSocket::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port()
+        };
+        let free_tcp = || {
+            std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port()
+        };
+        let (web, seen) = crate::sonycgi::tests::camera("admin", "secret");
+        let with = |port: u16, http: u16, password: &str| Target {
+            http,
+            user: "admin".into(),
+            password: password.into(),
+            ..at("127.0.0.1", port, Model::Auto)
+        };
+        // VISCA over IP answers: driven by it, the account checked on the web.
+        let head = visca::fake::Fake::start(Model::Am7, 0.0, 0.0, 0.0);
+        let mut c = connect(&with(head.addr.port(), web, "secret")).unwrap();
+        assert_eq!(
+            (c.via(), c.name().as_str(), c.note()),
+            ("visca", "BRC-AM7", None)
+        );
+        c.pan_tilt(1.0, 0.0).unwrap();
+        c.home().unwrap();
+        assert_eq!(
+            head.head().drives,
+            vec![visca::pan_tilt_drive(1.0, 0.0), visca::HOME.to_vec()]
+        );
+        let c = connect(&with(head.addr.port(), web, "wrong")).unwrap();
+        assert_eq!(c.note().as_deref(), Some("HTTP: account refused"));
+        // VISCA silent: the web commands, with the account.
+        head.head().deaf = true;
+        let mut c = connect(&with(head.addr.port(), web, "secret")).unwrap();
+        assert_eq!((c.via(), c.name().as_str()), ("http", "BRC-AM7"));
+        assert_eq!(c.note().as_deref(), Some("VISCA: no VISCA answer"));
+        c.pan_tilt(-0.5, 0.5).unwrap();
+        c.zoom(0.0).unwrap();
+        c.home().unwrap();
+        let p = c.position().unwrap().unwrap();
+        assert!(
+            (p.0 - 10.937).abs() < 1e-3 && (p.1 + 30.0).abs() < 1e-9 && (p.2 - 0.5).abs() < 1e-9,
+            "{p:?}"
+        );
+        let asked = seen.lock().unwrap().clone();
+        assert!(
+            asked.contains(&"/command/ptzf.cgi?Move=up-left,12".to_string()),
+            "{asked:?}"
+        );
+        assert!(asked.contains(&"/command/ptzf.cgi?Move=stop,zoom".to_string()));
+        assert!(asked.contains(&sonycgi::HOME.to_string()));
+        // The account refused; none given.
+        let refused =
+            |e: Result<Box<dyn Drive + Send>, Fail>| e.err().map(|f| (f.state(), f.text()));
+        assert_eq!(
+            refused(connect(&with(head.addr.port(), web, "wrong"))),
+            Some(("refused", "account refused".into()))
+        );
+        assert_eq!(
+            refused(connect(&Target {
+                user: String::new(),
+                ..with(head.addr.port(), web, "")
+            })),
+            Some(("refused", "an account is asked".into()))
+        );
+        // Nothing there.
+        let gone = refused(connect(&with(free_udp(), free_tcp(), "secret"))).unwrap();
+        assert_eq!(gone.0, "unreachable", "{gone:?}");
     }
 
     #[test]

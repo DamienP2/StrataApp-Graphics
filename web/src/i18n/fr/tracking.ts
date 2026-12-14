@@ -94,4 +94,12 @@ export const tracking: Record<string, string> = {
   'Packets lost': 'Paquets perdus',
   'In front of the graphics': 'Devant les graphiques',
   'Painted areas': 'Zones peintes',
+  // The head: how it is reached (VISCA over IP, its web commands).
+  Unreachable: 'Injoignable',
+  'An account is needed': 'Identifiants demandés',
+  'Account refused': 'Identifiants refusés',
+  'No VISCA answer': 'Pas de réponse VISCA',
+  'VISCA port closed': 'Port VISCA fermé',
+  'Connection refused': 'Connexion refusée',
+  'Host not found': 'Adresse introuvable',
 };

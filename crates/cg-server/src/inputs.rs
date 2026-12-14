@@ -115,8 +115,11 @@ pub struct Visca {
     pub address: String,
     pub port: u16,
     pub model: crate::visca::Model,
-    /// The camera's account, for what asks for one (VISCA over IP asks for
-    /// none: kept for the camera's web commands, HTTP/CGI).
+    /// The port of its web commands (HTTP/CGI, `crate::sonycgi`).
+    pub http: u16,
+    /// The camera's account, for its web commands (HTTP/CGI, Digest or
+    /// Basic): its connection checked with it, and its head driven by them
+    /// when VISCA over IP does not answer.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub user: String,
     /// Never sent back to the pages: [`HIDDEN`] when set (`ServerConfig::hide_secrets`).
@@ -135,6 +138,7 @@ impl Default for Visca {
             address: String::new(),
             port: crate::visca::PORT,
             model: crate::visca::Model::Auto,
+            http: 80,
             user: String::new(),
             password: String::new(),
             pan: 45.0,

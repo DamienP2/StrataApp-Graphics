@@ -643,6 +643,22 @@ impl People {
         })
     }
 
+    /// The number of the picture `view` would show of camera `id` now (none:
+    /// no picture); asking keeps its people found.
+    pub fn frame_number(&self, id: &str, inputs: &Inputs, view: View) -> Option<u64> {
+        let cam = lock(&self.cams).get(id)?.clone();
+        let none = lock(&cam.cut).method == Method::None;
+        match view {
+            View::Image | View::Plate => inputs.latest_at(&cam.image).map(|(n, _, _)| n),
+            View::Cut | View::Result if none => inputs.latest_at(&cam.image).map(|(n, _, _)| n),
+            View::People if none => None,
+            _ => {
+                cam.ask();
+                lock(&cam.last).as_ref().map(|s| s.n)
+            }
+        }
+    }
+
     /// Settings tried on a running camera, before they are saved.
     pub fn try_cut(&self, id: &str, cut: Cut) -> bool {
         let Some(cam) = lock(&self.cams).get(id).cloned() else {
@@ -2003,6 +2019,7 @@ pub struct PreviewQuery {
 
 /// A camera's newest picture (`W` × `H`), its number, and the people found
 /// in it: none while the camera cuts nobody out.
+#[derive(Clone)]
 pub struct Still {
     pub n: u64,
     pub picture: Arc<Vec<[f32; 3]>>,
@@ -2037,24 +2054,52 @@ fn keyed(picture: &[[f32; 3]], graphics: &[u8]) -> Option<Pixmap> {
 /// that camera), drawn over the camera's picture: the layers behind the
 /// people cut by those found in that very picture (none yet: over black).
 /// A preview only: nothing is taken on air.
+/// `own`: the stream's renderer (else the one of the page's previews).
 fn keyed_preview(
     s: &crate::state::AppState,
     id: &str,
-    mut project: cg_core::Project,
+    project: cg_core::Project,
     tid: &str,
+    own: Option<&Mutex<cg_render::Renderer>>,
 ) -> Option<(u64, Pixmap)> {
-    let template = project.template(tid).or(project.draft(tid))?.clone();
+    let template = project.template(tid).or(project.draft(tid))?;
+    let mut data = template.default_data();
+    cg_core::datapath::bind_datasets(template, &mut data, &s.data.store());
     // No picture yet: the template alone, over black.
-    let Still { n, picture, found } = s.people.shot(id, &s.inputs).unwrap_or_else(|| Still {
+    let still = s.people.shot(id, &s.inputs).unwrap_or_else(|| Still {
         n: 0,
         picture: Arc::new(vec![[0.0; 3]; W * H]),
         found: None,
     });
+    let sample = s.tracking.newest(id).map(|(_, x)| x);
+    let mut r = own.unwrap_or(&s.renderer).lock().unwrap_or_else(|e| e.into_inner());
+    let pm = keyed_frame(&mut r, project, tid, data, id, &still, sample)?;
+    Some((still.n, pm))
+}
+
+/// Template `tid` of `project` (`data` in it) held on air with camera `id`
+/// over `still`, the camera looking as `sample` says. Its layers behind the
+/// people go behind those found, as on air; a template with none behind
+/// them goes behind them whole (the cut out is what is looked at). Nobody
+/// found (no picture, the camera cutting nobody out): as on air.
+fn keyed_frame(
+    r: &mut cg_render::Renderer,
+    mut project: cg_core::Project,
+    tid: &str,
+    data: BTreeMap<String, String>,
+    id: &str,
+    still: &Still,
+    sample: Option<CameraSample>,
+) -> Option<Pixmap> {
+    let mut template = project.template(tid).or(project.draft(tid))?.clone();
+    if still.found.is_some() && !template.layers.iter().any(|l| l.is_behind()) {
+        for l in template.layers.iter_mut().filter(|l| l.parent.is_none()) {
+            l.behind = true;
+        }
+    }
     project.tracking.on = true;
     project.tracking.camera = Some(id.to_string());
     let frame = template.hold_frame();
-    let mut data = template.default_data();
-    cg_core::datapath::bind_datasets(&template, &mut data, &s.data.store());
     let layer = project
         .zones
         .iter()
@@ -2068,14 +2113,17 @@ fn keyed_preview(
         "phase": "holding",
     }))
     .ok()?;
+    // The template drawn (a draft too) as the one of the project.
+    project.templates.retain(|t| t.id != template.id);
+    project.templates.push(template);
     let mut st = cg_core::ChannelState::default();
     st.layers.insert(layer, item);
-    if let Some((_, sample)) = s.tracking.newest(id) {
+    if let Some(sample) = sample {
         st.cameras.insert(id.to_string(), sample);
     }
-    match found {
+    match &still.found {
         Some(f) => {
-            st.people.insert(id.to_string(), f);
+            st.people.insert(id.to_string(), f.clone());
         }
         // Nobody cut out: as the project says without them.
         None => {
@@ -2086,11 +2134,105 @@ fn keyed_preview(
         width: (W * KEYED) as u32,
         height: (H * KEYED) as u32,
     };
-    let graphics = {
-        let mut r = s.renderer.lock().unwrap_or_else(|e| e.into_inner());
-        r.render_channel(&project, &st, out, "")
+    let graphics = r.render_channel(&project, &st, out, "");
+    keyed(&still.picture, &graphics.data)
+}
+
+/// One picture of the preview of camera `id` (`project`: a template keyed
+/// over it), encoded: its number, its bytes, their type.
+fn preview_frame(
+    s: &crate::state::AppState,
+    id: &str,
+    view: View,
+    project: Option<(cg_core::Project, String)>,
+    own: Option<&Mutex<cg_render::Renderer>>,
+) -> Option<(u64, Vec<u8>, &'static str)> {
+    let (n, pm) = match project {
+        Some((p, tid)) => keyed_preview(s, id, p, &tid, own)?,
+        None => s.people.preview(id, &s.inputs, view)?,
     };
-    Some((n, keyed(&picture, &graphics.data)?))
+    let body = if view == View::People {
+        pm.encode_png().ok().map(|b| (b, "image/png"))
+    } else {
+        cg_render::jpeg(&pm, pm.width(), 78).map(|b| (b, "image/jpeg"))
+    }?;
+    Some((n, body.0, body.1))
+}
+
+/// `GET /api/inputs/<id>/people.mjpeg?view=…[&project=…&template=…]`: the
+/// preview of `people.jpg` as Motion JPEG, each new picture as it comes
+/// (as fast as the camera, or its people found).
+pub async fn preview_stream(
+    State(s): State<Shared>,
+    MaybeUser(me): MaybeUser,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<PreviewQuery>,
+) -> Response {
+    let Some(me) = me else {
+        return (StatusCode::UNAUTHORIZED, "sign in").into_response();
+    };
+    let project = match (&q.project, &q.template) {
+        (Some(pid), Some(tid)) => match crate::api::visible_project(&s, &me, pid).await {
+            Ok(p) => Some(((*p).clone(), tid.clone())),
+            Err(e) => return e.into_response(),
+        },
+        _ => None,
+    };
+    // A template is keyed over the result only; the people alone are a PNG.
+    let view = if project.is_some() { View::Result } else { q.view };
+    if view == View::People {
+        return (StatusCode::BAD_REQUEST, "view=people: people.jpg").into_response();
+    }
+    let mut closing = s.closing.subscribe();
+    // Its own renderer: drawn as fast as the camera without holding the
+    // one of the other previews.
+    let own = project
+        .as_ref()
+        .map(|_| Arc::new(Mutex::new(cg_render::Renderer::new(s.assets_dir()))));
+    let state = (s, id, project, None::<u64>);
+    let stream = futures_util::stream::unfold(state, move |(s, id, project, last)| {
+        let own = own.clone();
+        let stop = *closing.borrow_and_update();
+        async move {
+            if stop {
+                return None;
+            }
+            loop {
+                let n = s.people.frame_number(&id, &s.inputs, view);
+                // A template without a picture yet: drawn once, over black.
+                let n = n.or(project.as_ref().map(|_| 0));
+                if n.is_some() && n != last {
+                    let (st, cam, p, own) = (s.clone(), id.clone(), project.clone(), own.clone());
+                    let got = tokio::task::spawn_blocking(move || preview_frame(&st, &cam, view, p, own.as_deref()))
+                        .await
+                        .ok()
+                        .flatten();
+                    if let Some((n, jpeg, kind)) = got {
+                        let mut part = format!(
+                            "--frame\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n",
+                            jpeg.len()
+                        )
+                        .into_bytes();
+                        part.extend_from_slice(&jpeg);
+                        part.extend_from_slice(b"\r\n");
+                        return Some((
+                            Ok::<_, std::io::Error>(axum::body::Bytes::from(part)),
+                            (s, id, project, Some(n)),
+                        ));
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            }
+        }
+    });
+    (
+        [
+            (header::CONTENT_TYPE, "multipart/x-mixed-replace; boundary=frame"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
 }
 
 /// `GET /api/inputs/<id>/people.jpg?after=<n>`: the tracked camera's newest
@@ -2117,19 +2259,15 @@ pub async fn preview(
     };
     let st = s.clone();
     let shot = tokio::task::spawn_blocking(move || {
-        let (n, pm) = match project {
-            Some((p, tid)) => keyed_preview(&st, &id, p, &tid)?,
-            None => st.people.preview(&id, &st.inputs, q.view)?,
-        };
+        // The picture the page has: not drawn again.
+        if q.after.is_some() && st.people.frame_number(&id, &st.inputs, q.view) == q.after {
+            return q.after.map(|n| (n, None));
+        }
+        let (n, bytes, kind) = preview_frame(&st, &id, q.view, project, None)?;
         if q.after == Some(n) {
             return Some((n, None));
         }
-        let body = if q.view == View::People {
-            pm.encode_png().ok().map(|b| (b, "image/png"))
-        } else {
-            cg_render::jpeg(&pm, pm.width(), 78).map(|b| (b, "image/jpeg"))
-        };
-        Some((n, body))
+        Some((n, Some((bytes, kind))))
     })
     .await
     .ok()
@@ -2377,6 +2515,70 @@ mod tests {
         let row = W * KEYED * 4;
         assert_eq!(&d[row + 16..row + 20], &[51, 102, 153, 255]);
         assert!(keyed(&picture, &graphics[..8]).is_none());
+    }
+
+    /// A project with template `tag` of these layers.
+    fn tagged(layers: serde_json::Value) -> cg_core::Project {
+        let t: cg_core::Template = serde_json::from_value(serde_json::json!({
+            "id": "tag", "name": "Tag", "duration": 10.0, "zone": "", "fields": [],
+            "markers": [], "layers": layers
+        }))
+        .unwrap();
+        let mut p = cg_core::sample::demo_project();
+        p.templates.push(t);
+        p
+    }
+
+    /// The colour at `(x, y)` of the preview (`KEYED` times `W` × `H`).
+    fn at(pm: &Pixmap, x: usize, y: usize) -> [u8; 3] {
+        let i = (y * pm.width() as usize + x) * 4;
+        let d = pm.data();
+        [d[i], d[i + 1], d[i + 2]]
+    }
+
+    #[test]
+    fn the_people_pass_in_front_of_the_graphic_keyed() {
+        let dir = std::env::temp_dir().join(format!("keyed-{}", std::process::id()));
+        let mut r = cg_render::Renderer::new(&dir);
+        // Someone on the left half of the picture.
+        let mut mask = vec![0u8; W * H];
+        for row in mask.chunks_mut(W) {
+            row[..W / 2].fill(255);
+        }
+        let still = Still {
+            n: 7,
+            picture: Arc::new(vec![[0.5, 0.5, 0.5]; W * H]),
+            found: Some(Arc::new(Found {
+                width: W as u32,
+                height: H as u32,
+                data: mask,
+            })),
+        };
+        let red = serde_json::json!({"id": "back", "name": "Back", "type": "rect",
+            "props": {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0, "fill": [1.0, 0.0, 0.0, 1.0]}});
+        let near = |c: [u8; 3], want: [u8; 3]| c.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 12);
+        let (w, h) = (W * KEYED, H * KEYED);
+        // None of its layers behind the people: all of it goes behind them.
+        let p = tagged(serde_json::json!([red.clone()]));
+        let pm = keyed_frame(&mut r, p, "tag", BTreeMap::new(), "cam", &still, None).unwrap();
+        assert!(near(at(&pm, w / 4, h / 2), [128, 128, 128]), "{:?}", at(&pm, w / 4, h / 2));
+        assert!(near(at(&pm, w * 3 / 4, h / 2), [255, 0, 0]), "{:?}", at(&pm, w * 3 / 4, h / 2));
+        // Nobody found: drawn as it is, not hidden.
+        let none = Still { found: None, ..still.clone() };
+        let p = tagged(serde_json::json!([red.clone()]));
+        let pm = keyed_frame(&mut r, p, "tag", BTreeMap::new(), "cam", &none, None).unwrap();
+        assert!(near(at(&pm, w / 4, h / 2), [255, 0, 0]), "{:?}", at(&pm, w / 4, h / 2));
+        // One behind them, one in front: as on air.
+        let mut back = red;
+        back["behind"] = serde_json::json!(true);
+        let front = serde_json::json!({"id": "front", "name": "Front", "type": "rect",
+            "props": {"x": 0.0, "y": 0.0, "width": 480.0, "height": 1080.0, "fill": [0.0, 1.0, 0.0, 1.0]}});
+        let p = tagged(serde_json::json!([back, front]));
+        let pm = keyed_frame(&mut r, p, "tag", BTreeMap::new(), "cam", &still, None).unwrap();
+        assert!(near(at(&pm, w / 16, h / 2), [0, 255, 0]), "{:?}", at(&pm, w / 16, h / 2));
+        assert!(near(at(&pm, w * 3 / 8, h / 2), [128, 128, 128]), "{:?}", at(&pm, w * 3 / 8, h / 2));
+        assert!(near(at(&pm, w * 3 / 4, h / 2), [255, 0, 0]), "{:?}", at(&pm, w * 3 / 4, h / 2));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn stroke(points: &[[f32; 2]], size: f32) -> Stroke {

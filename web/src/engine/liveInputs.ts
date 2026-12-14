@@ -174,39 +174,48 @@ const find = (hay: Uint8Array, needle: Uint8Array, from = 0) => {
   return -1;
 };
 
+/**
+ * Reads a Motion JPEG stream (multipart, `--frame` parts with their
+ * Content-Length) until it ends or `signal` aborts: each picture to `got`.
+ */
+export async function readMjpeg(url: string, signal: AbortSignal, got: (b: Blob) => void): Promise<void> {
+  const sep = enc.encode('\r\n\r\n');
+  const r = await fetch(url, { credentials: 'same-origin', signal, cache: 'no-store' });
+  if (!r.ok || !r.body) throw new Error(String(r.status));
+  const reader = r.body.getReader();
+  let buf = new Uint8Array(0);
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    const next = new Uint8Array(buf.length + value.length);
+    next.set(buf);
+    next.set(value, buf.length);
+    buf = next;
+    // --frame\r\nContent-Type: image/jpeg\r\nContent-Length: N\r\n\r\n<N bytes>\r\n
+    for (;;) {
+      const h = find(buf, sep);
+      if (h < 0) break;
+      const head = new TextDecoder().decode(buf.subarray(0, h));
+      const m = head.match(/Content-Length:\s*(\d+)/i);
+      if (!m) {
+        buf = buf.subarray(h + 4);
+        continue;
+      }
+      const n = +m[1];
+      if (buf.length < h + 4 + n) break;
+      const type = head.match(/Content-Type:\s*([^\r\n]+)/i)?.[1] ?? 'image/jpeg';
+      const jpeg = buf.slice(h + 4, h + 4 + n);
+      buf = buf.subarray(h + 4 + n);
+      got(new Blob([jpeg], { type }));
+    }
+  }
+}
+
 /** Reads the multipart stream: each JPEG becomes the feed's picture. */
 async function run(id: string, feed: Feed) {
-  const sep = enc.encode('\r\n\r\n');
   while (!feed.abort.signal.aborted) {
     try {
-      const r = await fetch(`/api/inputs/${encodeURIComponent(id)}/live.mjpeg?w=1280`, { credentials: 'same-origin', signal: feed.abort.signal });
-      if (!r.ok || !r.body) throw new Error(String(r.status));
-      const reader = r.body.getReader();
-      let buf = new Uint8Array(0);
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        const next = new Uint8Array(buf.length + value.length);
-        next.set(buf);
-        next.set(value, buf.length);
-        buf = next;
-        // --frame\r\nContent-Type: image/jpeg\r\nContent-Length: N\r\n\r\n<N bytes>\r\n
-        for (;;) {
-          const h = find(buf, sep);
-          if (h < 0) break;
-          const head = new TextDecoder().decode(buf.subarray(0, h));
-          const m = head.match(/Content-Length:\s*(\d+)/i);
-          if (!m) {
-            buf = buf.subarray(h + 4);
-            continue;
-          }
-          const n = +m[1];
-          if (buf.length < h + 4 + n) break;
-          const jpeg = buf.slice(h + 4, h + 4 + n);
-          buf = buf.subarray(h + 4 + n);
-          show(feed, new Blob([jpeg], { type: 'image/jpeg' }));
-        }
-      }
+      await readMjpeg(`/api/inputs/${encodeURIComponent(id)}/live.mjpeg?w=1280`, feed.abort.signal, (b) => show(feed, b));
     } catch {
       if (feed.abort.signal.aborted) return;
     }

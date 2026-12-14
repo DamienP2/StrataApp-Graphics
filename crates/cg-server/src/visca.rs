@@ -1,6 +1,8 @@
 //! VISCA over IP: the Sony heads driven (BRC-AM7, ILME-FR7), for the sweep
 //! of the empty set (`crate::sweep`) and by hand (`crate::ptz`). VISCA over
-//! IP asks for no account.
+//! IP asks for no account (it is switched on in the camera's web page);
+//! by hand, a head that does not answer it is driven by its web commands
+//! with its account (`crate::sonycgi`).
 //!
 //! UDP, port 52381. A message is an 8-byte header, then the VISCA packet
 //! (1 to 16 bytes): the payload type (0x0100 command, 0x0110 inquiry,
@@ -234,6 +236,8 @@ pub enum Error {
     Unknown(u16),
     /// Not a head driven over VISCA (its type).
     NotDriven,
+    /// The machine says nothing listens on that port (VISCA over IP off).
+    Closed,
     Io(String),
 }
 
@@ -244,6 +248,7 @@ impl std::fmt::Display for Error {
             Self::Refused(e) => write!(f, "refused (error {e:02X})"),
             Self::Unknown(m) => write!(f, "unknown model {m:04X}"),
             Self::NotDriven => write!(f, "not driven over VISCA"),
+            Self::Closed => write!(f, "VISCA port closed"),
             Self::Io(e) => write!(f, "{e}"),
         }
     }
@@ -264,12 +269,20 @@ pub struct Client {
     pending: Vec<u32>,
     /// A command refused meanwhile.
     refused: Option<u8>,
+    /// The machine said nothing listens on the port (ICMP).
+    closed: bool,
 }
 
 impl Client {
     /// Talks to the head at `addr` (the sequence numbers reset), and finds
     /// its model (`model`: as set, or as it says) and its speed step.
     pub fn connect(addr: &str, port: u16, model: Model) -> Result<Self, Error> {
+        Self::open(addr, port, model, true)
+    }
+
+    /// As [`Client::connect`]; `strict` false: a head of another model
+    /// code taken too (its positions read as a BRC-AM7's).
+    pub fn open(addr: &str, port: u16, model: Model, strict: bool) -> Result<Self, Error> {
         if !model.drivable() {
             return Err(Error::NotDriven);
         }
@@ -289,12 +302,17 @@ impl Client {
             speed: 0x10,
             pending: Vec::new(),
             refused: None,
+            closed: false,
         };
         c.reset()?;
         let v = c.inquire(&[0x81, 0x09, 0x00, 0x02, 0xFF])?;
         let code = v.get(2..4).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
         if c.model == Model::Auto {
-            c.model = Model::of_code(code).ok_or(Error::Unknown(code))?;
+            match Model::of_code(code) {
+                Some(m) => c.model = m,
+                None if strict => return Err(Error::Unknown(code)),
+                None => {}
+            }
         }
         // About 10°/s: 10 of 24 in Normal steps, 18 of the finer Extended ones.
         c.speed = match c.inquire(&[0x81, 0x09, 0x06, 0x45, 0xFF]) {
@@ -308,14 +326,34 @@ impl Client {
         self.sock
             .send(&encode(kind, seq, payload))
             .map(|_| ())
-            .map_err(|e| Error::Io(e.to_string()))
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::ConnectionRefused => Error::Closed,
+                _ => Error::Io(e.to_string()),
+            })
+    }
+
+    /// Why nothing came: nothing listens, or no answer.
+    fn silent(&self) -> Error {
+        if self.closed {
+            Error::Closed
+        } else {
+            Error::Silent
+        }
     }
 
     /// The next message (none after a short while); the completions of
     /// earlier commands taken on the way.
     fn recv(&mut self) -> Option<Message> {
         let mut b = [0u8; 64];
-        let n = self.sock.recv(&mut b).ok()?;
+        let n = match self.sock.recv(&mut b) {
+            Ok(n) => n,
+            Err(e) => {
+                if e.kind() == std::io::ErrorKind::ConnectionRefused {
+                    self.closed = true;
+                }
+                return None;
+            }
+        };
         let m = decode(&b[..n])?;
         if m.kind == REPLY && self.pending.contains(&m.seq) {
             match reply(&m.payload) {
@@ -344,7 +382,7 @@ impl Client {
                 }
             }
         }
-        Err(Error::Silent)
+        Err(self.silent())
     }
 
     fn next_seq(&mut self) -> u32 {
@@ -371,7 +409,7 @@ impl Client {
                 }
             }
         }
-        Err(Error::Silent)
+        Err(self.silent())
     }
 
     /// A command sent and taken (its completion comes later: a refusal
@@ -401,7 +439,7 @@ impl Client {
                 }
             }
         }
-        Err(Error::Silent)
+        Err(self.silent())
     }
 
     /// Where it looks now (a command refused meanwhile: that error).
@@ -501,6 +539,8 @@ pub mod fake {
         /// Moves received.
         pub moves: Vec<(f64, f64)>,
         pub zooms: Vec<u16>,
+        /// Drives at a speed, zooms at a speed, home: as received.
+        pub drives: Vec<Vec<u8>>,
     }
 
     pub struct Fake {
@@ -537,6 +577,7 @@ pub mod fake {
                 deaf: false,
                 moves: Vec::new(),
                 zooms: Vec::new(),
+                drives: Vec::new(),
             }));
             let stop = Arc::new(AtomicBool::new(false));
             let (h, s) = (head.clone(), stop.clone());
@@ -639,6 +680,11 @@ pub mod fake {
                         h.zooms.push(z as u16);
                         h.zoom_target = Some((f64::from(z), m.seq));
                         answer(&[0x90, 0x42, 0xFF]);
+                    }
+                    [0x81, 0x01, 0x06, 0x01, ..] | [0x81, 0x01, 0x04, 0x07, ..] | [0x81, 0x01, 0x06, 0x04, 0xFF] => {
+                        h.drives.push(p.to_vec());
+                        answer(&[0x90, 0x41, 0xFF]);
+                        answer(&[0x90, 0x51, 0xFF]);
                     }
                     _ => answer(&[0x90, 0x60, 0x02, 0xFF]),
                 },

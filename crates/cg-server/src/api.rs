@@ -48,6 +48,7 @@ pub fn router() -> Router<Shared> {
         )
         .route("/api/inputs/{id}/live.mjpeg", get(crate::inputs::mjpeg))
         .route("/api/inputs/{id}/people.jpg", get(crate::people::preview))
+        .route("/api/inputs/{id}/people.mjpeg", get(crate::people::preview_stream))
         .route("/api/inputs/{id}/cut", put(crate::people::try_cut))
         .route(
             "/api/inputs/{id}/plate",

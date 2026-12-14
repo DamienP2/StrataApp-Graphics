@@ -112,7 +112,9 @@ export interface ViscaCfg {
   port: number;
   /** The camera's type: a Sony head (driven), or not driven (on a head or a crane, fixed). */
   model: 'auto' | 'am7' | 'fr7' | 'other' | 'fixed';
-  /** The camera's account (VISCA over IP asks for none; its web commands do). */
+  /** The port of its web commands (HTTP/CGI). */
+  http?: number;
+  /** The camera's account, for its web commands (HTTP/CGI): checked, and used to drive it when VISCA over IP does not answer. */
   user?: string;
   /** Never read back: SECRET when set; sent back as it is, kept. */
   password?: string;
@@ -129,8 +131,12 @@ export const SECRET = '••••';
 
 /** `GET /api/inputs/<id>/head`: the head driven by hand (crates/cg-server/src/ptz.rs). */
 export interface HeadState {
-  state: 'off' | 'connecting' | 'connected' | 'failed';
+  /** As measured by the server: refused (the account), unreachable (nothing there, or nothing listening), silent (no answer). */
+  state: 'off' | 'connecting' | 'connected' | 'refused' | 'unreachable' | 'silent';
+  /** The last error, short (connected: what does not work, e.g. the other way). */
   error?: string;
+  /** How it is driven: VISCA over IP, or its web commands (HTTP/CGI, with its account). */
+  via?: 'visca' | 'http';
   model?: string;
   pan?: number;
   tilt?: number;

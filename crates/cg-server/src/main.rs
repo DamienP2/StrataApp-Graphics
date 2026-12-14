@@ -41,6 +41,7 @@ mod rt;
 mod schedule;
 mod sim;
 mod social;
+mod sonycgi;
 mod sound;
 mod space;
 mod state;

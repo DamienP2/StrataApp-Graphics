@@ -309,7 +309,7 @@ Quand aucun projet n'est chargé, la chaîne envoie une **mire** (ou du transpar
 
 ### 9.2 Entrées
 
-Les **entrées** alimentent le widget *Vidéo* : une source du Core (SDI, ST 2110, NDI, flux réseau, mire…), lue en MXL et mise à la taille de la chaîne. Les caméras suivies se règlent dans la page **Caméras** de Graphics (administrateurs) : l'image (une source du Core, aussi choisie dans le Core, *Réglages › Graphics › Flux*, `/strata/inputs`), le type de caméra et le pilotage VISCA (joystick, zoom, position de repos), le tracking (OpenTrackIO ou FreeD, retour en direct) et le **masque** : la découpe des personnes (aucune, auto, IA, plateau) est un réglage de la caméra, pour tous les projets qui la suivent. Dans le Designer, *Tous les modèles › Tracking* garde la caméra suivie et ce que font les calques derrière les personnes sans découpe.
+Les **entrées** alimentent le widget *Vidéo* : une source du Core (SDI, ST 2110, NDI, flux réseau, mire…), lue en MXL et mise à la taille de la chaîne. Les caméras suivies se règlent dans la page **Caméras** de Graphics (administrateurs) : l'image (une source du Core, aussi choisie dans le Core, *Réglages › Graphics › Flux*, `/strata/inputs`), le type de caméra et le pilotage de la tourelle (joystick, zoom, position de repos ; VISCA over IP, sinon les commandes web Sony avec les identifiants de la caméra, état de la connexion mesuré), le tracking (OpenTrackIO ou FreeD, retour en direct) et le **masque** : la découpe des personnes (aucune, auto, IA, plateau) est un réglage de la caméra, pour tous les projets qui la suivent. Dans le Designer, *Tous les modèles › Tracking* garde la caméra suivie et ce que font les calques derrière les personnes sans découpe.
 
 ---
 
