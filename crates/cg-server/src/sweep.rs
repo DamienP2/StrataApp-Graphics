@@ -121,9 +121,9 @@ impl Fail {
 impl From<visca::Error> for Fail {
     fn from(e: visca::Error) -> Self {
         match e {
-            visca::Error::Refused(_) => Self::Refused,
+            visca::Error::Refused(_) | visca::Error::Control(_) => Self::Refused,
             visca::Error::Unknown(_) => Self::Unknown,
-            visca::Error::Silent | visca::Error::Closed | visca::Error::Io(_) => Self::Silent,
+            visca::Error::Silent | visca::Error::Io(_) => Self::Silent,
             visca::Error::NotDriven => Self::Off,
         }
     }

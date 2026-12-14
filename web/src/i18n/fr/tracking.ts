@@ -99,7 +99,8 @@ export const tracking: Record<string, string> = {
   'An account is needed': 'Identifiants demandés',
   'Account refused': 'Identifiants refusés',
   'No VISCA answer': 'Pas de réponse VISCA',
-  'VISCA port closed': 'Port VISCA fermé',
+  'Inquiries not answered': 'interrogations sans réponse',
+  'taken, sent from': 'occupé, envoi depuis le port',
   'Connection refused': 'Connexion refusée',
   'Host not found': 'Adresse introuvable',
 };

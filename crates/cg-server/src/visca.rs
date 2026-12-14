@@ -31,11 +31,20 @@
 //! - CAM_VersionInq `81 09 00 02 FF` → `90 50 GG GG HH HH JJ JJ KK FF`
 //!   (HHHH, the model: 051F BRC-AM7, 051E ILME-FR7).
 //!
+//! The heads are talked to from one socket, bound to port 52381 too: the
+//! FR7 answers to that port of the sender whatever port it was sent from,
+//! and from a port of its own; others answer from 52381 to the port it was
+//! sent from. Either way the replies are handed to each head by the address
+//! of the camera ([`Hub`]). Port 52381 taken here: another port, said.
+//!
 //! Positions are 20-bit two's complement numbers. The BRC-AM7 counts
 //! thousandths of a degree (2AB98 = 175°, F8AD0 = −30°); the FR7 counts
 //! 235.9 a degree (09CA7 = 170°, 0B3B0 = 195°, FE45B = −30°).
 
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -236,8 +245,9 @@ pub enum Error {
     Unknown(u16),
     /// Not a head driven over VISCA (its type).
     NotDriven,
-    /// The machine says nothing listens on that port (VISCA over IP off).
-    Closed,
+    /// The message refused by the camera's VISCA over IP (`0F 01`: its
+    /// sequence number, again after a RESET; `0F 02`: its length).
+    Control(u8),
     Io(String),
 }
 
@@ -248,7 +258,9 @@ impl std::fmt::Display for Error {
             Self::Refused(e) => write!(f, "refused (error {e:02X})"),
             Self::Unknown(m) => write!(f, "unknown model {m:04X}"),
             Self::NotDriven => write!(f, "not driven over VISCA"),
-            Self::Closed => write!(f, "VISCA port closed"),
+            Self::Control(1) => write!(f, "sequence number refused"),
+            Self::Control(2) => write!(f, "message length refused"),
+            Self::Control(e) => write!(f, "message refused (0F {e:02X})"),
             Self::Io(e) => write!(f, "{e}"),
         }
     }
@@ -257,20 +269,140 @@ impl std::fmt::Display for Error {
 /// How long an answer is waited for, and how often a message is sent again.
 const WAIT: Duration = Duration::from_millis(250);
 const TRIES: usize = 3;
+/// CAM_VersionInq.
+const VERSION: [u8; 5] = [0x81, 0x09, 0x00, 0x02, 0xFF];
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Where the replies of a head go: the camera's address.
+struct Mailbox {
+    id: u64,
+    to: SocketAddr,
+    tx: Sender<Message>,
+}
+
+/// The socket the heads are talked to from, shared: the replies handed to
+/// each head by the camera's address (its port when several heads share an
+/// address, any port else).
+pub struct Hub {
+    sock: UdpSocket,
+    port: u16,
+    /// The port asked was taken: why.
+    taken: Option<String>,
+    boxes: Mutex<Vec<Mailbox>>,
+    next: AtomicU64,
+}
+
+impl Hub {
+    /// Bound to `port` of this machine (0: any), else to any port (said
+    /// by [`Hub::note`]); its replies read by a thread while it lasts.
+    pub fn open(port: u16, v6: bool) -> Result<Arc<Self>, Error> {
+        let any = if v6 { IpAddr::V6(Ipv6Addr::UNSPECIFIED) } else { IpAddr::V4(Ipv4Addr::UNSPECIFIED) };
+        let io = |e: std::io::Error| Error::Io(e.to_string());
+        let (sock, taken) = match UdpSocket::bind((any, port)) {
+            Ok(s) => (s, None),
+            Err(e) if port != 0 => (UdpSocket::bind((any, 0)).map_err(io)?, Some(e.to_string())),
+            Err(e) => return Err(io(e)),
+        };
+        let bound = sock.local_addr().map_err(io)?.port();
+        let taken = taken.map(|e| {
+            tracing::warn!("VISCA: port {port} taken ({e}), sending from port {bound}");
+            format!("port {port} taken, sent from {bound}")
+        });
+        sock.set_read_timeout(Some(Duration::from_millis(200))).map_err(io)?;
+        let read = sock.try_clone().map_err(io)?;
+        let hub = Arc::new(Self {
+            sock,
+            port: bound,
+            taken,
+            boxes: Mutex::new(Vec::new()),
+            next: AtomicU64::new(0),
+        });
+        let weak = Arc::downgrade(&hub);
+        std::thread::Builder::new()
+            .name("visca".into())
+            .spawn(move || Self::read(read, weak))
+            .map_err(io)?;
+        Ok(hub)
+    }
+
+    /// The port its messages are sent from.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The port asked was taken (sent from another one).
+    pub fn note(&self) -> Option<&str> {
+        self.taken.as_deref()
+    }
+
+    fn read(sock: UdpSocket, hub: Weak<Self>) {
+        let mut b = [0u8; 64];
+        loop {
+            let got = sock.recv_from(&mut b);
+            let Some(hub) = hub.upgrade() else { return };
+            let Ok((n, from)) = got else { continue };
+            let Some(m) = decode(&b[..n]) else { continue };
+            let boxes = lock(&hub.boxes);
+            // The head at that port; else at that address, whatever its port.
+            let exact = boxes.iter().any(|x| x.to == from);
+            for x in boxes.iter().filter(|x| if exact { x.to == from } else { x.to.ip() == from.ip() }) {
+                let _ = x.tx.send(m.clone());
+            }
+        }
+    }
+
+    fn join(&self, to: SocketAddr) -> (u64, Receiver<Message>) {
+        let (tx, rx) = mpsc::channel();
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        lock(&self.boxes).push(Mailbox { id, to, tx });
+        (id, rx)
+    }
+
+    fn leave(&self, id: u64) {
+        lock(&self.boxes).retain(|x| x.id != id);
+    }
+}
+
+/// The hub of this machine, on port 52381 (one for IPv4, one for IPv6).
+pub fn hub(v6: bool) -> Result<Arc<Hub>, Error> {
+    static HUBS: Mutex<[Option<Arc<Hub>>; 2]> = Mutex::new([None, None]);
+    let mut hubs = lock(&HUBS);
+    let slot = &mut hubs[usize::from(v6)];
+    if let Some(h) = slot {
+        return Ok(h.clone());
+    }
+    let h = Hub::open(PORT, v6)?;
+    tracing::info!(port = h.port(), "VISCA over IP: heads talked to");
+    *slot = Some(h.clone());
+    Ok(h)
+}
 
 /// A head driven over VISCA over IP.
 pub struct Client {
-    sock: UdpSocket,
+    hub: Arc<Hub>,
+    to: SocketAddr,
+    id: u64,
+    rx: Receiver<Message>,
     seq: u32,
     pub model: Model,
     /// Its speed for the moves (01 to 18).
     pub speed: u8,
+    /// Its inquiries go unanswered (its commands taken): where it looks is
+    /// not known.
+    pub mute: bool,
     /// Commands sent, not done yet (their sequence numbers).
     pending: Vec<u32>,
     /// A command refused meanwhile.
     refused: Option<u8>,
-    /// The machine said nothing listens on the port (ICMP).
-    closed: bool,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.hub.leave(self.id);
+    }
 }
 
 impl Client {
@@ -281,31 +413,50 @@ impl Client {
     }
 
     /// As [`Client::connect`]; `strict` false: a head of another model
-    /// code taken too (its positions read as a BRC-AM7's).
+    /// code taken too (its positions read as a BRC-AM7's), and one whose
+    /// inquiries go unanswered ([`Client::mute`]).
     pub fn open(addr: &str, port: u16, model: Model, strict: bool) -> Result<Self, Error> {
-        if !model.drivable() {
-            return Err(Error::NotDriven);
-        }
-        let to: SocketAddr = (addr, port)
+        let to = Self::address(addr, port)?;
+        Self::open_on(&hub(to.is_ipv6())?, addr, port, model, strict)
+    }
+
+    fn address(addr: &str, port: u16) -> Result<SocketAddr, Error> {
+        (addr, port)
             .to_socket_addrs()
             .map_err(|e| Error::Io(e.to_string()))?
             .next()
-            .ok_or_else(|| Error::Io(format!("{addr}: no address")))?;
-        let sock = UdpSocket::bind(if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).map_err(|e| Error::Io(e.to_string()))?;
-        sock.connect(to).map_err(|e| Error::Io(e.to_string()))?;
-        sock.set_read_timeout(Some(Duration::from_millis(50)))
-            .map_err(|e| Error::Io(e.to_string()))?;
+            .ok_or_else(|| Error::Io(format!("{addr}: no address")))
+    }
+
+    /// As [`Client::open`], from `hub`.
+    pub fn open_on(hub: &Arc<Hub>, addr: &str, port: u16, model: Model, strict: bool) -> Result<Self, Error> {
+        if !model.drivable() {
+            return Err(Error::NotDriven);
+        }
+        let to = Self::address(addr, port)?;
+        let (id, rx) = hub.join(to);
         let mut c = Self {
-            sock,
+            hub: hub.clone(),
+            to,
+            id,
+            rx,
             seq: 0,
             model,
             speed: 0x10,
+            mute: false,
             pending: Vec::new(),
             refused: None,
-            closed: false,
         };
         c.reset()?;
-        let v = c.inquire(&[0x81, 0x09, 0x00, 0x02, 0xFF])?;
+        let v = match c.inquire(&VERSION) {
+            Ok(v) => v,
+            // Answers RESET, not the inquiries: driven blind.
+            Err(Error::Silent) if !strict => {
+                c.mute = true;
+                return Ok(c);
+            }
+            Err(e) => return Err(e),
+        };
         let code = v.get(2..4).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
         if c.model == Model::Auto {
             match Model::of_code(code) {
@@ -322,39 +473,28 @@ impl Client {
         Ok(c)
     }
 
-    fn send(&self, kind: u16, seq: u32, payload: &[u8]) -> Result<(), Error> {
-        self.sock
-            .send(&encode(kind, seq, payload))
-            .map(|_| ())
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::ConnectionRefused => Error::Closed,
-                _ => Error::Io(e.to_string()),
-            })
+    /// What is not as it should be (the port it is sent from).
+    pub fn note(&self) -> Option<&str> {
+        self.hub.note()
     }
 
-    /// Why nothing came: nothing listens, or no answer.
-    fn silent(&self) -> Error {
-        if self.closed {
-            Error::Closed
-        } else {
-            Error::Silent
-        }
+    /// Answers (RESET answered): still there.
+    pub fn ping(&mut self) -> Result<(), Error> {
+        self.reset()
+    }
+
+    fn send(&self, kind: u16, seq: u32, payload: &[u8]) -> Result<(), Error> {
+        self.hub
+            .sock
+            .send_to(&encode(kind, seq, payload), self.to)
+            .map(|_| ())
+            .map_err(|e| Error::Io(e.to_string()))
     }
 
     /// The next message (none after a short while); the completions of
     /// earlier commands taken on the way.
     fn recv(&mut self) -> Option<Message> {
-        let mut b = [0u8; 64];
-        let n = match self.sock.recv(&mut b) {
-            Ok(n) => n,
-            Err(e) => {
-                if e.kind() == std::io::ErrorKind::ConnectionRefused {
-                    self.closed = true;
-                }
-                return None;
-            }
-        };
-        let m = decode(&b[..n])?;
+        let m = self.rx.recv_timeout(Duration::from_millis(50)).ok()?;
         if m.kind == REPLY && self.pending.contains(&m.seq) {
             match reply(&m.payload) {
                 Some(Reply::Done(..)) => self.pending.retain(|s| *s != m.seq),
@@ -368,21 +508,25 @@ impl Client {
         Some(m)
     }
 
-    /// Sets the sequence numbers back to 0.
+    /// Sets the sequence numbers back: RESET (`01`, sequence number 0)
+    /// answered, the next message is numbered 1 (the FR7 refuses 0 then).
     fn reset(&mut self) -> Result<(), Error> {
+        // What came before (for another head at that address too): left.
+        while self.rx.try_recv().is_ok() {}
+        self.pending.clear();
         for _ in 0..TRIES {
             self.send(CONTROL, 0, &[0x01])?;
             let until = Instant::now() + WAIT;
             while Instant::now() < until {
                 if let Some(m) = self.recv() {
                     if m.kind == CONTROL_REPLY && m.payload == [0x01] {
-                        self.seq = 0;
+                        self.seq = 1;
                         return Ok(());
                     }
                 }
             }
         }
-        Err(self.silent())
+        Err(Error::Silent)
     }
 
     fn next_seq(&mut self) -> u32 {
@@ -391,55 +535,72 @@ impl Client {
         s
     }
 
-    /// An inquiry's answer (what follows `90 50`).
-    pub fn inquire(&mut self, payload: &[u8]) -> Result<Vec<u8>, Error> {
-        let seq = self.next_seq();
-        for _ in 0..TRIES {
-            self.send(INQUIRY, seq, payload)?;
+    /// A message sent until answered as `done` says (`Some`: the result),
+    /// each time with the next sequence number (one seen already is refused
+    /// by the FR7), the answer to any of them taken. Its sequence number
+    /// refused (`0F 01`: the camera counts otherwise, e.g. another
+    /// controller drives it too): RESET, sent again.
+    fn exchange<T>(
+        &mut self,
+        kind: u16,
+        payload: &[u8],
+        done: impl Fn(&mut Self, u32, &Message) -> Option<Result<T, Error>>,
+    ) -> Result<T, Error> {
+        let mut sent: Vec<u32> = Vec::new();
+        let mut synced = false;
+        let mut tries = 0;
+        'send: while tries < TRIES {
+            tries += 1;
+            let seq = self.next_seq();
+            sent.push(seq);
+            self.send(kind, seq, payload)?;
             let until = Instant::now() + WAIT;
             while Instant::now() < until {
                 let Some(m) = self.recv() else { continue };
-                if m.seq != seq {
+                if !sent.contains(&m.seq) {
                     continue;
                 }
-                match (m.kind, reply(&m.payload)) {
-                    (REPLY, Some(Reply::Done(_, data))) => return Ok(data),
-                    (REPLY, Some(Reply::Error(_, e))) => return Err(Error::Refused(e)),
-                    _ => {}
+                if m.kind == CONTROL && m.payload.len() == 2 && m.payload[0] == 0x0F {
+                    if m.payload[1] == 0x01 && !synced {
+                        synced = true;
+                        self.reset()?;
+                        sent.clear();
+                        tries = 0;
+                        continue 'send;
+                    }
+                    return Err(Error::Control(m.payload[1]));
+                }
+                if let Some(r) = done(self, m.seq, &m) {
+                    return r;
                 }
             }
         }
-        Err(self.silent())
+        Err(Error::Silent)
+    }
+
+    /// An inquiry's answer (what follows `90 50`).
+    pub fn inquire(&mut self, payload: &[u8]) -> Result<Vec<u8>, Error> {
+        self.exchange(INQUIRY, payload, |_, _, m| match (m.kind, reply(&m.payload)) {
+            (REPLY, Some(Reply::Done(_, data))) => Some(Ok(data)),
+            (REPLY, Some(Reply::Error(_, e))) => Some(Err(Error::Refused(e))),
+            _ => None,
+        })
     }
 
     /// A command sent and taken (its completion comes later: a refusal
     /// then is told by the next `position`).
     pub fn command(&mut self, payload: &[u8]) -> Result<(), Error> {
         self.refused = None;
-        let seq = self.next_seq();
-        for _ in 0..TRIES {
-            self.send(COMMAND, seq, payload)?;
-            let until = Instant::now() + WAIT;
-            while Instant::now() < until {
-                let Some(m) = self.recv() else { continue };
-                if m.seq != seq {
-                    continue;
-                }
-                match (m.kind, reply(&m.payload)) {
-                    (REPLY, Some(Reply::Ack(_))) => {
-                        self.pending.push(seq);
-                        return Ok(());
-                    }
-                    // Done before its ACK came (or that was lost).
-                    (REPLY, Some(Reply::Done(..))) => return Ok(()),
-                    (REPLY, Some(Reply::Error(_, e))) => return Err(Error::Refused(e)),
-                    // Sent again after its ACK was lost: it was taken.
-                    (CONTROL, _) if m.payload == [0x0F, 0x01] => return Ok(()),
-                    _ => {}
-                }
+        self.exchange(COMMAND, payload, |c, seq, m| match (m.kind, reply(&m.payload)) {
+            (REPLY, Some(Reply::Ack(_))) => {
+                c.pending.push(seq);
+                Some(Ok(()))
             }
-        }
-        Err(self.silent())
+            // Done before its ACK came (or that was lost).
+            (REPLY, Some(Reply::Done(..))) => Some(Ok(())),
+            (REPLY, Some(Reply::Error(_, e))) => Some(Err(Error::Refused(e))),
+            _ => None,
+        })
     }
 
     /// Where it looks now (a command refused meanwhile: that error).
@@ -536,6 +697,19 @@ pub mod fake {
         pub refuse: bool,
         /// Answers nothing.
         pub deaf: bool,
+        /// Answers RESET and the commands, not the inquiries.
+        pub mute_inquiries: bool,
+        /// Answers from another port, to this port of the sender (as the
+        /// FR7 does); none: from its port, to the sender's.
+        pub answer_to: Option<u16>,
+        /// The last sequence number taken (0 after RESET): one not above
+        /// refused (`0F 01`), as the FR7 does; none: all taken.
+        pub last_seq: Option<u32>,
+        pub strict_seq: bool,
+        /// Refuses every message for its length (`0F 02`).
+        pub length_error: bool,
+        /// RESETs received.
+        pub resets: usize,
         /// Moves received.
         pub moves: Vec<(f64, f64)>,
         pub zooms: Vec<u16>,
@@ -545,6 +719,8 @@ pub mod fake {
 
     pub struct Fake {
         pub addr: SocketAddr,
+        /// Where it answers from, answering to `answer_to`.
+        pub out: SocketAddr,
         pub head: Arc<Mutex<Head>>,
         stop: Arc<AtomicBool>,
     }
@@ -561,9 +737,16 @@ pub mod fake {
 
     impl Fake {
         pub fn start(model: Model, pan: f64, tilt: f64, zoom: f64) -> Self {
-            let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+            Self::start_on("127.0.0.1", model, pan, tilt, zoom)
+        }
+
+        /// At `ip` (one of 127.0.0.0/8: told apart from the others there).
+        pub fn start_on(ip: &str, model: Model, pan: f64, tilt: f64, zoom: f64) -> Self {
+            let sock = UdpSocket::bind((ip, 0)).unwrap();
             sock.set_read_timeout(Some(Duration::from_millis(5))).unwrap();
             let addr = sock.local_addr().unwrap();
+            let out_sock = UdpSocket::bind((ip, 0)).unwrap();
+            let out = out_sock.local_addr().unwrap();
             let head = Arc::new(Mutex::new(Head {
                 model,
                 pan,
@@ -575,14 +758,20 @@ pub mod fake {
                 zoom_target: None,
                 refuse: false,
                 deaf: false,
+                mute_inquiries: false,
+                answer_to: None,
+                last_seq: None,
+                strict_seq: false,
+                length_error: false,
+                resets: 0,
                 moves: Vec::new(),
                 zooms: Vec::new(),
                 drives: Vec::new(),
             }));
             let stop = Arc::new(AtomicBool::new(false));
             let (h, s) = (head.clone(), stop.clone());
-            std::thread::spawn(move || serve(sock, h, s));
-            Self { addr, head, stop }
+            std::thread::spawn(move || serve(sock, out_sock, h, s));
+            Self { addr, out, head, stop }
         }
 
         pub fn head(&self) -> std::sync::MutexGuard<'_, Head> {
@@ -598,8 +787,8 @@ pub mod fake {
         }
     }
 
-    fn serve(sock: UdpSocket, head: Arc<Mutex<Head>>, stop: Arc<AtomicBool>) {
-        let mut peer: Option<SocketAddr> = None;
+    fn serve(sock: UdpSocket, out: UdpSocket, head: Arc<Mutex<Head>>, stop: Arc<AtomicBool>) {
+        let mut peer: Option<(SocketAddr, bool)> = None;
         let mut last = Instant::now();
         let mut b = [0u8; 64];
         while !stop.load(Ordering::Relaxed) {
@@ -626,9 +815,9 @@ pub mod fake {
                     done.push(seq);
                 }
             }
-            if let Some(to) = peer {
+            if let Some((to, other)) = peer {
                 for seq in done {
-                    let _ = sock.send_to(&encode(REPLY, seq, &[0x90, 0x51, 0xFF]), to);
+                    let _ = if other { &out } else { &sock }.send_to(&encode(REPLY, seq, &[0x90, 0x51, 0xFF]), to);
                 }
             }
             let Some((n, from)) = got else { continue };
@@ -636,15 +825,38 @@ pub mod fake {
                 continue;
             }
             let Some(m) = decode(&b[..n]) else { continue };
-            peer = Some(from);
+            let (tx, to) = match h.answer_to {
+                Some(port) => (&out, SocketAddr::new(from.ip(), port)),
+                None => (&sock, from),
+            };
+            peer = Some((to, h.answer_to.is_some()));
             let p = m.payload.as_slice();
             let answer = |r: &[u8]| {
-                let _ = sock.send_to(&encode(REPLY, m.seq, r), from);
+                let _ = tx.send_to(&encode(REPLY, m.seq, r), to);
             };
+            let control = |r: &[u8]| {
+                let _ = tx.send_to(&encode(CONTROL, m.seq, r), to);
+            };
+            if m.kind == INQUIRY || m.kind == COMMAND {
+                if h.length_error {
+                    control(&[0x0F, 0x02]);
+                    continue;
+                }
+                if h.strict_seq {
+                    if h.last_seq.is_some_and(|l| m.seq <= l) {
+                        control(&[0x0F, 0x01]);
+                        continue;
+                    }
+                    h.last_seq = Some(m.seq);
+                }
+            }
             match m.kind {
                 CONTROL if p == [0x01] => {
-                    let _ = sock.send_to(&encode(CONTROL_REPLY, m.seq, &[0x01]), from);
+                    h.resets += 1;
+                    h.last_seq = Some(0);
+                    let _ = tx.send_to(&encode(CONTROL_REPLY, m.seq, &[0x01]), to);
                 }
+                INQUIRY if h.mute_inquiries => {}
                 INQUIRY => match p {
                     [0x81, 0x09, 0x00, 0x02, 0xFF] => {
                         let code: u16 = if h.model == Model::Fr7 { 0x051E } else { 0x051F };
@@ -802,6 +1014,106 @@ mod tests {
         // Silent.
         f.head().deaf = true;
         assert_eq!(c.position(), Err(Error::Silent));
+    }
+
+    /// Answers as the FR7: from a port of its own, to port `hub.port()`.
+    fn fr7_like(ip: &str, hub: &Hub) -> fake::Fake {
+        let f = fake::Fake::start_on(ip, Model::Fr7, 0.0, 0.0, 0.0);
+        f.head().answer_to = Some(hub.port());
+        f.head().strict_seq = true;
+        f
+    }
+
+    fn settled(c: &mut Client, pan: f64) -> Ptz {
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            let p = c.position().unwrap();
+            if (p.pan - pan).abs() < 0.01 {
+                return p;
+            }
+            assert!(Instant::now() < until, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn heads_answering_from_another_port_are_heard_with_the_others() {
+        let hub = Hub::open(0, false).unwrap();
+        assert_eq!(hub.note(), None);
+        // As the FR7, two of them; and one answering from its port, to the sender's.
+        let a = fr7_like("127.0.0.2", &hub);
+        let b = fr7_like("127.0.0.3", &hub);
+        let old = fake::Fake::start(Model::Am7, 0.0, 0.0, 0.0);
+        assert_ne!(a.out.port(), a.addr.port());
+        let mut ca = Client::open_on(&hub, "127.0.0.2", a.addr.port(), Model::Auto, true).unwrap();
+        let mut cb = Client::open_on(&hub, "127.0.0.3", b.addr.port(), Model::Auto, true).unwrap();
+        let mut co = Client::open_on(&hub, "127.0.0.1", old.addr.port(), Model::Auto, true).unwrap();
+        assert_eq!((ca.model, cb.model, co.model), (Model::Fr7, Model::Fr7, Model::Am7));
+        assert!(!ca.mute && !cb.mute && !co.mute);
+        ca.go(-20.0, 5.0).unwrap();
+        cb.go(30.0, -5.0).unwrap();
+        co.go(45.0, 10.0).unwrap();
+        assert!((settled(&mut ca, -20.0).tilt - 5.0).abs() < 0.01);
+        assert!((settled(&mut cb, 30.0).tilt + 5.0).abs() < 0.01);
+        assert!((settled(&mut co, 45.0).tilt - 10.0).abs() < 0.01);
+        assert_eq!((a.head().moves.len(), b.head().moves.len(), old.head().moves.len()), (1, 1, 1));
+        // Gone: its replies no longer kept.
+        drop(cb);
+        assert_eq!(lock(&hub.boxes).len(), 2);
+    }
+
+    #[test]
+    fn the_sequence_numbers_follow_the_camera() {
+        let hub = Hub::open(0, false).unwrap();
+        let f = fr7_like("127.0.0.4", &hub);
+        // After RESET, 1 first: no sequence error.
+        let mut c = Client::open_on(&hub, "127.0.0.4", f.addr.port(), Model::Auto, true).unwrap();
+        assert_eq!((c.model, f.head().resets), (Model::Fr7, 1));
+        // Numbered 0 after RESET, as before: refused, RESET, sent again.
+        c.seq = 0;
+        c.position().unwrap();
+        assert_eq!(f.head().resets, 2);
+        // Another controller drove it meanwhile (its count ahead): RESET, sent again.
+        f.head().last_seq = Some(5000);
+        c.go(12.0, 0.0).unwrap();
+        assert_eq!(f.head().resets, 3);
+        assert_eq!(f.head().moves.len(), 1);
+        settled(&mut c, 12.0);
+        // Refused again after RESET: said.
+        f.head().strict_seq = false;
+        f.head().length_error = true;
+        assert_eq!(c.position(), Err(Error::Control(2)));
+        assert_eq!(Error::Control(1).to_string(), "sequence number refused");
+    }
+
+    #[test]
+    fn a_head_whose_inquiries_go_unanswered_is_driven_blind() {
+        let hub = Hub::open(0, false).unwrap();
+        let f = fr7_like("127.0.0.5", &hub);
+        f.head().mute_inquiries = true;
+        let mut c = Client::open_on(&hub, "127.0.0.5", f.addr.port(), Model::Auto, false).unwrap();
+        assert!(c.mute);
+        assert_eq!(c.model, Model::Auto);
+        c.command(&pan_tilt_drive(1.0, 0.0)).unwrap();
+        c.command(&HOME).unwrap();
+        assert_eq!(f.head().drives, vec![pan_tilt_drive(1.0, 0.0), HOME.to_vec()]);
+        c.ping().unwrap();
+        // Where it looks is asked for by the sweep: not driven.
+        assert!(matches!(Client::open_on(&hub, "127.0.0.5", f.addr.port(), Model::Auto, true), Err(Error::Silent)));
+        f.head().deaf = true;
+        assert_eq!(c.ping(), Err(Error::Silent));
+    }
+
+    #[test]
+    fn the_port_taken_another_is_used_and_said() {
+        let held = UdpSocket::bind("0.0.0.0:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        let hub = Hub::open(port, false).unwrap();
+        assert_ne!(hub.port(), port);
+        assert_eq!(hub.note(), Some(format!("port {port} taken, sent from {}", hub.port()).as_str()));
+        // Answered from its port, to the sender's: driven all the same.
+        let f = fake::Fake::start(Model::Am7, 0.0, 0.0, 0.0);
+        let c = Client::open_on(&hub, "127.0.0.1", f.addr.port(), Model::Auto, true).unwrap();
+        assert_eq!(c.note(), hub.note());
     }
 
     #[test]

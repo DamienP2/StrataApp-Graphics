@@ -152,9 +152,11 @@ impl From<visca::Error> for Fail {
     fn from(e: visca::Error) -> Self {
         match e {
             visca::Error::Silent => Self::Silent("no VISCA answer".into()),
-            visca::Error::Closed => Self::Unreachable(e.to_string()),
             visca::Error::Io(x) => Self::Unreachable(x),
-            visca::Error::Refused(_) | visca::Error::Unknown(_) | visca::Error::NotDriven => {
+            visca::Error::Refused(_)
+            | visca::Error::Unknown(_)
+            | visca::Error::NotDriven
+            | visca::Error::Control(_) => {
                 Self::Command(format!("VISCA: {e}"))
             }
         }
@@ -234,7 +236,13 @@ fn zoom_of(z: u16) -> f64 {
 struct ViscaHead {
     c: visca::Client,
     note: Option<String>,
+    /// Its inquiries go unanswered: where it looks not read, RESET asked
+    /// now and then to know it is there.
+    pinged: Instant,
 }
+
+/// A blind head asked if it is there this often.
+const PING: Duration = Duration::from_secs(3);
 
 impl Drive for ViscaHead {
     fn pan_tilt(&mut self, pan: f64, tilt: f64) -> Result<(), Fail> {
@@ -247,6 +255,13 @@ impl Drive for ViscaHead {
         Ok(self.c.command(&visca::HOME)?)
     }
     fn position(&mut self) -> Result<Option<(f64, f64, f64)>, Fail> {
+        if self.c.mute {
+            if self.pinged.elapsed() >= PING {
+                self.pinged = Instant::now();
+                self.c.ping()?;
+            }
+            return Ok(None);
+        }
         let p = self.c.position()?;
         Ok(Some((p.pan, p.tilt, zoom_of(p.zoom))))
     }
@@ -257,7 +272,11 @@ impl Drive for ViscaHead {
         "visca"
     }
     fn note(&self) -> Option<String> {
-        self.note.clone()
+        let visca = [self.c.note(), self.c.mute.then_some("inquiries not answered")];
+        let visca: Vec<&str> = visca.into_iter().flatten().collect();
+        let visca = (!visca.is_empty()).then(|| format!("VISCA: {}", visca.join(", ")));
+        let all: Vec<String> = [visca, self.note.clone()].into_iter().flatten().collect();
+        (!all.is_empty()).then(|| all.join(" · "))
     }
 }
 
@@ -370,7 +389,11 @@ pub fn connect(t: &Target) -> Result<Box<dyn Drive + Send>, Fail> {
             } else {
                 None
             };
-            Ok(Box::new(ViscaHead { c, note }))
+            Ok(Box::new(ViscaHead {
+                c,
+                note,
+                pinged: Instant::now(),
+            }))
         }
         Err(ve) => {
             let visca = Fail::from(ve);
@@ -881,9 +904,14 @@ mod tests {
         // VISCA over IP answers: driven by it, the account checked on the web.
         let head = visca::fake::Fake::start(Model::Am7, 0.0, 0.0, 0.0);
         let mut c = connect(&with(head.addr.port(), web, "secret")).unwrap();
+        // The port 52381 of this machine may be taken (by another run).
+        let port = visca::hub(false)
+            .unwrap()
+            .note()
+            .map(|n| format!("VISCA: {n}"));
         assert_eq!(
             (c.via(), c.name().as_str(), c.note()),
-            ("visca", "BRC-AM7", None)
+            ("visca", "BRC-AM7", port.clone())
         );
         c.pan_tilt(1.0, 0.0).unwrap();
         c.home().unwrap();
@@ -892,7 +920,9 @@ mod tests {
             vec![visca::pan_tilt_drive(1.0, 0.0), visca::HOME.to_vec()]
         );
         let c = connect(&with(head.addr.port(), web, "wrong")).unwrap();
-        assert_eq!(c.note().as_deref(), Some("HTTP: account refused"));
+        let refused = [port, Some("HTTP: account refused".into())];
+        let refused: Vec<String> = refused.into_iter().flatten().collect();
+        assert_eq!(c.note(), Some(refused.join(" · ")));
         // VISCA silent: the web commands, with the account.
         head.head().deaf = true;
         let mut c = connect(&with(head.addr.port(), web, "secret")).unwrap();
@@ -930,6 +960,36 @@ mod tests {
         // Nothing there.
         let gone = refused(connect(&with(free_udp(), free_tcp(), "secret"))).unwrap();
         assert_eq!(gone.0, "unreachable", "{gone:?}");
+    }
+
+    /// The FR7: answers from a port of its own, to port 52381 (the port of
+    /// the shared socket); refuses sequence number 0 after RESET.
+    #[test]
+    fn a_head_answering_as_the_fr7_is_driven() {
+        let hub = visca::hub(false).unwrap();
+        let fr7 = |ip: &str| {
+            let f = visca::fake::Fake::start_on(ip, Model::Fr7, 10.0, 0.0, 0.0);
+            f.head().answer_to = Some(hub.port());
+            f.head().strict_seq = true;
+            f
+        };
+        let f = fr7("127.0.0.6");
+        let mut c = connect(&at("127.0.0.6", f.addr.port(), Model::Auto)).unwrap();
+        assert_eq!((c.via(), c.name().as_str()), ("visca", "ILME-FR7"));
+        assert_eq!(c.note().as_deref(), hub.note().map(|n| format!("VISCA: {n}")).as_deref());
+        let p = c.position().unwrap().unwrap();
+        assert!((p.0 - 10.0).abs() < 0.01, "{p:?}");
+        c.pan_tilt(-1.0, 0.0).unwrap();
+        assert_eq!(f.head().drives, vec![visca::pan_tilt_drive(-1.0, 0.0)]);
+        // Its inquiries unanswered: driven, where it looks not read.
+        let f = fr7("127.0.0.7");
+        f.head().mute_inquiries = true;
+        let mut c = connect(&at("127.0.0.7", f.addr.port(), Model::Auto)).unwrap();
+        assert_eq!(c.via(), "visca");
+        assert!(c.note().unwrap().contains("inquiries not answered"), "{:?}", c.note());
+        assert_eq!(c.position().unwrap(), None);
+        c.zoom(0.5).unwrap();
+        assert_eq!(f.head().drives, vec![visca::zoom_variable(0.5)]);
     }
 
     #[test]
