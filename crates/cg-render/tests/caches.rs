@@ -487,3 +487,51 @@ fn a_masked_template_is_cut_where_the_people_are() {
     off.layers.values_mut().for_each(|it| it.off.no_mask = true);
     assert_eq!(alpha(&off, OUT.width - 40), 255, "mask cut: in front");
 }
+
+/// A roll set to whole pixels a frame (`Roll::snap`), on a channel: its
+/// rows move by the same whole number of pixels each frame, and every
+/// frame is the one before moved by that much, pixel for pixel (as sharp
+/// on every frame). As typed (2.4 px a frame), no two frames are.
+#[test]
+fn a_snapped_roll_moves_by_whole_pixels() {
+    const FULL: OutputFormat = OutputFormat { width: 1920, height: 1080 };
+    let frames = |snap: bool| -> Vec<cg_render::Frame> {
+        let mut p = sample::demo_project();
+        let fps = p.frame_rate.as_f64();
+        let t = p.templates.iter_mut().find(|t| t.id == "ticker").unwrap();
+        let roll = t.layers.iter_mut().find_map(|l| l.roll.as_mut()).unwrap();
+        // 2.4 px a frame at 50 frames a second.
+        roll.speed = 2.4 * fps;
+        roll.snap = snap;
+        let p = Arc::new(p);
+        let mut st = ChannelState::default();
+        take(&mut st, &p, "ticker", 5);
+        // Its rows well into the box.
+        for _ in 0..700 {
+            st.tick(1.0);
+        }
+        let mut r = Renderer::new(assets());
+        r.set_rate(fps, false);
+        (0..8)
+            .map(|i| {
+                st.tick(1.0);
+                r.render_channel_at(&p, &st, FULL, "UTC", 1_800_000_000_000.0 + f64::from(i) * 20.0)
+            })
+            .collect()
+    };
+    // The ticker's band, away from its ends: `b` is `a` moved left by `k` px.
+    let moved_by = |a: &cg_render::Frame, b: &cg_render::Frame, k: usize| {
+        (966..1050usize).all(|y| {
+            let row = |f: &cg_render::Frame, x0: usize| f.data[(y * 1920 + x0) * 4..(y * 1920 + x0 + 600) * 4].to_vec();
+            row(a, 700 + k) == row(b, 700)
+        })
+    };
+    let snapped = frames(true);
+    assert!(snapped.windows(2).all(|w| w[0].data != w[1].data), "it moves");
+    for (i, w) in snapped.windows(2).enumerate() {
+        assert!(!moved_by(&w[0], &w[1], 0), "frame {i}: rows are in the band, and move");
+        assert!(moved_by(&w[0], &w[1], 2), "frame {i}: not the frame before moved by 2 px");
+    }
+    let typed = frames(false);
+    assert!(typed.windows(2).all(|w| (0..6).all(|k| !moved_by(&w[0], &w[1], k))));
+}

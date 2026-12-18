@@ -597,7 +597,7 @@ pub fn ticker() -> Template {
             "id": "tk-crawl", "name": "Crawl", "type": "group", "clip": true,
             "props": { "x": 240.0, "y": 990.0, "width": 1680.0, "height": 60.0 },
             "list": { "key": "items", "layout": "row", "gap": 24.0 },
-            "roll": { "mode": "continuous", "dir": "left", "by": "speed", "speed": 180.0 }
+            "roll": { "mode": "continuous", "dir": "left", "by": "speed", "speed": 180.0, "snap": true }
         },
         {
             "id": "tk-crawl-sep", "name": "Separator", "type": "text", "parent": "tk-crawl",
@@ -664,7 +664,7 @@ pub fn credits() -> Template {
             "id": "cr-roll", "name": "Roll", "type": "group", "clip": true,
             "props": { "x": 460.0, "y": 0.0, "width": 1000.0, "height": 1080.0 },
             "list": { "key": "credits", "layout": "column", "gap": 8.0 },
-            "roll": { "mode": "continuous", "dir": "up", "by": "speed", "speed": 70.0 }
+            "roll": { "mode": "continuous", "dir": "up", "by": "speed", "speed": 70.0, "snap": true }
         },
         {
             "id": "cr-line", "name": "Line", "type": "text", "parent": "cr-roll",

@@ -838,7 +838,10 @@ fn build_picture(
     // The layers kept drawn: what one render thread drew the others lay,
     // and so does a take of what was drawn ahead of it (`crate::warm`).
     let sprites = cg_render::SharedSprites::new();
-    crate::warm::register(&cfg.id, id, sprites.clone(), OutputFormat { width, height });
+    // The channel's rate (fields a second, interlaced): the rolls set to
+    // whole pixels a frame follow it.
+    let rate = (cfg.frame_rate.as_f64(), cfg.interlaced);
+    crate::warm::register(&cfg.id, id, sprites.clone(), OutputFormat { width, height }, rate);
     let watches: Vec<Arc<crate::rt::Watch>> = (0..ahead).map(|_| Default::default()).collect();
     let renders = (0..ahead)
         .map(|k| {
@@ -857,6 +860,7 @@ fn build_picture(
                     move || {
                         let mut r = Renderer::new(assets);
                         r.share_sprites(&sprites);
+                        r.set_rate(rate.0, rate.1);
                         r.set_live(live);
                         // Its render threads share what widgets remember.
                         r.set_scope(scope);

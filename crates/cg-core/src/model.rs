@@ -797,6 +797,12 @@ pub struct Roll {
     /// Faded over that many px at both ends of the box.
     #[serde(default)]
     pub fade: f64,
+    /// Continuous: its speed set to a whole number of pixels a frame of
+    /// the channel it is on ([`crate::lists::snapped_speed`]): the rows
+    /// then go by as sharp on every frame. On for the rolls made since;
+    /// those made before keep their speed as typed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snap: bool,
 }
 
 fn default_list_roll_speed() -> f64 {
@@ -959,6 +965,10 @@ pub struct Motion {
     /// Crawl: one pass, then it stays.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub once: bool,
+    /// Crawl: its speed is set to whole pixels a frame where it is shown
+    /// (`Roll::snap`; the renderer of a channel does it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snap: bool,
 }
 
 impl Motion {
@@ -974,6 +984,7 @@ impl Motion {
             lead: 0.0,
             steps: 0,
             pause: 0.0,
+            snap: false,
             once: false,
         }
     }

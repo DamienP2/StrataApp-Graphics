@@ -38,6 +38,8 @@ const MAX_IN: usize = 1500;
 struct Target {
     sprites: SharedSprites,
     out: OutputFormat,
+    /// Its pictures a second, and whether it is interlaced.
+    rate: (f64, bool),
 }
 
 enum Job {
@@ -74,8 +76,8 @@ fn warm() -> &'static Warm {
 }
 
 /// A picture of `channel` renders with `sprites` from now on.
-pub fn register(channel: &str, picture: &str, sprites: SharedSprites, out: OutputFormat) {
-    lock(&warm().targets).insert((channel.into(), picture.into()), Target { sprites, out });
+pub fn register(channel: &str, picture: &str, sprites: SharedSprites, out: OutputFormat, rate: (f64, bool)) {
+    lock(&warm().targets).insert((channel.into(), picture.into()), Target { sprites, out, rate });
 }
 
 /// A picture of `channel` is closed.
@@ -250,17 +252,18 @@ fn now_ms() -> f64 {
 
 /// Draws `state` for each picture of `channel`, into their sprites.
 fn draw(r: &mut Renderer, channel: &str, project: &Project, state: ChannelState, step: f64, whole: bool) {
-    let targets: Vec<(SharedSprites, OutputFormat)> = lock(&warm().targets)
+    let targets: Vec<(SharedSprites, OutputFormat, (f64, bool))> = lock(&warm().targets)
         .iter()
         .filter(|((c, _), _)| c == channel)
-        .map(|(_, t)| (t.sprites.clone(), t.out))
+        .map(|(_, t)| (t.sprites.clone(), t.out, t.rate))
         .collect();
     if targets.is_empty() {
         return;
     }
     let moments = moments(state, step, whole);
-    for (sprites, out) in targets {
+    for (sprites, out, rate) in targets {
         r.share_sprites(&sprites);
+        r.set_rate(rate.0, rate.1);
         for st in &moments {
             // As the render threads draw it (their time zone: none).
             let _ = r.render_channel_at(project, st, out, "", now_ms());
@@ -376,7 +379,7 @@ mod tests {
         let sprites = SharedSprites::new();
         // Its own channel name: the tests share the thread.
         let channel = format!("warm-test-{id}");
-        register(&channel, "main", sprites.clone(), OutputFormat { width: 320, height: 180 });
+        register(&channel, "main", sprites.clone(), OutputFormat { width: 320, height: 180 }, (50.0, false));
         let wait = |until: &dyn Fn() -> bool| {
             let t = std::time::Instant::now();
             while !until() && t.elapsed() < std::time::Duration::from_secs(60) {

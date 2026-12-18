@@ -3,6 +3,7 @@ import { movesAt, movingLayers, oldData, shownData, ValueMotionContext } from '.
 import { formatFor, inFormat } from '../engine/formats';
 import { LiveTime, useTicker } from '../engine/LiveTime';
 import { Scene } from '../engine/Scene';
+import { setShownRate } from '../engine/lists';
 import { layerAgeFrames } from '../engine/widgets';
 import { onAirKey, onAirWatched, presence } from '../engine/logic';
 import { holdFrame, motionLook } from '../engine/evaluate';
@@ -17,7 +18,8 @@ import { maskedBy, placeStyle, usePlace } from '../engine/tracking';
  * picture: the project format closest to that shape (16:9, 9:16…) is used
  * and letterboxed, like the Rust renderer does for SDI / ST 2110.
  */
-export const Program = memo(function Program({ project, live, width, height, maxFps, bus = 0 }: { project: Project; live: Live | undefined; width: number; height: number; /** A monitor: at most this many frames a second (the HTML5 output: every frame). */ maxFps?: number; /** The output shown (0: the antenne). */ bus?: number }) {
+export const Program = memo(function Program({ project, live, width, height, maxFps, bus = 0, rate }: { project: Project; live: Live | undefined; width: number; height: number; /** A monitor: at most this many frames a second (the HTML5 output: every frame). */ maxFps?: number; /** The output shown (0: the antenne). */ bus?: number; /** Its channel's pictures a second (fields, interlaced): the rolls set to whole pixels a frame go at the speed they have on its other outputs. */ rate?: { fps: number; interlaced?: boolean } }) {
+  setShownRate(rate?.fps, !!rate?.interlaced);
   const format = formatFor(project, width, height);
   // Templates laid out in that format, computed once per project change.
   const templates = useMemo(() => new Map<string, Template>(project.templates.map((t) => [t.id, inFormat(t, format.id)])), [project, format.id]);

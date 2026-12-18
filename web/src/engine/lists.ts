@@ -8,6 +8,32 @@ import { COLOR_PROPS, PROPS, type Data, type InList, type Layer, type ListRepeat
 /** The id suffix of a scrolling folder's moving group (`G~roll`). */
 export const ROLL = '~roll';
 
+/**
+ * `speed` (px/s) set to a whole number of pixels a frame where it is shown: `rate` frames a second
+ * (fields, interlaced), a pixel of the project being `scale` pixels there. The nearest such speed, one
+ * pixel a frame at least; `even`: a whole even number (lines going up on an interlaced picture).
+ * Mirror of cg-core `lists::snapped_speed`.
+ */
+export function snappedSpeed(speed: number, rate: number, scale = 1, even = false): number {
+  if (!(speed > 0 && rate > 0 && scale > 0)) return speed;
+  const perFrame = (speed * scale) / rate;
+  const whole = even ? Math.max(2, Math.round(perFrame / 2) * 2) : Math.max(1, Math.round(perFrame));
+  return (whole * rate) / scale;
+}
+
+/** Where the scenes are shown: the pictures a second of its channel (fields, interlaced). Unknown: speeds as typed. */
+let shown: { rate: number; interlaced: boolean } | undefined;
+
+/** The scenes drawn from now on are those of a channel of `rate` pictures a second (none: speeds as typed). */
+export function setShownRate(rate?: number, interlaced = false) {
+  shown = rate && rate > 0 ? { rate, interlaced } : undefined;
+}
+
+/** The speed a roll goes at where it is shown (`Roll.snap`: whole pixels a frame). */
+export function rollSpeed(roll: { snap?: boolean; dir?: string }, speed: number, at = shown): number {
+  return roll.snap && at ? snappedSpeed(speed, at.rate, 1, at.interlaced && roll.dir === 'up') : speed;
+}
+
 /** Most times a continuous roll's rows are laid (cg-core: MAX_REPEATS). */
 const MAX_REPEATS = 1000;
 
@@ -224,8 +250,8 @@ function expand(g: Layer, model: Layer[], rows: Row[], measure: Measure): Expand
       kept.forEach((k, i) => copies.push(...k.map((x) => put(x, `#${i}`, offsets[i]))));
       const duration = roll.duration ?? 30;
       if (n && total > 0 && duration > 0) {
-        const speed = (boxLen + total) / duration;
-        motion = { kind: 'crawl', axis, distance: total, lead: boxLen, period: total / speed, from: 0, once: true };
+        const speed = rollSpeed(roll, (boxLen + total) / duration);
+        motion = { kind: 'crawl', axis, distance: total, lead: boxLen, period: total / speed, from: 0, once: true, ...(roll.snap ? { snap: true } : {}) };
       }
     } else {
       // On and on at `speed`: laid again every `L` until the box is covered.
@@ -234,7 +260,7 @@ function expand(g: Layer, model: Layer[], rows: Row[], measure: Measure): Expand
       const runs = n > 0 && L > 0 && speed > 0;
       const times = runs ? Math.min(MAX_REPEATS, Math.max(0, Math.ceil(boxLen / L)) + 1) : 1;
       for (let r = 0; r < times; r++) kept.forEach((k, i) => copies.push(...k.map((x) => put(x, r ? `#${i}@${r}` : `#${i}`, offsets[i], along(r * L)))));
-      if (runs) motion = { kind: 'crawl', axis, distance: L, lead: boxLen, period: L / speed, from: 0, once: false };
+      if (runs) motion = { kind: 'crawl', axis, distance: L, lead: boxLen, period: L / rollSpeed(roll, speed), from: 0, once: false, ...(roll.snap ? { snap: true } : {}) };
     }
   }
   // In the folder, at its top left (children are in their parent's space), as big.

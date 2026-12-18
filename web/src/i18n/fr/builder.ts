@@ -107,6 +107,7 @@ export const builder: Record<string, string> = {
   Continuous: 'Continu',
   'Set by': 'Réglé par',
   'Faded edges': 'Fondu aux bords',
+  'Snapped speed': 'Vitesse calée',
   'is': 'est',
   'is not': 'n’est pas',
   'In the list': 'Dans la liste',

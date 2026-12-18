@@ -374,6 +374,9 @@ export function Operator({ channelId }: { channelId: string | null }) {
   const original = useRef<{ id: string; data: Record<string, string> } | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const channelInfo = channels.find((c) => c.id === channelId);
+  // Its pictures a second (fields, interlaced); the monitors follow: every frame of the display for 50 a second and more.
+  const channelRate = channelInfo ? { fps: channelInfo.frameRate.num / (channelInfo.frameRate.den || 1), interlaced: channelInfo.interlaced } : undefined;
+  const monitorFps = channelRate && channelRate.fps > MONITOR_FPS ? undefined : MONITOR_FPS;
   const sceneRef = useRef<HTMLDivElement>(null);
   // Zones held by other operators: their graphics are locked here.
   const zoneLocks = useZoneLocks(simulation ? null : channelId, project);
@@ -1001,8 +1004,8 @@ export function Operator({ channelId }: { channelId: string | null }) {
                       <Screen width={p.width} height={p.height}>
                         {airShown && airCam.camera && !p.bus && <MonitorPicture id={airCam.camera} w={p.width} h={p.height} />}
                         <div ref={p.bus ? undefined : sceneRef} className="opc-scene">
-                          {/* A monitor: 30 frames a second are enough (the HTML5 output runs at the display rate). */}
-                          <Program project={project} live={liveState} width={p.width} height={p.height} maxFps={MONITOR_FPS} bus={p.bus ?? 0} />
+                          {/* A monitor: at the display's rate for a channel of 50 frames a second and more, 30 a second else. */}
+                          <Program project={project} live={liveState} width={p.width} height={p.height} maxFps={monitorFps} bus={p.bus ?? 0} rate={channelRate} />
                         </div>
                         {airShown && airCam.camera && airCam.mask && !p.bus && <MonitorPeople id={airCam.camera} w={p.width} h={p.height} scene={sceneRef} />}
                       </Screen>
@@ -1098,7 +1101,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
   );
 }
 
-/** The Operator's monitors and countdowns redraw at most this many times a second. */
+/** The Operator's countdowns redraw at most this many times a second; its monitors too on a channel of 30 frames a second or fewer. */
 const MONITOR_FPS = 30;
 
 /** An auto next on its way: the graphic on air, the one it takes, and when (client clock, ms). */

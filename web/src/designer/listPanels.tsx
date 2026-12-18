@@ -7,10 +7,13 @@ import { t } from '../i18n';
 import { Dropdown } from '../ui/Dropdown';
 import { ColorField, NumberField, Segmented, TextInput } from '../ui/fields';
 import { findLayer, useDesigner } from './designerStore';
+import { rollSpeed } from '../engine/lists';
+import { useApp } from '../store';
 import { Group, RepeatSettings } from './Inspector';
 import { allRows } from './rowsVar';
 
-const ROLL: Roll = { mode: 'continuous', dir: 'left', by: 'speed', speed: 120, duration: 30, pause: 4, fade: 0 };
+// A new roll: its speed set to whole pixels a frame.
+const ROLL: Roll = { mode: 'continuous', dir: 'left', by: 'speed', speed: 120, duration: 30, pause: 4, fade: 0, snap: true };
 
 function useEdit(layer: Layer) {
   const update = useDesigner((s) => s.update);
@@ -95,7 +98,17 @@ export function RepeatGroup({ layer }: { layer: Layer }) {
 export function RollGroup({ layer }: { layer: Layer }) {
   const edit = useEdit(layer);
   const r = layer.roll;
-  const set = (patch: Partial<Roll>, key?: string) => edit((l) => void (l.roll = { ...ROLL, ...l.roll, ...patch }), key);
+  // (A roll made before the snapped speed keeps its speed as typed.)
+  const set = (patch: Partial<Roll>, key?: string) => edit((l) => void (l.roll = { ...ROLL, snap: undefined, ...l.roll, ...patch }), key);
+  // Where it is shown: the channel its project is on, else at the project's rate.
+  const at = useApp((s) => {
+    const ch = s.channels.find((c) => c.projectId && c.projectId === s.projectId);
+    const rate = ch?.frameRate ?? s.projects.find((p) => p.id === s.projectId)?.frameRate;
+    return rate ? `${rate.num}/${rate.den}/${ch?.interlaced ? 'i' : 'p'}` : '';
+  });
+  const [num, den, scan] = at.split('/');
+  const shown = at ? { rate: Number(num) / (Number(den) || 1), interlaced: scan === 'i' } : undefined;
+  const real = r && r.snap && r.mode === 'continuous' && r.by === 'speed' ? rollSpeed(r, r.speed, shown) : undefined;
   return (
     <Group id="b-roll" title={t('Scrolling')} defaultOpen>
       <div className="pp-general">
@@ -112,7 +125,7 @@ export function RollGroup({ layer }: { layer: Layer }) {
               edit((l) => {
                 if (v === 'none') delete l.roll;
                 else {
-                  l.roll = { ...ROLL, ...l.roll, mode: v as Roll['mode'] };
+                  l.roll = l.roll ? { ...ROLL, snap: undefined, ...l.roll, mode: v as Roll['mode'] } : { ...ROLL, mode: v as Roll['mode'] };
                   if (l.type === 'group') l.clip = true;
                 }
               })
@@ -149,6 +162,7 @@ export function RollGroup({ layer }: { layer: Layer }) {
                   <div className="row">
                     <span className="prop-label">{t('Speed')}</span>
                     <NumberField value={r.speed} min={1} max={2000} suffix="px/s" onChange={(v) => set({ speed: Math.max(1, v) }, `roll-s-${layer.id}`)} />
+                    {real !== undefined && Math.abs(real - r.speed) > 0.05 && <span className="muted small">{`${Math.round(real * 10) / 10} px/s`}</span>}
                   </div>
                 ) : (
                   <div className="row">
@@ -161,6 +175,14 @@ export function RollGroup({ layer }: { layer: Layer }) {
               <div className="row">
                 <span className="prop-label">{t('Pause')}</span>
                 <NumberField value={r.pause} min={0.5} max={120} precision={1} suffix="s" onChange={(v) => set({ pause: Math.max(0.5, v) }, `roll-p-${layer.id}`)} />
+              </div>
+            )}
+            {r.mode === 'continuous' && (
+              <div className="row">
+                <span className="prop-label">{t('Snapped speed')}</span>
+                <label className="check">
+                  <input type="checkbox" checked={!!r.snap} onChange={(e) => set({ snap: e.target.checked })} />
+                </label>
               </div>
             )}
             <div className="row">

@@ -606,6 +606,7 @@ fn continuous(
         distance,
         lead: box_len,
         once,
+        snap: roll.snap,
         ..Motion::new(MotionKind::Crawl, period)
     };
     match roll.by {
@@ -634,6 +635,28 @@ fn continuous(
             (laid, Some(crawl(total, total / speed, true)))
         }
     }
+}
+
+/// `speed` (px/s of the project) set to a whole number of pixels a frame
+/// where it is shown: `rate` frames a second (fields, interlaced), a pixel
+/// of the project being `scale` pixels there. The nearest such speed, one
+/// pixel a frame at least. `even`: a whole even number (lines going up on
+/// an interlaced picture: an odd number of lines a field would show each
+/// row on one field's lines then the other's — it flickers).
+///
+/// At 50 frames a second, 120 px/s (2.4 px a frame: sharp one frame in
+/// five) becomes 100 px/s (2 px a frame: as sharp on every frame).
+pub fn snapped_speed(speed: f64, rate: f64, scale: f64, even: bool) -> f64 {
+    if !(speed > 0.0 && rate > 0.0 && scale > 0.0) {
+        return speed;
+    }
+    let per_frame = speed * scale / rate;
+    let whole = if even {
+        ((per_frame / 2.0).round() * 2.0).max(2.0)
+    } else {
+        per_frame.round().max(1.0)
+    };
+    whole * rate / scale
 }
 
 /// The group carrying a list folder's rows in its box (`<folder>~roll`): in
@@ -1017,5 +1040,44 @@ mod tests {
             (r[0]["texte"].as_str(), r[0]["cat"].as_str()),
             ("CAC 40", "▲")
         );
+    }
+
+    /// A speed set to whole pixels a frame: the nearest, never still;
+    /// an even number of lines a field for what goes up on an interlaced
+    /// picture; as typed when the rate is not known.
+    #[test]
+    fn a_speed_is_set_to_whole_pixels_a_frame() {
+        // 50 frames a second: 2.4 px a frame → 2; 2.6 → 3; already whole: kept.
+        assert_eq!(snapped_speed(120.0, 50.0, 1.0, false), 100.0);
+        assert_eq!(snapped_speed(130.0, 50.0, 1.0, false), 150.0);
+        assert_eq!(snapped_speed(150.0, 50.0, 1.0, false), 150.0);
+        // Never still.
+        assert_eq!(snapped_speed(10.0, 50.0, 1.0, false), 50.0);
+        // 59.94: whole pixels of 1001/60000 s.
+        let s = snapped_speed(120.0, 60000.0 / 1001.0, 1.0, false);
+        assert!((s * 1001.0 / 60000.0 - 2.0).abs() < 1e-9, "{s}");
+        // 25 frames a second: 120 px/s is 4.8 px a frame → 5.
+        assert_eq!(snapped_speed(120.0, 25.0, 1.0, false), 125.0);
+        // A 1080p project on a 720p picture (2/3): whole pixels there.
+        let s = snapped_speed(120.0, 50.0, 2.0 / 3.0, false);
+        assert!(((s * 2.0 / 3.0 / 50.0).round() - s * 2.0 / 3.0 / 50.0).abs() < 1e-9, "{s}");
+        // Going up on an interlaced picture: 2, 4… lines a field.
+        assert_eq!(snapped_speed(120.0, 50.0, 1.0, true), 100.0);
+        assert_eq!(snapped_speed(160.0, 50.0, 1.0, true), 200.0);
+        assert_eq!(snapped_speed(40.0, 50.0, 1.0, true), 100.0);
+        // Nothing known: as typed.
+        assert_eq!(snapped_speed(120.0, 0.0, 1.0, false), 120.0);
+    }
+
+    /// A roll set to whole pixels says so to the crawl it makes; the others do not.
+    #[test]
+    fn a_snapped_roll_makes_a_snapped_crawl() {
+        for snap in [false, true] {
+            let g = template(serde_json::json!({"roll": {"mode": "continuous", "dir": "left", "speed": 120.0, "snap": snap}}));
+            let data = [("L".to_string(), r#"[{"a":"One"},{"a":"Two"}]"#.to_string())].into();
+            let out = expand(&g, &data, &mut |_, s| s.len() as f64 * 10.0).expect("a list");
+            let m = out.iter().find_map(|l| l.motion).expect("a crawl");
+            assert_eq!(m.snap, snap);
+        }
     }
 }

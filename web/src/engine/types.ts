@@ -929,6 +929,8 @@ export interface Motion {
   pause?: number;
   /** crawl: one pass, then it stays. */
   once?: boolean;
+  /** crawl: its speed is set to whole pixels a frame where it is shown (`Roll.snap`). */
+  snap?: boolean;
 }
 export type MotionKind = 'pulse' | 'blink' | 'swing' | 'float' | 'shake' | 'kenBurns' | 'crawl' | 'step';
 
@@ -955,6 +957,8 @@ export interface Roll {
   pause: number;
   /** Faded over that many px at both ends. */
   fade: number;
+  /** continuous: its speed set to a whole number of pixels a frame of the channel (`snappedSpeed`). On for the rolls made since; the others keep their speed as typed. */
+  snap?: boolean;
 }
 
 /** An element in a list folder: shown for a row or not, colours from a column. */

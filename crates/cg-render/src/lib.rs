@@ -187,6 +187,10 @@ pub struct Renderer {
     /// frame's size, kept for the frame's other layers (by the address of
     /// those people, the same through a frame).
     behind: Option<(usize, Mask)>,
+    /// The pictures a second of the channel drawn for (fields, interlaced)
+    /// and whether it is interlaced: rolls set to whole pixels a frame
+    /// follow it. None (thumbnails, previews): speeds as typed.
+    rate: Option<(f64, bool)>,
     /// Whose frames these are: the widgets' memories from frame to frame
     /// (a counter's transitions) are this picture's alone. Unique to this
     /// renderer unless set (the render threads of one picture share theirs).
@@ -389,6 +393,7 @@ fn prepared<'p>(
     frame: f64,
     clock: cg_core::logic::Clock,
     fonts: &mut FontStore,
+    shown: Option<Shown>,
 ) -> std::borrow::Cow<'p, Template> {
     use std::borrow::Cow;
     let set = match t.in_format(format) {
@@ -406,7 +411,45 @@ fn prepared<'p>(
         Some(p) => Cow::Owned(p),
         None => set,
     };
-    with_lists(patched, data, fonts)
+    snapped(with_lists(patched, data, fonts), shown)
+}
+
+/// Where the frames are shown: how many a second (fields, interlaced), how
+/// many of its pixels a pixel of the project is, and whether it is interlaced.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shown {
+    rate: f64,
+    scale: f64,
+    interlaced: bool,
+}
+
+/// `t` with the crawls of its rolls set to whole pixels a frame
+/// (`Roll::snap`) at the speed nearest theirs where it is shown: the rows
+/// then move by whole pixels, as sharp on every frame
+/// (`cg_core::lists::snapped_speed`). As it is when nothing says where.
+fn snapped(t: std::borrow::Cow<'_, Template>, shown: Option<Shown>) -> std::borrow::Cow<'_, Template> {
+    let Some(sh) = shown else {
+        return t;
+    };
+    let period = |m: &cg_core::Motion| {
+        let speed = m.distance / m.period;
+        // Lines going up on an interlaced picture: an even number a field.
+        let even = sh.interlaced && m.axis == cg_core::MotionAxis::Y;
+        m.distance / cg_core::lists::snapped_speed(speed, sh.rate, sh.scale, even)
+    };
+    let whole = |m: &cg_core::Motion| {
+        m.snap && m.kind == cg_core::MotionKind::Crawl && m.period > 0.0 && m.distance > 0.0
+    };
+    if !t.layers.iter().any(|l| l.motion.as_ref().is_some_and(|m| whole(m) && period(m) != m.period)) {
+        return t;
+    }
+    let mut t = t.into_owned();
+    for m in t.layers.iter_mut().filter_map(|l| l.motion.as_mut()) {
+        if whole(m) {
+            m.period = period(m);
+        }
+    }
+    std::borrow::Cow::Owned(t)
 }
 
 /// `t` with its list folders' children repeated once per row of their list
@@ -694,6 +737,7 @@ impl Renderer {
             mask_only: None,
             sprites_on: true,
             behind: None,
+            rate: None,
             scope: {
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 format!(
@@ -714,6 +758,14 @@ impl Renderer {
     /// See `set_scope`.
     pub(crate) fn scope(&self) -> &str {
         &self.scope
+    }
+
+    /// The frames are those of a channel of `rate` pictures a second
+    /// (fields, when `interlaced`): the rolls set to whole pixels a frame
+    /// (`Roll::snap`) go at the speed nearest theirs that moves them by
+    /// whole pixels of the picture each frame.
+    pub fn set_rate(&mut self, rate: f64, interlaced: bool) {
+        self.rate = (rate > 0.0).then_some((rate, interlaced));
     }
 
     /// Caches on (the default) or off: with them off every frame is drawn
@@ -969,6 +1021,8 @@ impl Renderer {
         )
         .pre_scale(scale, scale);
         self.root_scale = scale;
+        // Where it is shown, when the picture's rate is known (a channel's).
+        let shown = self.rate.map(|(rate, interlaced)| Shown { rate, scale: scale as f64, interlaced });
         let fps = project.frame_rate.as_f64().max(1.0);
         let now = shown_ms.round() as i64;
         let portrait = dh > dw;
@@ -1038,6 +1092,7 @@ impl Renderer {
                         a.item.frame,
                         clock,
                         &mut self.fonts,
+                        shown,
                     )
                 });
                 let logic = match a.logic.get() {
@@ -1316,6 +1371,7 @@ impl Renderer {
                     item.frame,
                     clock,
                     &mut self.fonts,
+                    shown,
                 );
                 let logic = self.logic_values(&t_old, item.frame, &old_data, clock);
                 let old_ctx = Ctx {
@@ -1357,6 +1413,7 @@ impl Renderer {
                         item.frame,
                         clock,
                         &mut self.fonts,
+                        shown,
                     );
                     let logic = self.logic_values(&t_old, item.frame, old_data, clock);
                     let old_ctx = Ctx {
@@ -2190,6 +2247,10 @@ impl Renderer {
             }
         };
         let (key, bounds) = self.sprite_key(ctx, r, s, moving, motion, shadow.is_some());
+        // Going by in a roll set to whole pixels a frame: laid on whole
+        // pixels (its place moves by whole pixels: the same rounding on
+        // every frame), so each row is as sharp as at rest.
+        let whole = moving && self.rate.is_some() && snapped_crawl(ctx.template, r.layer);
         let lay = |pm: &mut Pixmap, spm: &Pixmap, x: i32, y: i32| {
             // Sprite pixels → device: through the layer's transform, from the sprite's.
             let from = s.post_translate(-x as f32, -y as f32);
@@ -2198,8 +2259,14 @@ impl Renderer {
             };
             let c = tf.pre_concat(back);
             if c.is_translate() {
-                let (ix, iy) = (c.tx.round(), c.ty.round());
-                if (c.tx - ix).abs() < 1e-3 && (c.ty - iy).abs() < 1e-3 {
+                // (Just under the half: a place on the half pixel rounds
+                // the same way whatever the last bit of its sum.)
+                let (ix, iy) = if whole {
+                    ((c.tx + 0.4995).floor(), (c.ty + 0.4995).floor())
+                } else {
+                    (c.tx.round(), c.ty.round())
+                };
+                if whole || ((c.tx - ix).abs() < 1e-3 && (c.ty - iy).abs() < 1e-3) {
                     scaled::composite(pm, spm, ix as i32, iy as i32, opacity, mask);
                 } else {
                     let (fx, fy) = (c.tx.floor(), c.ty.floor());
@@ -3614,6 +3681,30 @@ fn slides(t: &Template, layer: &cg_core::Layer, upto: Option<&str>) -> bool {
             .and_then(|id| t.layers.iter().find(|x| x.id == id));
     }
     false
+}
+
+/// The layer goes by in a crawl set to whole pixels a frame (`Motion::snap`),
+/// its own or a parent's, and nothing else moves it.
+fn snapped_crawl(t: &Template, layer: &cg_core::Layer) -> bool {
+    let mut at = Some(layer);
+    let mut found = false;
+    for _ in 0..64 {
+        let Some(l) = at else { break };
+        // Keyframes on its geometry: placed to the fraction.
+        if l.tracks.values().any(|k| k.len() > 1) {
+            return false;
+        }
+        match &l.motion {
+            Some(m) if m.kind == cg_core::MotionKind::Crawl && m.snap => found = true,
+            Some(_) => return false,
+            None => {}
+        }
+        at = l
+            .parent
+            .as_deref()
+            .and_then(|id| t.layers.iter().find(|x| x.id == id));
+    }
+    found
 }
 
 /// The crawl or pages of `l` move it on this frame (not paused, not at
