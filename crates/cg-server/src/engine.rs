@@ -100,7 +100,7 @@ fn open_outputs(
             size,
             (cfg.frame_rate.num, cfg.frame_rate.den),
             cfg.interlaced,
-            cfg.field_filter,
+            field_filter(cfg, picture),
             mixer,
         ),
         None => Err(OutputError::Message(
@@ -114,7 +114,7 @@ fn open_outputs(
             }
             vec![Opened {
                 id: MXL.into(),
-                key: key_of(&(size, cfg.frame_rate, cfg.interlaced, cfg.field_filter)),
+                key: key_of(&(size, cfg.frame_rate, cfg.interlaced, field_filter(cfg, picture))),
                 sink: Box::new(sink),
             }]
         }
@@ -126,6 +126,15 @@ fn open_outputs(
             Vec::new()
         }
     }
+}
+
+/// Whether the fields of a picture are filtered against interline twitter
+/// (`ChannelConfig::field_filter`): never those keyed over a live source —
+/// the filter would mix the two fields of the camera, which are of two
+/// instants.
+fn field_filter(cfg: &ChannelConfig, picture: &str) -> bool {
+    let keyed = cfg.background.is_some() && !cfg.graphics_only.iter().any(|p| p == picture);
+    cfg.interlaced && cfg.field_filter && !keyed
 }
 
 /// An error as the outputs page shows it (details stay in the log).
@@ -503,7 +512,9 @@ impl Picture {
             return;
         };
         if let Some(m) = &self.mixer {
-            m.send(frame.clone(), at);
+            if !m.send(frame.clone(), at) {
+                self.stats.passed();
+            }
         }
         for o in &self.outputs {
             o.send(frame.clone(), at);
@@ -586,38 +597,14 @@ fn dispatch(line: &mut Line, pictures: &mut [Picture], now: u64, at: SystemTime,
     still
 }
 
-/// The pictures of a live source as they came, to key the graphics over
-/// the one of a while ago: its camera is delayed as much as at
-/// the mixer (`InputConfig::mixer`), its graphics being those of then.
-#[derive(Default)]
-struct DelayLine {
-    kept: VecDeque<(Instant, Arc<tiny_skia::Pixmap>)>,
-}
-
-impl DelayLine {
-    /// The source's newest picture, `now`.
-    fn push(&mut self, now: Instant, pic: Arc<tiny_skia::Pixmap>) {
-        if self.kept.back().is_some_and(|(_, p)| Arc::ptr_eq(p, &pic)) {
-            return;
-        }
-        self.kept.push_back((now, pic));
-    }
-
-    /// The picture that was the newest `held` before `now` (the oldest
-    /// while none is that old); the older ones dropped.
-    fn at(&mut self, now: Instant, held: Duration) -> Option<Arc<tiny_skia::Pixmap>> {
-        let due = now.checked_sub(held).unwrap_or(now);
-        if let Some(i) = self.kept.iter().rposition(|(t, _)| *t <= due) {
-            self.kept.drain(..i);
-        }
-        self.kept.front().map(|(_, p)| p.clone())
-    }
-}
-
 /// Keys a picture's graphics over a live source as each frame goes out, on
 /// a thread of its own (the clock never waits): the video is not delayed by
-/// the frames rendered ahead, only by the keying, and by the delay its
-/// camera has at the mixer (`held`).
+/// the frames rendered ahead, only by the frame-sync of its source (three
+/// pictures behind the frame's instant: `Inputs::synced`), and by the delay
+/// its camera has at the mixer (`held`). The source's picture is chosen by
+/// the instant of the frame (its grain), never by when it is keyed: one more
+/// picture of the source at each frame, both fields of an interlaced frame
+/// from the same one.
 struct Mixer {
     frames: mpsc::SyncSender<(Arc<Frame>, SystemTime)>,
     /// How long the source is held, µs (its camera's delay at the mixer).
@@ -633,6 +620,7 @@ impl Mixer {
         source: String,
         inputs: Arc<crate::inputs::Inputs>,
         outputs: Vec<OutputThread>,
+        stats: Arc<PictureStats>,
     ) -> Self {
         let (frames, rx) = mpsc::sync_channel::<(Arc<Frame>, SystemTime)>(QUEUED);
         let held = Arc::new(AtomicU64::new(0));
@@ -643,12 +631,12 @@ impl Mixer {
             .name(name)
             .spawn(move || {
                 watched.start();
-                use cg_render::LiveInputs;
                 // The last keyed frame, with the graphics and video it came from.
                 let mut last: Option<(Arc<Frame>, Arc<tiny_skia::Pixmap>, Arc<Frame>)> = None;
                 // A source of another size, fitted to the picture (once per source picture).
                 let mut fitted: Option<(Arc<tiny_skia::Pixmap>, Arc<tiny_skia::Pixmap>)> = None;
-                let mut line = DelayLine::default();
+                // The source's pictures in turn, at the channel's frames.
+                let mut sync = strata_mxl::FrameSync::new();
                 loop {
                     let next = match rx.try_recv() {
                         Ok(f) => Ok(f),
@@ -662,17 +650,10 @@ impl Mixer {
                         break;
                     };
                     watched.working();
-                    let now = Instant::now();
-                    let video = match inputs.picture(&source) {
-                        Some(p) => {
-                            line.push(now, p);
-                            line.at(now, Duration::from_micros(hold.load(Ordering::Relaxed)))
-                        }
-                        None => {
-                            line = DelayLine::default();
-                            None
-                        }
-                    };
+                    let held = Duration::from_micros(hold.load(Ordering::Relaxed));
+                    let video = inputs.synced(&source, &mut sync, at, held);
+                    let c = sync.counts();
+                    stats.set_live(c.repeats, c.drops);
                     let video = video.map(|live| {
                         if (live.width(), live.height()) == (frame.width, frame.height) {
                             return live;
@@ -717,10 +698,10 @@ impl Mixer {
         Self { frames, held, watch, thread }
     }
 
-    /// Hands over a frame to go out (dropped when the keying is behind:
-    /// the outputs then repeat the last one).
-    fn send(&self, frame: Arc<Frame>, at: SystemTime) {
-        let _ = self.frames.try_send((frame, at));
+    /// Hands over a frame to go out; false when the keying is that far
+    /// behind (the frame is not keyed: the outputs repeat the last one).
+    fn send(&self, frame: Arc<Frame>, at: SystemTime) -> bool {
+        self.frames.try_send((frame, at)).is_ok()
     }
 
     fn close(self) {
@@ -842,6 +823,7 @@ fn build_picture(
     // The channel's rate (fields a second, interlaced): the rolls set to
     // whole pixels a frame follow it.
     let rate = (cfg.frame_rate.as_f64(), cfg.interlaced);
+    let lead_ms = cfg.frame_rate.frame_duration().as_secs_f64() * 1000.0 * ahead as f64;
     crate::warm::register(&cfg.id, id, sprites.clone(), OutputFormat { width, height }, rate);
     let watches: Vec<Arc<crate::rt::Watch>> = (0..ahead).map(|_| Default::default()).collect();
     let renders = (0..ahead)
@@ -862,6 +844,9 @@ fn build_picture(
                         let mut r = Renderer::new(assets);
                         r.share_sprites(&sprites);
                         r.set_rate(rate.0, rate.1);
+                        // A Video widget shows its input as it was when the
+                        // frame is drawn: the frames ahead before its instant.
+                        r.set_live_lead(lead_ms);
                         r.set_live(live);
                         // Its render threads share what widgets remember.
                         r.set_scope(scope);
@@ -878,7 +863,7 @@ fn build_picture(
             let name = format!("cg-mix-{}-{id}", cfg.id);
             (
                 Vec::new(),
-                Some(Mixer::start(name, source, state.inputs.clone(), outputs)),
+                Some(Mixer::start(name, source, state.inputs.clone(), outputs, stats.clone())),
             )
         }
         _ => (outputs, None),
@@ -917,12 +902,13 @@ struct Opening {
 /// changes: the destinations follow without a cut).
 fn outputs_of(
     cfg: &ChannelConfig,
+    picture: &str,
     size: (u32, u32),
     o: &crate::config::OutputsConfig,
 ) -> Vec<(String, String, bool)> {
     vec![(
         MXL.to_string(),
-        key_of(&(size, cfg.frame_rate, cfg.interlaced, cfg.field_filter)),
+        key_of(&(size, cfg.frame_rate, cfg.interlaced, field_filter(cfg, picture))),
         o.core.iter().any(|x| x.enabled),
     )]
 }
@@ -943,7 +929,7 @@ fn reconfigure(
         if at.is_some_and(|i| pictures[i].settings == *settings) {
             continue;
         }
-        let wanted = outputs_of(cfg, (width, height), settings);
+        let wanted = outputs_of(cfg, id, (width, height), settings);
         let (whole, ids): (bool, Vec<String>) = match at {
             Some(i) if pictures[i].mixer.is_none() => {
                 let p = &mut pictures[i];
@@ -1168,6 +1154,8 @@ fn clock(
     let mut follows = false;
     // The project whose graphics were drawn ahead.
     let mut warmed: Option<Arc<Project>> = None;
+    // The templates of the project that show a live input.
+    let mut live: Option<(Arc<Project>, std::collections::BTreeSet<String>)> = None;
     let (opened_tx, opened_rx) = mpsc::channel::<Opening>();
     while !stop.load(Ordering::Relaxed) {
         n += 1;
@@ -1230,7 +1218,16 @@ fn clock(
                 .as_ref()
                 .map(|pr| state.people.for_project(pr, shown))
                 .unwrap_or_default();
-            follows = !cameras.is_empty() || !people.is_empty();
+            // A live input shown by a graphic on air is, like a camera,
+            // not known further ahead: its picture is the one of the
+            // frame's instant, `render_ahead` frames from now.
+            if let Some(p) = project.as_ref().filter(|p| !live.as_ref().is_some_and(|(of, _)| Arc::ptr_eq(of, p))) {
+                live = Some((p.clone(), live_templates(p)));
+            }
+            let shows_live = live.as_ref().is_some_and(|(_, ids)| {
+                !ids.is_empty() && snapshot.layers.values().any(|it| ids.contains(&it.template_id))
+            });
+            follows = !cameras.is_empty() || !people.is_empty() || shows_live;
             for p in &mut pictures {
                 // Its output's graphics only (the antenne's when none is sent elsewhere).
                 let mut shown_state = if p.bus == 0 && !snapshot.routed() {
@@ -1247,6 +1244,17 @@ fn clock(
     for p in pictures {
         p.close();
     }
+}
+
+/// The templates of a project with a layer showing a live input (a Video widget).
+fn live_templates(p: &Project) -> std::collections::BTreeSet<String> {
+    p.templates
+        .iter()
+        .filter(|t| {
+            t.layers.iter().any(|l| matches!(&l.kind, cg_core::LayerKind::Image { x, .. } if !x.input.trim().is_empty()))
+        })
+        .map(|t| t.id.clone())
+        .collect()
 }
 
 /// Video frames camera `id` is delayed at the mixer, as set (`InputConfig::mixer`).
@@ -1621,34 +1629,31 @@ pub(crate) async fn advance(
 mod tests {
     use super::*;
 
-    /// The picture keyed under the graphics is the camera's of as many
-    /// frames ago as the mixer delays it (the graphics are of then).
+    /// The delay of a camera at the mixer, as set; none without one.
     #[test]
     fn the_keyed_picture_is_delayed_as_at_the_mixer() {
-        let t0 = Instant::now();
-        let pics: Vec<Arc<tiny_skia::Pixmap>> = (0..10).map(|_| Arc::new(tiny_skia::Pixmap::new(1, 1).unwrap())).collect();
-        let mut line = DelayLine::default();
-        let frame = Duration::from_millis(20);
-        let mut got = Vec::new();
-        for (i, p) in pics.iter().enumerate() {
-            let now = t0 + frame * i as u32;
-            line.push(now, p.clone());
-            // The same picture twice: kept once.
-            line.push(now, p.clone());
-            got.push(line.at(now, frame * 4).unwrap());
-        }
-        // Four frames late, the first held until then.
-        for (i, g) in got.iter().enumerate() {
-            assert!(Arc::ptr_eq(g, &pics[i.saturating_sub(4)]), "frame {i}");
-        }
-        // Only what is still to come out is kept.
-        assert_eq!(line.kept.len(), 5);
-        // No delay: the newest.
-        assert!(Arc::ptr_eq(&line.at(t0 + frame * 9, Duration::ZERO).unwrap(), &pics[9]));
-        // The delay of a camera, as set; none without one.
         let inputs: Vec<crate::inputs::InputConfig> = vec![serde_json::from_value(serde_json::json!({"id": "fr7", "name": "FR7", "kind": "tracking", "mixer": 5})).unwrap()];
         assert_eq!(mixer_frames(&inputs, "fr7"), 5);
         assert_eq!(mixer_frames(&inputs, "am7"), 0);
+    }
+
+    /// The fields of a picture keyed over a live source are never filtered.
+    #[test]
+    fn a_keyed_picture_keeps_its_fields_apart() {
+        let mut cfg: ChannelConfig = serde_json::from_str(
+            r#"{"id":"c","name":"C","width":1920,"height":1080,"frameRate":{"num":50,"den":1},"interlaced":true,
+            "renditions":[{"id":"clean","name":"Clean","width":1920,"height":1080}]}"#,
+        )
+        .unwrap();
+        assert!(field_filter(&cfg, "main"));
+        cfg.background = Some("cam".into());
+        cfg.graphics_only = vec!["clean".into()];
+        assert!(!field_filter(&cfg, "main") && field_filter(&cfg, "clean"));
+        cfg.field_filter = false;
+        assert!(!field_filter(&cfg, "clean"));
+        cfg.field_filter = true;
+        cfg.interlaced = false;
+        assert!(!field_filter(&cfg, "clean"));
     }
 
     #[test]

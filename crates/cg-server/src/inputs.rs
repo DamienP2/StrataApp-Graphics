@@ -334,12 +334,110 @@ pub struct InputStatus {
     pub raw_zoom: Option<u32>,
 }
 
-/// Pictures waiting for their time, and the one on show.
+/// Pictures of the source kept at most, beyond those a consumer looks back
+/// for ([`Ring::back`]): what the frame-sync needs to choose from
+/// (`strata_mxl::sync`: its latency, its slack, a margin).
+const RING: usize = 8;
+
+/// The last pictures of a source, each with the grain of its flow it
+/// starts at (its instant on the clock of MXL): what is keyed under the
+/// graphics, or shown by a Video widget, is taken by its instant, never by
+/// when it happened to be converted.
 #[derive(Default)]
-struct Paced {
-    queue: VecDeque<(Instant, Arc<Pixmap>)>,
-    shown: Option<Arc<Pixmap>>,
-    last_due: Option<Instant>,
+struct Ring {
+    /// Oldest first: (first grain, picture).
+    frames: VecDeque<(u64, Arc<Pixmap>)>,
+    /// Grains a second of the flow (fields, interlaced), and grains a picture.
+    rate: (u64, u64),
+    step: u64,
+    /// The clock of MXL (TAI) minus the system's (UTC), ns.
+    drift: i128,
+    /// Pictures a consumer looks back for, beyond `RING` (a camera delayed at the mixer).
+    back: usize,
+}
+
+impl Ring {
+    /// Keeps the picture starting at grain `first`; the ones it pushes out.
+    fn push(&mut self, first: u64, pm: Arc<Pixmap>) -> Vec<Arc<Pixmap>> {
+        let mut gone = Vec::new();
+        // Not after the last one (the flow made again, the time set back): from here.
+        if self.frames.back().is_some_and(|(l, _)| first <= *l) {
+            gone.extend(self.frames.drain(..).map(|f| f.1));
+        }
+        self.frames.push_back((first, pm));
+        while self.frames.len() > RING + self.back {
+            gone.extend(self.frames.pop_front().map(|f| f.1));
+        }
+        gone
+    }
+
+    fn get(&self, first: u64) -> Option<Arc<Pixmap>> {
+        self.frames.iter().rev().find(|f| f.0 == first).map(|f| f.1.clone())
+    }
+
+    /// The picture starting at grain `first`, as a reader of the flow sees it.
+    fn avail(&self, first: u64) -> strata_mxl::sync::Avail {
+        use strata_mxl::sync::Avail;
+        match (self.frames.front(), self.frames.back()) {
+            (Some((old, _)), Some((new, _))) => {
+                if first > *new {
+                    Avail::NotYet
+                } else if first < *old {
+                    Avail::TooOld
+                } else if self.frames.iter().any(|f| f.0 == first) {
+                    Avail::Ready
+                } else {
+                    Avail::Missing
+                }
+            }
+            _ => Avail::NotYet,
+        }
+    }
+
+    /// The grain of the flow at the instant `utc_ns` of the system clock.
+    fn grain_at(&self, utc_ns: i128) -> u64 {
+        strata_mxl::grain_at((utc_ns + self.drift).max(0) as u64, self.rate, false)
+    }
+
+    /// What a frame-sync sees of the source at the instant `utc_ns`.
+    fn window(&self, utc_ns: i128) -> Option<strata_mxl::sync::Window> {
+        let (old, new) = (self.frames.front()?.0, self.frames.back()?.0);
+        let step = self.step.max(1);
+        Some(strata_mxl::sync::Window {
+            now: self.grain_at(utc_ns),
+            head: new + step - 1,
+            oldest: Some(old),
+            step,
+            rate: self.rate.0 as f64 / (self.rate.1.max(1) * step) as f64,
+        })
+    }
+
+    /// The picture on show `frames` pictures before the instant `utc_ns`
+    /// (the one before it while that one is missing; none that old kept:
+    /// the oldest). For those who draw frames out of turn (the render
+    /// threads): the same picture for the same instant, whoever asks.
+    fn at(&self, utc_ns: i128, frames: u64) -> Option<Arc<Pixmap>> {
+        let step = self.step.max(1);
+        let wanted = (self.grain_at(utc_ns) / step).saturating_sub(frames) * step;
+        self.frames
+            .iter()
+            .rev()
+            .find(|f| f.0 <= wanted)
+            .or(self.frames.front())
+            .map(|f| f.1.clone())
+    }
+}
+
+/// Pictures behind the one of the instant a Video widget shows: the
+/// latency of the Core's frame-sync (a source may write two pictures
+/// late), and those the input's settings add (`InputConfig::buffer`, one
+/// at least: the time to convert it).
+fn widget_back(buffer: u32) -> u64 {
+    strata_mxl::sync::LATENCY + u64::from(buffer.clamp(1, 10))
+}
+
+fn utc_ns(t: std::time::SystemTime) -> i128 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128)
 }
 
 /// One running input.
@@ -347,11 +445,13 @@ struct Live {
     config: InputConfig,
     /// The newest picture (previews, status).
     picture: RwLock<Option<Arc<Pixmap>>>,
-    paced: Mutex<Paced>,
+    /// Its last pictures, by the grain they start at.
+    ring: Mutex<Ring>,
     /// Picture buffers done with, used again.
     pool: Mutex<Vec<Vec<u8>>>,
     received: AtomicU64,
-    /// Thrown away: too many waiting.
+    /// Pictures of the source not read: the reading fell behind and caught
+    /// up at once, or the writer passed them.
     dropped: AtomicU64,
     last_at: Mutex<Option<std::time::Instant>>,
     message: Mutex<String>,
@@ -365,65 +465,30 @@ impl Live {
     fn say(&self, m: impl Into<String>) {
         *self.message.lock().unwrap_or_else(|p| p.into_inner()) = m.into();
     }
-    fn period(&self) -> Duration {
-        let fps = (*self.rate.lock().unwrap_or_else(|p| p.into_inner()))
-            .unwrap_or(self.config.fps as f64)
-            .clamp(1.0, 120.0);
-        Duration::from_secs_f64(1.0 / fps)
-    }
-
-    fn put(&self, pm: Pixmap) {
-        let now = Instant::now();
+    /// A picture of the source, starting at grain `first` of its flow
+    /// (`rate` grains a second, `step` a picture; `drift`: the clock of
+    /// MXL minus the system's, ns).
+    fn put(&self, pm: Pixmap, first: u64, rate: (u64, u64), step: u64, drift: i128) {
         let pm = Arc::new(pm);
         *self.picture.write().unwrap_or_else(|p| p.into_inner()) = Some(pm.clone());
         self.received.fetch_add(1, Ordering::Relaxed);
-        *self.last_at.lock().unwrap_or_else(|p| p.into_inner()) = Some(now);
-        let (period, frames) = (self.period(), self.config.buffer.min(10));
-        let delay = period * frames;
-        let mut p = self.paced.lock().unwrap_or_else(|p| p.into_inner());
-        // Time goes on even when nothing draws this input.
-        self.advance(&mut p, now);
-        let mut due = now + delay;
-        if frames > 0 {
-            // At least a frame after the previous one: bursts spread out.
-            if let Some(next) = p.last_due.map(|d| d + period) {
-                due = due.max(next);
+        *self.last_at.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+        let gone = {
+            let mut r = self.ring.lock().unwrap_or_else(|p| p.into_inner());
+            // Another rate: the grains before count another way.
+            if (r.rate, r.step) != (rate, step) {
+                r.frames.clear();
             }
-            // Further and further behind (a sender faster than its rate):
-            // start again from now.
-            if due > now + delay + period * 3 {
-                due = now + delay;
-                let n = p.queue.len() as u64;
-                p.queue.clear();
-                self.dropped.fetch_add(n, Ordering::Relaxed);
+            (r.rate, r.step) = (rate, step);
+            // Kept unless it moves (the clocks are steered: a tick then
+            // always falls on the same grain).
+            if (r.drift - drift).abs() > 1_000_000 {
+                r.drift = drift;
             }
-        }
-        p.last_due = Some(due);
-        p.queue.push_back((due, pm));
-        while p.queue.len() > frames as usize + 3 {
-            if let Some((_, old)) = p.queue.pop_front() {
-                self.recycle(old);
-            }
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    /// The picture to show now.
-    fn current(&self) -> Option<Arc<Pixmap>> {
-        let mut p = self.paced.lock().unwrap_or_else(|p| p.into_inner());
-        self.advance(&mut p, Instant::now());
-        p.shown.clone()
-    }
-
-    /// Shows the pictures whose time has come.
-    fn advance(&self, p: &mut Paced, now: Instant) {
-        while p.queue.front().is_some_and(|(due, _)| *due <= now) {
-            let Some((_, pm)) = p.queue.pop_front() else {
-                break;
-            };
-            if let Some(old) = p.shown.replace(pm) {
-                self.recycle(old);
-            }
+            r.push(first, pm)
+        };
+        for old in gone {
+            self.recycle(old);
         }
     }
 
@@ -495,7 +560,7 @@ impl Inputs {
             let live = Arc::new(Live {
                 config: c.clone(),
                 picture: RwLock::new(None),
-                paced: Mutex::new(Paced::default()),
+                ring: Mutex::new(Ring::default()),
                 pool: Mutex::new(Vec::new()),
                 received: AtomicU64::new(0),
                 dropped: AtomicU64::new(0),
@@ -590,14 +655,48 @@ impl Inputs {
 }
 
 impl cg_render::LiveInputs for Inputs {
+    /// The newest picture (a preview, a thumbnail).
     fn picture(&self, id: &str) -> Option<Arc<Pixmap>> {
-        let live = self
-            .live
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(id)?
-            .clone();
-        live.current()
+        self.latest(id).map(|l| l.1)
+    }
+
+    /// The picture a Video widget shows in the frame of the instant
+    /// `at_ms`: the source's a fixed number of pictures before that instant
+    /// ([`widget_back`]), by its grain in MXL — the next one at each frame
+    /// of the channel, whenever and by whichever thread the frame is drawn.
+    fn picture_at(&self, id: &str, at_ms: f64) -> Option<Arc<Pixmap>> {
+        let live = self.live.read().unwrap_or_else(|p| p.into_inner()).get(id)?.clone();
+        let r = live.ring.lock().unwrap_or_else(|p| p.into_inner());
+        r.at((at_ms * 1e6) as i128, widget_back(live.config.buffer))
+    }
+}
+
+impl Inputs {
+    /// The picture of input `id` under the frame of the instant `at`, for
+    /// an output that takes them in turn (the keying under the graphics):
+    /// the Core's frame-sync over the source's last pictures — a fixed
+    /// latency behind `at` less `held` (its camera's delay at the mixer),
+    /// one more picture at each frame, one repeated or passed when the
+    /// source and the channel are not at the same rate. `sync`: the
+    /// output's (its counters say what was repeated or passed).
+    pub fn synced(
+        &self,
+        id: &str,
+        sync: &mut strata_mxl::FrameSync,
+        at: std::time::SystemTime,
+        held: Duration,
+    ) -> Option<Arc<Pixmap>> {
+        let live = self.live.read().unwrap_or_else(|p| p.into_inner()).get(id)?.clone();
+        let mut r = live.ring.lock().unwrap_or_else(|p| p.into_inner());
+        // Kept as far back as it is held.
+        let period = r.rate.1.max(1) as f64 * r.step.max(1) as f64 / r.rate.0.max(1) as f64;
+        r.back = ((held.as_secs_f64() / period.max(1e-3)).ceil() as usize).min(60);
+        let Some(w) = r.window(utc_ns(at) - held.as_nanos() as i128) else {
+            sync.reset();
+            return None;
+        };
+        let pick = sync.decide(w, |i| r.avail(i))?;
+        r.get(pick.first)
     }
 }
 
@@ -854,9 +953,10 @@ pub async fn mjpeg(
         .into_response()
 }
 
-/// A source of the Core: its video flow read in MXL, the newest picture
-/// taken as soon as the Core writes it (in RGBA, opaque). Followed again
-/// when the Core writes it anew (another format, a restart).
+/// A source of the Core: its video flow read in MXL, each picture in turn
+/// as soon as the Core has written it whole (in RGBA, opaque), kept with
+/// the grain it starts at. Followed again when the Core writes it anew
+/// (another format, a restart).
 fn run_core(l: &Live) {
     let key = l.config.core_source.trim().to_string();
     if key.is_empty() {
@@ -864,7 +964,8 @@ fn run_core(l: &Live) {
         return;
     }
     let mut follow: Option<strata_mxl::Follow> = None;
-    let mut last_head = None;
+    // The first grain of the next picture to read.
+    let mut next: Option<u64> = None;
     let (mut v210, mut uyvy, mut rgba) = (Vec::new(), Vec::new(), Vec::new());
     let mut looked = None::<Instant>;
     while !l.stopped() {
@@ -885,7 +986,7 @@ fn run_core(l: &Live) {
                         let id = crate::core::flow_of(flow);
                         if follow.as_ref().is_none_or(|f| f.id() != id) {
                             follow = Some(strata_mxl::Follow::new(id));
-                            last_head = None;
+                            next = None;
                         }
                     }
                     None => {
@@ -911,19 +1012,46 @@ fn run_core(l: &Live) {
             continue;
         };
         let video = reader.video;
-        let head = reader.head();
         let period = Duration::from_secs_f64(
             video.rate.1.max(1) as f64 / video.rate.0.max(1) as f64,
         );
-        if head.is_none() || head == last_head {
-            std::thread::sleep((period / 4).max(Duration::from_millis(2)));
+        let wait = (period / 4).max(Duration::from_millis(2));
+        // Each picture once, in turn, by the grain it starts at (its two
+        // fields together, interlaced): never "the newest" at whatever
+        // moment this thread wakes.
+        let step = 1 + u64::from(video.interlaced);
+        let Some(first) = reader.head().and_then(|head| next_to_read(next, head, step)) else {
+            std::thread::sleep(wait);
+            continue;
+        };
+        // Fell behind: the pictures between are not read.
+        if let Some(n) = next.filter(|n| first > *n) {
+            l.dropped.fetch_add((first - n) / step, Ordering::Relaxed);
+        }
+        use strata_mxl::sync::Avail;
+        match reader.avail(first) {
+            Avail::Ready => {}
+            // A grain the writer passed: the next one.
+            Avail::Missing => {
+                l.dropped.fetch_add(1, Ordering::Relaxed);
+                next = Some(first + step);
+                continue;
+            }
+            // Written over already: from the newest.
+            Avail::TooOld => {
+                next = None;
+                continue;
+            }
+            Avail::NotYet => {
+                std::thread::sleep(wait);
+                continue;
+            }
+        }
+        if !reader.grain_into(first, &mut v210) {
+            next = Some(first + step);
             continue;
         }
-        if !reader.latest_into(Duration::from_secs(1), &mut v210) {
-            std::thread::sleep(period / 2);
-            continue;
-        }
-        last_head = head;
+        next = Some(first + step);
         let (w, h) = (video.width as usize, video.height as usize);
         let stride = strata_mxl::v210_stride(video.width);
         uyvy.resize(w * 2 * h, 0);
@@ -947,7 +1075,25 @@ fn run_core(l: &Live) {
             Some(video.rate.0 as f64 / video.rate.1.max(1) as f64);
         l.interlaced.store(video.interlaced, Ordering::Relaxed);
         l.say("");
-        l.put(pm);
+        // Where the grains of MXL fall on the system clock.
+        let drift = mxl.now_ns() as i128 - utc_ns(std::time::SystemTime::now());
+        l.put(pm, first, reader.grain_rate(), step, drift);
+    }
+}
+
+/// The first grain of the picture to read next from a flow whose last
+/// grain written is `head` (`step` grains a picture): the one after the
+/// last read (`next`), in turn; the newest whole one at first, or when the
+/// reading fell more than a few pictures behind (it catches up at once
+/// rather than show old pictures). None: nothing new yet.
+fn next_to_read(next: Option<u64>, head: u64, step: u64) -> Option<u64> {
+    let step = step.max(1);
+    // The newest picture whole.
+    let top = (head + 1).checked_sub(step)? / step * step;
+    match next {
+        Some(n) if n > top => None,
+        Some(n) if top - n <= 4 * step => Some(n),
+        _ => Some(top),
     }
 }
 
@@ -989,7 +1135,7 @@ mod tests {
         Live {
             config,
             picture: RwLock::new(None),
-            paced: Mutex::new(Paced::default()),
+            ring: Mutex::new(Ring::default()),
             pool: Mutex::new(Vec::new()),
             received: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
@@ -1005,58 +1151,131 @@ mod tests {
         Pixmap::new(w, 1).unwrap()
     }
 
-    /// Three pictures arriving at once come out one frame apart, after the buffer.
-    #[test]
-    fn a_burst_is_spread_out() {
-        let l = live(10, 2); // 100 ms frames, 200 ms buffer
-        let start = Instant::now();
-        for w in 1..=3 {
-            l.put(pic(w));
-        }
-        assert!(l.current().is_none());
-        // Watched every few ms: each picture shows in turn, the first after the buffer.
-        // (A loaded test machine may wake late; the order and the buffer still hold.)
-        let mut seen: Vec<(u32, Duration)> = Vec::new();
-        while start.elapsed() < Duration::from_millis(700) {
-            if let Some(w) = l.current().map(|p| p.width()) {
-                if seen.last().map(|s| s.0) != Some(w) {
-                    seen.push((w, start.elapsed()));
-                }
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        assert_eq!(
-            seen.iter().map(|s| s.0).collect::<Vec<_>>(),
-            vec![1, 2, 3],
-            "{seen:?}"
-        );
-        assert!(seen[0].1 >= Duration::from_millis(190), "{seen:?}");
-        // Nothing new: the last one stays.
-        assert_eq!(l.current().unwrap().width(), 3);
-        assert_eq!(l.dropped.load(Ordering::Relaxed), 0);
+    /// The clock of MXL against the system's, in the tests: TAI is 37 s ahead.
+    const DRIFT: i128 = 37_000_000_000;
+
+    /// The instant grain `g` of a 50 a second flow starts, on the system clock (ns).
+    fn utc_of(g: u64) -> i128 {
+        i128::from(g) * 20_000_000 - DRIFT
     }
 
+    /// Pictures are read in turn, by the grain they start at: each once,
+    /// the two fields of an interlaced one together; the newest whole one
+    /// at first, or after falling far behind.
     #[test]
-    fn no_buffer_shows_at_once_and_too_many_are_dropped() {
-        let l = live(25, 0);
-        l.put(pic(1));
-        assert_eq!(l.current().unwrap().width(), 1);
-        let l = live(25, 1);
-        for w in 1..=8 {
-            l.put(pic(w));
-        }
-        // At most buffer + 3 wait.
-        assert_eq!(l.dropped.load(Ordering::Relaxed), 4);
+    fn pictures_are_read_in_turn_by_their_grain() {
+        // Progressive: one grain a picture.
+        assert_eq!(next_to_read(None, 100, 1), Some(100));
+        assert_eq!(next_to_read(Some(101), 100, 1), None);
+        assert_eq!(next_to_read(Some(101), 101, 1), Some(101));
+        // Two written meanwhile: still in turn.
+        assert_eq!(next_to_read(Some(101), 103, 1), Some(101));
+        // Far behind: the newest.
+        assert_eq!(next_to_read(Some(101), 120, 1), Some(120));
+        // Interlaced: a picture is whole once its bottom field (odd grain)
+        // is written; read from its top field (even), each once (the head
+        // moving a field at a time does not make it read twice).
+        assert_eq!(next_to_read(None, 100, 2), Some(98));
+        assert_eq!(next_to_read(None, 101, 2), Some(100));
+        assert_eq!(next_to_read(Some(102), 101, 2), None);
+        assert_eq!(next_to_read(Some(102), 102, 2), None);
+        assert_eq!(next_to_read(Some(102), 103, 2), Some(102));
+        assert_eq!(next_to_read(None, 0, 2), None);
     }
 
-    /// Pictures at their rate, nothing drawing them: none is thrown away.
+    /// The picture a Video widget shows follows the instant of the frame,
+    /// not when the frame is drawn: the same for the same instant, the next
+    /// one a frame later, a fixed number of pictures behind.
     #[test]
-    fn an_input_nobody_shows_drops_nothing() {
+    fn a_widget_shows_the_picture_of_its_instant() {
         let l = live(50, 2);
-        for w in 1..=12 {
-            l.put(pic(w));
-            std::thread::sleep(Duration::from_millis(20));
+        for g in 1000..1008u64 {
+            l.put(pic(g as u32), g, (50, 1), 1, DRIFT);
         }
-        assert_eq!(l.dropped.load(Ordering::Relaxed), 0);
+        let r = l.ring.lock().unwrap();
+        let back = widget_back(2);
+        assert_eq!(back, 5);
+        let shown = |g: u64, ns: i128| r.at(utc_of(g) + ns, back).map(|p| u64::from(p.width()));
+        // Five pictures behind the instant, wherever in the frame's period.
+        assert_eq!(shown(1010, 0), Some(1005));
+        assert_eq!(shown(1010, 19_000_000), Some(1005));
+        assert_eq!(shown(1011, 0), Some(1006));
+        // Not there yet (the source late): the last one before it.
+        assert_eq!(shown(1020, 0), Some(1007));
+        // Older than what is kept: the oldest.
+        assert_eq!(shown(1001, 0), Some(1000));
+        // No smoothing set: one picture all the same (the time to convert it).
+        assert_eq!(widget_back(0), 4);
+    }
+
+    /// Under the graphics, the source goes through the Core's frame-sync:
+    /// at each frame of the channel the next picture of the source, three
+    /// behind the instant; a hole of the source repeats the one before; a
+    /// camera held at the mixer is that much older.
+    #[test]
+    fn the_keyed_source_is_frame_synced() {
+        let hub = Inputs::default();
+        let l = Arc::new(live(50, 2));
+        hub.live.write().unwrap().insert("in-1".into(), l.clone());
+        let at = |g: u64| std::time::UNIX_EPOCH + Duration::from_nanos(utc_of(g) as u64);
+        let mut sync = strata_mxl::FrameSync::new();
+        assert!(hub.synced("in-1", &mut sync, at(1000), Duration::ZERO).is_none());
+        // The source writes grain g a little after its instant; the
+        // channel asks at each of its frames.
+        let mut got = Vec::new();
+        for g in 1000..1030u64 {
+            // Grain 1012 never comes (a hole of the source).
+            if g != 1012 {
+                l.put(pic(g as u32), g, (50, 1), 1, DRIFT);
+            }
+            got.push(hub.synced("in-1", &mut sync, at(g), Duration::ZERO).map(|p| u64::from(p.width())));
+        }
+        let shown: Vec<u64> = got.iter().flatten().copied().collect();
+        // In turn, never back; three behind once running.
+        assert!(shown.windows(2).all(|w| w[1] >= w[0]), "{shown:?}");
+        assert_eq!(got[10], Some(1007));
+        assert_eq!(got[20], Some(1017));
+        // The hole: the picture before it once more, then on.
+        assert_eq!(&got[14..17], &[Some(1011), Some(1011), Some(1013)]);
+        assert_eq!(sync.counts().holes, 1);
+        // Held four frames at the mixer: four pictures older, and kept that far back.
+        let mut sync = strata_mxl::FrameSync::new();
+        let held = Duration::from_millis(80);
+        let mut got = Vec::new();
+        for g in 1030..1050u64 {
+            l.put(pic(g as u32), g, (50, 1), 1, DRIFT);
+            got.push(hub.synced("in-1", &mut sync, at(g), held).map(|p| u64::from(p.width())));
+        }
+        assert_eq!(got[15], Some(1045 - 3 - 4));
+        assert_eq!(l.ring.lock().unwrap().back, 4);
+    }
+
+    /// An interlaced source in a channel that counts fields: both fields
+    /// of a frame of the channel show the same picture of the source (its
+    /// top field then its bottom one, in their order), the next picture at
+    /// the next frame.
+    #[test]
+    fn both_fields_show_the_same_source_picture() {
+        let hub = Inputs::default();
+        let l = Arc::new(live(25, 2));
+        hub.live.write().unwrap().insert("in-1".into(), l.clone());
+        let at = |g: u64| std::time::UNIX_EPOCH + Duration::from_nanos(utc_of(g) as u64);
+        let mut sync = strata_mxl::FrameSync::new();
+        let mut got = Vec::new();
+        // 1080i50: 50 grains (fields) a second, two a picture.
+        for g in 2000..2040u64 {
+            if g % 2 == 1 {
+                // Whole once its bottom field is written.
+                l.put(pic(g as u32 - 1), g - 1, (50, 1), 2, DRIFT);
+            }
+            got.push(hub.synced("in-1", &mut sync, at(g), Duration::ZERO).map(|p| u64::from(p.width())));
+        }
+        // From a frame boundary on: pairs of the same picture, in turn.
+        let pairs: Vec<(u64, u64)> = got[20..].chunks(2).map(|c| (c[0].unwrap(), c[1].unwrap())).collect();
+        assert!(pairs.iter().all(|(top, bottom)| top == bottom && top % 2 == 0), "{pairs:?}");
+        assert!(pairs.windows(2).all(|w| w[1].0 == w[0].0 + 2), "{pairs:?}");
+        // A source of another flow rate, or made again: its old pictures are forgotten.
+        l.put(pic(7), 500, (50, 1), 2, DRIFT);
+        assert_eq!(l.ring.lock().unwrap().frames.len(), 1);
     }
 }

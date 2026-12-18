@@ -139,6 +139,14 @@ impl Frame {
 pub trait LiveInputs: Send + Sync {
     /// The latest picture of an input (premultiplied RGBA), if it has one.
     fn picture(&self, id: &str) -> Option<Arc<Pixmap>>;
+
+    /// The picture of an input for the frame of the instant `at_ms` (Unix
+    /// ms): the same for the same instant whenever the frame is drawn, the
+    /// next one for the next frame. The latest, for those that do not know.
+    fn picture_at(&self, id: &str, at_ms: f64) -> Option<Arc<Pixmap>> {
+        let _ = at_ms;
+        self.picture(id)
+    }
 }
 
 pub struct Renderer {
@@ -148,6 +156,11 @@ pub struct Renderer {
     /// The pictures met, decoded (shared with the other renderers: `DECODED`).
     images: HashMap<String, Option<Arc<Pixmap>>>,
     live: Option<Arc<dyn LiveInputs>>,
+    /// How long before they are shown the frames are drawn, ms (`set_live_lead`).
+    live_lead: f64,
+    /// The instant the live inputs are shown at in the frame being drawn
+    /// (Unix ms); none: their latest picture (thumbnails).
+    live_at: Option<f64>,
     /// Frames kept and layouts remembered (off: everything drawn from scratch).
     caching: bool,
     /// Bumped when the pictures are read again (`invalidate_assets`).
@@ -721,6 +734,8 @@ impl Renderer {
             assets_dir,
             images: HashMap::new(),
             live: None,
+            live_lead: 0.0,
+            live_at: None,
             caching: true,
             assets_generation: 0,
             pending: false,
@@ -798,9 +813,21 @@ impl Renderer {
         self.live = Some(live);
     }
 
-    /// The latest picture of a live input.
+    /// The picture of a live input for the frame being drawn: the one of
+    /// its instant (a channel's frame), else the latest.
     pub fn live_picture(&self, id: &str) -> Option<Arc<Pixmap>> {
-        self.live.as_ref()?.picture(id)
+        let live = self.live.as_ref()?;
+        match self.live_at {
+            Some(at_ms) => live.picture_at(id, at_ms),
+            None => live.picture(id),
+        }
+    }
+
+    /// The frames are drawn `ms` before they are shown (a channel's render
+    /// threads): a live input is then shown as it was that long before the
+    /// frame's instant, a picture that exists when the frame is drawn.
+    pub fn set_live_lead(&mut self, ms: f64) {
+        self.live_lead = ms.max(0.0);
     }
 
     /// Picks up fonts added since the renderer was created.
@@ -1008,6 +1035,7 @@ impl Renderer {
         self.sprites.frame();
         self.pending = false;
         self.steps = Steps::default();
+        self.live_at = Some(shown_ms - self.live_lead);
         // The picture drawn on: blank, or the one kept of the first steps.
         let mut pm = None;
         // The project layout (16:9, 9:16…) closest to this output's shape.
@@ -1498,6 +1526,7 @@ impl Renderer {
         self.behind = None;
         self.scaled.frame();
         self.sprites.frame();
+        self.live_at = None;
         let (dw, dh) = project
             .formats
             .iter()
