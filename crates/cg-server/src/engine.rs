@@ -432,6 +432,8 @@ type Done = Arc<Mutex<std::collections::BTreeMap<u64, Arc<Frame>>>>;
 struct Picture {
     /// "main" or the rendition's id.
     id: String,
+    /// Its channel.
+    channel: String,
     /// The settings of its outputs (to tell what changed).
     settings: crate::config::OutputsConfig,
     jobs: mpsc::SyncSender<RenderJob>,
@@ -509,6 +511,7 @@ impl Picture {
         for r in self.renders {
             let _ = r.join();
         }
+        crate::warm::forget(&self.channel, &self.id);
         if let Some(m) = self.mixer {
             m.close();
         }
@@ -787,6 +790,10 @@ fn build_picture(
     let done: Done = Default::default();
     let cache = Arc::new(FrameCache::new());
     let idle: Arc<Mutex<Option<Arc<Frame>>>> = Default::default();
+    // The layers kept drawn: what one render thread drew the others lay,
+    // and so does a take of what was drawn ahead of it (`crate::warm`).
+    let sprites = cg_render::SharedSprites::new();
+    crate::warm::register(&cfg.id, id, sprites.clone(), OutputFormat { width, height });
     let renders = (0..ahead)
         .map(|k| {
             std::thread::Builder::new()
@@ -798,10 +805,11 @@ fn build_picture(
                     let slate = cfg.slate_of(id);
                     let live = state.inputs.clone();
                     let (rx, done, stats) = (rx.clone(), done.clone(), stats.clone());
-                    let (cache, idle) = (cache.clone(), idle.clone());
+                    let (cache, idle, sprites) = (cache.clone(), idle.clone(), sprites.clone());
                     let scope = format!("{}/{id}", cfg.id);
                     move || {
                         let mut r = Renderer::new(assets);
+                        r.share_sprites(&sprites);
                         r.set_live(live);
                         // Its render threads share what widgets remember.
                         r.set_scope(scope);
@@ -825,6 +833,7 @@ fn build_picture(
     };
     Picture {
         id: id.to_string(),
+        channel: cfg.id.clone(),
         settings: settings.clone(),
         jobs,
         done,
@@ -985,13 +994,21 @@ fn take_opened(
 
 // ----------------------------------------------------------------- memory --
 
+/// How long the pictures are quiet before memory goes back to the system:
+/// a moment while no channel has a project loaded; minutes while one has
+/// (the next take then draws on memory at hand: buffers given back would
+/// come again page by page, in the middle of its first frames).
+const QUIET: Duration = Duration::from_secs(3);
+const QUIET_LOADED: Duration = Duration::from_secs(300);
+
 /// Gives memory back to the system once the pictures are quiet (after a
 /// busy scene was cleared, thumbnails were drawn…): the spare frame buffers,
 /// and what the allocator keeps of freed memory (glibc keeps it otherwise).
-pub async fn give_back_memory() {
+pub async fn give_back_memory(state: Shared) {
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        if cg_render::pool::release_idle(Duration::from_secs(3)) {
+        let loaded = state.channels.values().any(|ch| ch.loaded.get().is_some());
+        if cg_render::pool::release_idle(if loaded { QUIET_LOADED } else { QUIET }) {
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             let _ = tokio::task::spawn_blocking(|| {
                 // SAFETY: malloc_trim only returns free pages of the heap.
@@ -1096,6 +1113,8 @@ fn clock(
     // The frames asked for and not sent yet, and whether the graphics follow a camera.
     let mut line = Line::default();
     let mut follows = false;
+    // The project whose graphics were drawn ahead.
+    let mut warmed: Option<Arc<Project>> = None;
     let (opened_tx, opened_rx) = mpsc::channel::<Opening>();
     while !stop.load(Ordering::Relaxed) {
         n += 1;
@@ -1125,6 +1144,12 @@ fn clock(
             asked += 1;
             let (seq, planned) = line.ask(n);
             let (project, snapshot) = rt.block_on(advance(state, ch, &mut saved_at, &mut behind));
+            // Another project (or this one saved): its pictures decoded and
+            // its graphics drawn ahead of their take, off this thread.
+            if let Some(p) = project.as_ref().filter(|p| !warmed.as_ref().is_some_and(|w| Arc::ptr_eq(w, p))) {
+                crate::warm::project(state, &ch.config.load().id, p);
+                warmed = Some(p.clone());
+            }
             // Its picture under the graphics keyed here: delayed as at the
             // mixer (the operator's switches never change it).
             let held = keyed_frames(&state.config.load().inputs, ch.config.load().background.as_deref(), project.as_deref());
@@ -1808,6 +1833,7 @@ mod tests {
         let (jobs, _rx) = mpsc::sync_channel(16);
         let mut pics = vec![Picture {
             id: "main".into(),
+            channel: "c".into(),
             settings: Default::default(),
             jobs,
             done: Default::default(),

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use ab_glyph::{Font, FontArc, OutlineCurve, ScaleFont};
 use cg_core::{TextAlign, VerticalAlign};
@@ -133,6 +133,16 @@ static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 
 pub fn fonts_changed() {
     GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    lock_faces().clear();
+}
+
+/// The font files read, by face (file and index, or name for the bundled
+/// ones): every renderer draws with the same font in memory, so the glyph
+/// outlines read by one ([`outline`]) serve the others.
+static FACES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, FontArc>>> = std::sync::OnceLock::new();
+
+fn lock_faces() -> std::sync::MutexGuard<'static, HashMap<String, FontArc>> {
+    FACES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub(crate) fn font_generation() -> u64 {
@@ -244,6 +254,16 @@ impl FontStore {
         if let Some(f) = self.cache.get(&id) {
             return Some(f.clone());
         }
+        let face = self.db.face(id).map(|f| match &f.source {
+            fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => {
+                format!("{}#{}", p.display(), f.index)
+            }
+            fontdb::Source::Binary(_) => format!("bin:{}#{}", f.post_script_name, f.index),
+        });
+        if let Some(f) = face.as_ref().and_then(|k| lock_faces().get(k).cloned()) {
+            self.cache.insert(id, f.clone());
+            return Some(f);
+        }
         let font = self
             .db
             .with_face_data(id, |data, index| {
@@ -251,6 +271,11 @@ impl FontStore {
             })
             .flatten()
             .map(FontArc::new)?;
+        // Read by another renderer meanwhile: that one, for all.
+        let font = match face {
+            Some(k) => lock_faces().entry(k).or_insert(font).clone(),
+            None => font,
+        };
         self.cache.insert(id, font.clone());
         Some(font)
     }
@@ -533,24 +558,41 @@ type Outlines = HashMap<
     usize,
     (
         FontArc,
-        HashMap<ab_glyph::GlyphId, Option<Rc<[OutlineCurve]>>>,
+        HashMap<ab_glyph::GlyphId, Option<Arc<[OutlineCurve]>>>,
     ),
 >;
 
 thread_local! {
+    /// The outlines this thread met (no lock to read them again).
     static OUTLINES: std::cell::RefCell<Outlines> = std::cell::RefCell::new(HashMap::new());
 }
 
+/// The outlines every thread met (the render threads share their fonts).
+static ALL_OUTLINES: std::sync::OnceLock<std::sync::Mutex<Outlines>> = std::sync::OnceLock::new();
+
 /// The outline of glyph `g` (None: nothing to draw), as `font.outline(g)` has it.
-pub(crate) fn outline(font: &FontArc, g: ab_glyph::GlyphId) -> Option<Rc<[OutlineCurve]>> {
+pub(crate) fn outline(font: &FontArc, g: ab_glyph::GlyphId) -> Option<Arc<[OutlineCurve]>> {
+    let at = font.font_data().as_ptr() as usize;
     OUTLINES.with(|o| {
         let mut o = o.borrow_mut();
         let (_, glyphs) = o
-            .entry(font.font_data().as_ptr() as usize)
+            .entry(at)
             .or_insert_with(|| (font.clone(), HashMap::new()));
         glyphs
             .entry(g)
-            .or_insert_with(|| font.outline(g).map(|o| o.curves.into()))
+            .or_insert_with(|| {
+                let mut all = ALL_OUTLINES
+                    .get_or_init(Default::default)
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let (_, shared) = all
+                    .entry(at)
+                    .or_insert_with(|| (font.clone(), HashMap::new()));
+                shared
+                    .entry(g)
+                    .or_insert_with(|| font.outline(g).map(|o| o.curves.into()))
+                    .clone()
+            })
             .clone()
     })
 }

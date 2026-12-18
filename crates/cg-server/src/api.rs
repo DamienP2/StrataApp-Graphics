@@ -154,6 +154,7 @@ pub fn router() -> Router<Shared> {
         .route("/api/channels/{id}/state", get(channel_state))
         .route("/api/channels/{id}/project", put(load_project))
         .route("/api/channels/{id}/command", post(channel_command))
+        .route("/api/channels/{id}/warm", post(channel_warm))
         .route(
             "/api/channels/{id}/undo",
             get(channel_undo_list).post(channel_undo),
@@ -2442,6 +2443,23 @@ async fn channel_command(
         .await
         .map(Json)
         .map_err(locked)
+}
+
+/// The operator prepares a graphic (cued in the Operator): the take in
+/// `cmd` is drawn ahead, off air, so that its first frame on air costs no
+/// more than the next ones (`crate::warm`). Nothing changes on the channel.
+async fn channel_warm(
+    State(s): State<Shared>,
+    auth::Acting(me, actor): auth::Acting,
+    station: OnStation,
+    Path(id): Path<String>,
+    Json(cmd): Json<cg_core::playout::Routed>,
+) -> ApiResult<impl IntoResponse> {
+    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    if let Some(p) = s.channel(&id).and_then(|ch| ch.loaded.get()) {
+        crate::warm::take(&s, &id, &p, cmd.command);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// A command refused: on a zone another operator holds (409), or wrong.

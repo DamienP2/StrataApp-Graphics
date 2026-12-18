@@ -21,14 +21,22 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tiny_skia::Pixmap;
 
-/// Frames a sprite is kept unused.
-const KEEP_FRAMES: u64 = 250;
-/// Memory for the sprites of one renderer, beyond which the oldest go.
+/// Memory for the sprites of one picture, beyond which the least recently
+/// used go. Nothing else drops a sprite: a graphic taken again, however
+/// long after, is laid from the sprites of the last time.
 const MAX_BYTES: usize = 256 << 20;
+/// Sprites kept for one layer of one graphic, drawn from different keys:
+/// the old and the new values of a cross-fade, the last few texts, and
+/// each frame of a value that animates (a bar growing as the graphic
+/// comes in: the graphic taken again plays them from here) — as many as
+/// `KEYS`, within `SLOT_BYTES` beyond the last `KEYS_MIN`.
+const KEYS: usize = 64;
+const KEYS_MIN: usize = 3;
+const SLOT_BYTES: usize = 24 << 20;
 
 pub(crate) struct Sprite {
     /// The picture; None: the layer draws out of its margin, drawn straight.
@@ -42,56 +50,108 @@ pub(crate) struct Sprite {
     used: u64,
 }
 
-/// The sprites of a renderer, by graphic on air and layer.
+impl Sprite {
+    fn bytes(&self) -> usize {
+        self.pm.as_ref().map_or(0, |p| p.data().len())
+    }
+}
+
+/// The sprites kept, by graphic and layer.
 #[derive(Default)]
-pub(crate) struct Sprites {
-    map: HashMap<(usize, u64), Sprite>,
+struct Kept {
+    map: HashMap<(u64, u64), Vec<Sprite>>,
     bytes: usize,
     tick: u64,
-    /// Layer definitions hashed (`Layer` as JSON), by address: made again
-    /// now and then, in case an address serves another layer.
-    defs: HashMap<usize, u64>,
+}
+
+/// The sprites of a picture, shared by the renderers drawing its frames
+/// (the engine's render threads, and the one drawing a graphic ahead of
+/// its take): what one drew, the others lay.
+#[derive(Clone, Default)]
+pub struct Shared(Arc<Mutex<Kept>>);
+
+impl Shared {
+    pub fn new() -> Shared {
+        Shared::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Bytes of the pictures kept (measures).
+    pub fn bytes(&self) -> usize {
+        self.lock().bytes
+    }
+}
+
+/// A layer's definition as last hashed at an address.
+struct Def {
+    /// The data of the graphic it was laid out for, hashed.
+    of: u64,
+    id: Box<str>,
+    hash: u64,
+    named: Arc<[String]>,
+}
+
+/// The sprites a renderer lays and makes (its own, unless shared).
+#[derive(Default)]
+pub(crate) struct Sprites {
+    kept: Shared,
+    /// Layer definitions hashed (`Layer` as JSON), by address, with the
+    /// layer's id and the data of the graphic it was laid out for (another
+    /// id or other data: another layer stands at the address); made again
+    /// now and then all the same. With it, the fields the definition
+    /// names (`{{field}}`).
+    defs: HashMap<usize, Def>,
+    frames: u64,
     /// Sprites drawn and laid again (tests, measures).
     pub made: u64,
     pub found: u64,
 }
 
 impl Sprites {
-    /// A frame begins: sprites unused for a while are dropped.
+    /// Lays and makes the sprites of `shared` from now on.
+    pub fn share(&mut self, shared: &Shared) {
+        self.kept = shared.clone();
+    }
+
+    /// A frame begins.
     pub fn frame(&mut self) {
-        self.tick += 1;
-        let tick = self.tick;
-        if tick.is_multiple_of(100) {
+        self.frames += 1;
+        if self.frames.is_multiple_of(100) {
             self.defs.clear();
         }
-        if self.map.is_empty() {
-            return;
-        }
-        let mut bytes = self.bytes;
-        self.map.retain(|_, s| {
-            let keep = tick - s.used <= KEEP_FRAMES;
-            if !keep {
-                bytes -= s.pm.as_ref().map_or(0, |p| p.data().len());
-            }
-            keep
-        });
-        self.bytes = bytes;
+        self.kept.lock().tick += 1;
     }
 
     pub fn clear(&mut self) {
-        self.map.clear();
+        let mut k = self.kept.lock();
+        k.map.clear();
+        k.bytes = 0;
+        drop(k);
         self.defs.clear();
-        self.bytes = 0;
     }
 
-    /// A layer's definition, hashed.
-    pub fn def(&mut self, layer: &cg_core::Layer) -> u64 {
+    /// A layer's definition, hashed; and the fields of the graphic's data
+    /// it names (`{{field}}`, as `cg_core::anim::interpolate_text` reads
+    /// them): what it shows of the data.
+    /// `of`: the data of the graphic the layer is laid out for (its
+    /// template's settings and lists follow it).
+    pub fn def(&mut self, layer: &cg_core::Layer, of: u64) -> (u64, Arc<[String]>) {
         let at = layer as *const cg_core::Layer as usize;
-        *self.defs.entry(at).or_insert_with(|| {
-            let mut k = Key::new();
-            k.add(&serde_json::to_vec(layer).unwrap_or_default());
-            k.finish()
-        })
+        if let Some(d) = self.defs.get(&at) {
+            if d.of == of && *d.id == *layer.id {
+                return (d.hash, d.named.clone());
+            }
+        }
+        let json = serde_json::to_string(layer).unwrap_or_default();
+        let mut k = Key::new();
+        k.add(json.as_bytes());
+        let made = (k.finish(), Arc::<[String]>::from(named_fields(&json)));
+        let def = Def { of, id: layer.id.as_str().into(), hash: made.0, named: made.1.clone() };
+        self.defs.insert(at, def);
+        made
     }
 
     fn id(layer: &str) -> u64 {
@@ -100,60 +160,105 @@ impl Sprites {
         k.finish()
     }
 
-    /// The sprite of (`item`, `layer`) if it was made from `key`: its
+    /// The sprite of (`item`, `layer`) made from `key`, if kept: its
     /// picture (None: the layer is drawn straight) and where it goes.
     pub fn get(
         &mut self,
-        item: usize,
+        item: u64,
         layer: &str,
         key: u64,
     ) -> Option<(Option<Arc<Pixmap>>, i32, i32)> {
-        let s = self.map.get_mut(&(item, Self::id(layer)))?;
-        if s.key != key {
-            return None;
-        }
-        s.used = self.tick;
+        let mut k = self.kept.lock();
+        let tick = k.tick;
+        let s = k
+            .map
+            .get_mut(&(item, Self::id(layer)))?
+            .iter_mut()
+            .find(|s| s.key == key)?;
+        s.used = tick;
         self.found += 1;
         Some((s.pm.clone(), s.x, s.y))
     }
 
-    /// Keeps a sprite just made (or the knowledge that the layer is drawn straight).
-    pub fn put(&mut self, item: usize, layer: &str, key: u64, pm: Option<Pixmap>, x: i32, y: i32) {
+    /// Keeps a sprite just made (or the knowledge that the layer is drawn
+    /// straight); the picture as kept.
+    pub fn put(
+        &mut self,
+        item: u64,
+        layer: &str,
+        key: u64,
+        pm: Option<Pixmap>,
+        x: i32,
+        y: i32,
+    ) -> Option<Arc<Pixmap>> {
         let pm = pm.map(Arc::new);
-        let k = (item, Self::id(layer));
-        if let Some(old) = self.map.remove(&k) {
-            self.bytes -= old.pm.as_ref().map_or(0, |p| p.data().len());
-        }
+        let slot = (item, Self::id(layer));
+        let mut guard = self.kept.lock();
+        let k = &mut *guard;
+        let tick = k.tick;
+        let mut freed = 0;
+        let of = k.map.entry(slot).or_default();
+        // Made by another renderer meanwhile: that one stays.
+        of.retain(|s| {
+            if s.key == key {
+                freed += s.bytes();
+            }
+            s.key != key
+        });
         let len = pm.as_ref().map_or(0, |p| p.data().len());
-        if self.bytes + len > MAX_BYTES {
-            // The oldest go first until it fits (never this one).
-            let mut by_age: Vec<((usize, u64), u64, usize)> = self
+        let mut held: usize = of.iter().map(Sprite::bytes).sum::<usize>() + len;
+        while of.len() >= KEYS || (of.len() >= KEYS_MIN && held > SLOT_BYTES) {
+            let oldest = (0..of.len()).min_by_key(|i| of[*i].used).unwrap_or(0);
+            let gone = of.remove(oldest).bytes();
+            freed += gone;
+            held -= gone;
+        }
+        of.push(Sprite { pm: pm.clone(), x, y, key, used: tick });
+        k.bytes = k.bytes + len - freed;
+        if k.bytes > MAX_BYTES {
+            // The least recently used go until it fits (never this one).
+            let mut by_age: Vec<((u64, u64), u64, u64)> = k
                 .map
                 .iter()
-                .map(|(k, s)| (*k, s.used, s.pm.as_ref().map_or(0, |p| p.data().len())))
+                .flat_map(|(at, v)| v.iter().map(|s| (*at, s.key, s.used)))
+                .filter(|(at, sk, _)| !(*at == slot && *sk == key))
                 .collect();
-            by_age.sort_by_key(|(_, used, _)| *used);
-            for (k, _, n) in by_age {
-                if self.bytes + len <= MAX_BYTES {
+            by_age.sort_by_key(|(_, _, used)| *used);
+            for (at, sk, _) in by_age {
+                if k.bytes <= MAX_BYTES {
                     break;
                 }
-                self.map.remove(&k);
-                self.bytes -= n;
+                if let Some(v) = k.map.get_mut(&at) {
+                    if let Some(i) = v.iter().position(|s| s.key == sk) {
+                        k.bytes -= v.remove(i).bytes();
+                    }
+                    if v.is_empty() {
+                        k.map.remove(&at);
+                    }
+                }
             }
         }
-        self.bytes += len;
         self.made += 1;
-        self.map.insert(
-            k,
-            Sprite {
-                pm,
-                x,
-                y,
-                key,
-                used: self.tick,
-            },
-        );
+        pm
     }
+}
+
+/// The fields `text` names between `{{` and `}}`, each once.
+fn named_fields(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        let key = after[..end].trim();
+        if !out.iter().any(|k| k == key) {
+            out.push(key.to_string());
+        }
+        rest = &after[end + 2..];
+    }
+    out
 }
 
 /// A hasher for the keys (what a sprite is drawn from).
@@ -208,7 +313,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_sprite_is_found_by_its_key_and_dropped_when_unused() {
+    fn a_sprite_is_found_by_its_key_however_long_after() {
         let mut s = Sprites::default();
         s.frame();
         s.put(0, "a", 7, Some(Pixmap::new(4, 4).unwrap()), 1, 2);
@@ -216,11 +321,64 @@ mod tests {
             .get(0, "a", 7)
             .is_some_and(|(p, x, y)| p.is_some() && x == 1 && y == 2));
         assert!(s.get(0, "a", 8).is_none());
-        for _ in 0..KEEP_FRAMES + 2 {
+        // Kept while the project is loaded: not forgotten after a while.
+        for _ in 0..10_000 {
             s.frame();
         }
+        assert!(s.get(0, "a", 7).is_some());
+        // Many keys a layer (the values of a cross-fade, the frames of a
+        // value that animates), the least recently used gone beyond.
+        for key in 8..8 + KEYS as u64 {
+            s.frame();
+            s.put(0, "a", key, Some(Pixmap::new(4, 4).unwrap()), 0, 0);
+        }
         assert!(s.get(0, "a", 7).is_none());
-        assert_eq!(s.bytes, 0);
+        assert!(s.get(0, "a", 8).is_some() && s.get(0, "a", 10).is_some());
+        assert_eq!(s.kept.bytes(), KEYS * 64);
+        // Big ones: the last few only.
+        for key in 100..110u64 {
+            s.frame();
+            s.put(1, "big", key, Some(Pixmap::new(2048, 1024).unwrap()), 0, 0);
+        }
+        assert!(s.get(1, "big", 109).is_some() && s.get(1, "big", 107).is_some());
+        assert!(s.get(1, "big", 106).is_none());
+        s.clear();
+        assert_eq!(s.kept.bytes(), 0);
+    }
+
+    /// What one renderer drew, the renderers sharing its sprites lay; the
+    /// same layer of another graphic is another sprite.
+    #[test]
+    fn the_fields_a_definition_names_are_found() {
+        assert_eq!(named_fields(r#"{"text":"{{ name }} — {{title}}","fill":"{{name}}"}"#), ["name", "title"]);
+        assert!(named_fields(r#"{"text":"no field {{"}"#).is_empty());
+    }
+
+    #[test]
+    fn renderers_share_their_sprites() {
+        let shared = Shared::new();
+        let (mut a, mut b) = (Sprites::default(), Sprites::default());
+        a.share(&shared);
+        b.share(&shared);
+        a.frame();
+        a.put(1, "title", 7, Some(Pixmap::new(4, 4).unwrap()), 0, 0);
+        b.frame();
+        assert!(b.get(1, "title", 7).is_some());
+        assert!(b.get(2, "title", 7).is_none());
+        assert_eq!((a.made, b.found), (1, 1));
+    }
+
+    #[test]
+    fn the_oldest_sprites_go_when_memory_is_full() {
+        let mut s = Sprites::default();
+        // 64 MB each: the fifth does not fit with the four before.
+        for i in 0..5u64 {
+            s.frame();
+            s.put(i, "big", 1, Some(Pixmap::new(4096, 4096).unwrap()), 0, 0);
+        }
+        assert!(s.kept.bytes() <= MAX_BYTES);
+        assert!(s.get(0, "big", 1).is_none());
+        assert!(s.get(4, "big", 1).is_some() && s.get(1, "big", 1).is_some());
     }
 
     #[test]

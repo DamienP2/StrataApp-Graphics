@@ -484,7 +484,7 @@ pub(crate) fn chain(d: &mut Draw, main: ab_glyph::FontArc, text: &str) -> Chain 
             .iter()
             .map(|i| tx::InlinePic {
                 pixmap: (!i.src.is_empty())
-                    .then(|| d.rd.image(&i.src).map(|p| Arc::new(p.clone())))
+                    .then(|| d.rd.image_shared(&i.src))
                     .flatten(),
                 height: i.height,
                 line_height: lh,

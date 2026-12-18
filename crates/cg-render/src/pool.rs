@@ -11,8 +11,9 @@ use std::time::{Duration, SystemTime};
 
 use tiny_skia::{IntSize, Pixmap};
 
-/// Spare buffers kept at most (a few frames in flight per picture).
-const SPARE: usize = 6;
+/// Spare buffers kept at most (the frames rendered ahead of a picture, and
+/// those its outputs still hold).
+const SPARE: usize = 12;
 /// Smaller buffers are left to the allocator.
 const MIN_LEN: usize = 1 << 20;
 

@@ -880,6 +880,18 @@ pub async fn run(
                 .ok_or_else(|| (StatusCode::NOT_FOUND, format!("no graphic `{item}`")))?;
             let id = it.id.clone();
             set_cue(channel, |c| c.cue = Some(id));
+            // Drawn ahead of its take.
+            if let Some(pr) = ch.loaded.get() {
+                let cmd = Command::Take {
+                    off: Default::default(),
+                    zone: p.item_zone(it).map(|z| z.id.clone()),
+                    layer: None,
+                    template_id: it.template_id.clone(),
+                    data: Some(it.data.clone()),
+                    rundown_id: Some(it.id.clone()),
+                };
+                crate::warm::take(s, channel, &pr, cmd);
+            }
             Ok(format!("cue {}", it.name))
         }
         Action::Continue { zone } => {

@@ -661,6 +661,31 @@ pub(crate) fn composite(
     );
 }
 
+/// A cross-fade, in place: `new` × (1 − `k`) + `old` × `k` (both
+/// premultiplied, the same size) — what both cover stays as opaque, the
+/// rest fades in or out. Where both are transparent costs nothing.
+pub(crate) fn cross_fade(new: &mut Pixmap, old: &Pixmap, k: f32) {
+    if (new.width(), new.height()) != (old.width(), old.height()) {
+        return;
+    }
+    let ko = (k.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let kn = 255 - ko;
+    let (nq, nr) = new.data_mut().as_chunks_mut::<16>();
+    let (oq, or) = old.data().as_chunks::<16>();
+    let mix = |n: &mut u8, o: u8| *n = (mul255(*n as u32, kn) + mul255(o as u32, ko)).min(255) as u8;
+    for (n, o) in nq.iter_mut().zip(oq) {
+        if u128::from_ne_bytes(*n) == 0 && u128::from_ne_bytes(*o) == 0 {
+            continue;
+        }
+        for (n, o) in n.iter_mut().zip(o) {
+            mix(n, *o);
+        }
+    }
+    for (n, o) in nr.iter_mut().zip(or) {
+        mix(n, *o);
+    }
+}
+
 /// The part of `src` in `region` laid over the same part of `pm` (both the
 /// same size), × `opacity`, × `mask`: what [`composite`] does there.
 pub(crate) fn composite_region(

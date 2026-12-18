@@ -536,6 +536,15 @@ export function Operator({ channelId }: { channelId: string | null }) {
     const off = r.id === cued ? { ...(pvFlags.noTracking ? { noTracking: true } : {}), ...(pvFlags.noMask ? { noMask: true } : {}) } : {};
     command({ action: 'take', zone: zoneOf(r)?.id, templateId: r.templateId, data: { ...dataOf(r), ...(tpl ? sourcePatch(tpl) : {}), ...extra }, rundownId: r.id, ...off });
   };
+  // The graphic prepared is drawn ahead on the server, with its values of now: its take costs no more than any frame.
+  const warmKey = item && operate && !simulation ? `${driven}|${item.id}|${JSON.stringify(draft)}` : '';
+  useEffect(() => {
+    if (!warmKey || !item || !driven) return;
+    const tpl = project?.templates.find((x) => x.id === item.templateId);
+    const body = { action: 'take', zone: zoneOf(item)?.id, templateId: item.templateId, data: { ...dataOf(item), ...(tpl ? sourcePatch(tpl) : {}) }, rundownId: item.id };
+    const t = setTimeout(() => void api('POST', `/api/channels/${encodeURIComponent(driven)}/warm`, body).catch(() => {}), 400);
+    return () => clearTimeout(t);
+  }, [warmKey]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The NEXT row the operator chose for a data set of the graphic on air (in the cued item), if it is that one. */
   const nextRowOf = (onAir: PlayoutItem, key: string) => (item && onAirByItem.get(item.id) === onAir ? parseInt(draft[rowKey(key)] ?? '', 10) || undefined : undefined);
   /** The graphic after `r` in the playlist (the first again when it loops). */

@@ -53,6 +53,22 @@ pub fn prioritize(work: Work) {
     let _ = work;
 }
 
+/// Lowers the calling thread below ordinary work (best effort): what may
+/// wait as long as it takes (graphics drawn ahead of their take).
+pub fn background() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: the niceness of the calling thread only (on Linux, `who` 0
+    // with PRIO_PROCESS is the calling thread).
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+    }
+    #[cfg(target_os = "macos")]
+    // SAFETY: sets the QoS class of the calling thread only.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
+}
+
 /// The real-time priority the Core gives (`STRATA_RT_PRIORITY`, 1 to 99).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn rt_priority(v: Option<&str>) -> Option<i32> {

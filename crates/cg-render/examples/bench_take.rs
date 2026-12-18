@@ -82,7 +82,14 @@ fn main() {
         };
         let name = f.file_name().unwrap().to_string_lossy().to_string();
         let cache = FrameCache::new();
-        let mut rs: Vec<Renderer> = (0..nr).map(|_| Renderer::new(std::env::temp_dir().join("bench-assets"))).collect();
+        // As the engine's render threads: their sprites shared.
+        let sprites = cg_render::SharedSprites::new();
+        let renderer = || {
+            let mut r = Renderer::new(std::env::temp_dir().join("bench-assets"));
+            r.share_sprites(&sprites);
+            r
+        };
+        let mut rs: Vec<Renderer> = (0..nr).map(|_| renderer()).collect();
         let mut st = ChannelState::default();
         let mut tick = 0usize;
         let mut run = |st: &mut ChannelState, n: usize| -> Vec<f64> {
@@ -132,5 +139,33 @@ fn main() {
         let _ = run(&mut st, 300);
         let _ = st.apply(&p, Command::take(&under.zone, &under.id));
         line("taken again after 6 s", &run(&mut st, 100));
+        // Another graphic, prepared by the operator: drawn ahead of its take
+        // by another renderer (the server's `warm`), then taken.
+        let _ = st.apply(&p, Command::Clear { zone: Some(under.zone.clone()), layer: None });
+        let _ = run(&mut st, 50);
+        let other = under.fields.first().map(|f| (f.key.clone(), "Préparé d'avance".to_string()));
+        let take = Command::Take {
+            off: Default::default(),
+            zone: Some(under.zone.clone()),
+            layer: None,
+            template_id: under.id.clone(),
+            data: Some(other.into_iter().collect()),
+            rundown_id: None,
+        };
+        let mut warm = renderer();
+        let mut alone = ChannelState::default();
+        let _ = alone.apply(&p, take.clone());
+        let t = Instant::now();
+        for _ in 0..250 {
+            alone.tick(1.0);
+            let _ = warm.render_channel_at(&p, &alone, out, "Europe/Paris", 0.0);
+            if !alone.layers.values().any(|it| it.phase == cg_core::playout::Phase::Playing) {
+                break;
+            }
+        }
+        let ahead = t.elapsed().as_secs_f64() * 1000.0;
+        let _ = st.apply(&p, take);
+        line("prepared, then taken", &run(&mut st, 100));
+        println!("  (drawn ahead in {ahead:.0} ms, off the render threads; sprites kept: {} MB)", sprites.bytes() >> 20);
     }
 }

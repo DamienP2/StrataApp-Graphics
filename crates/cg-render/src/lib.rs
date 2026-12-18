@@ -33,6 +33,7 @@ use cg_core::{
 use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform};
 
 pub use cache::FrameCache;
+pub use sprite::Shared as SharedSprites;
 pub use text::{fonts_changed, FontFamily, FontStore, BUNDLED_FONTS};
 pub use wid::qrcode::qr_modules_ec;
 
@@ -144,7 +145,8 @@ pub struct Renderer {
     fonts: FontStore,
     font_generation: u64,
     assets_dir: PathBuf,
-    images: HashMap<String, Option<Pixmap>>,
+    /// The pictures met, decoded (shared with the other renderers: `DECODED`).
+    images: HashMap<String, Option<Arc<Pixmap>>>,
     live: Option<Arc<dyn LiveInputs>>,
     /// Frames kept and layouts remembered (off: everything drawn from scratch).
     caching: bool,
@@ -215,7 +217,8 @@ struct Steps {
     under: bool,
     /// Drawing a layer in two steps: its second one not begun yet.
     split: bool,
-    /// Inside a cross-fade (the graphic drawn twice: no sprites).
+    /// Values sliding or turning over (the layers showing them drawn
+    /// moved in their box, twice): no sprites.
     fading: bool,
     /// Drawing the sprite of a layer drawn in two steps: its first only.
     base_only: bool,
@@ -299,6 +302,8 @@ fn with_presence<'a, 'b>(
 struct OnAir<'p> {
     layer: u32,
     item: &'p cg_core::PlayoutItem,
+    /// The graphic replaced in its zone, going under the new one.
+    going: bool,
     /// Below 1: the graphic replaced in a « Fade » zone, fading out under the
     /// new one, or fading in or out the way a Logic said (« How… »).
     alpha: f32,
@@ -309,25 +314,71 @@ struct OnAir<'p> {
     /// Laid out for the format, with the operator's settings.
     set: std::cell::OnceCell<std::borrow::Cow<'p, Template>>,
     logic: std::cell::OnceCell<Logic>,
-    /// What the graphic's state is drawn from (`sprite`), hashed.
-    key: std::cell::OnceCell<u64>,
+    /// What the graphic's state is drawn from (`sprite`), hashed
+    /// (`item_key`, `full_key`, `data_key`).
+    key: std::cell::OnceCell<(u64, u64, u64)>,
     /// Its data as shown now (values counting on their way).
     data: std::borrow::Cow<'p, Data>,
 }
 
-/// A graphic on air, hashed (its template, data, widget states and clocks:
-/// its timeline frame and age aside, which the layers' values and motion
-/// keys carry).
+/// A graphic on air, hashed for the sprites of the layers that read only
+/// their own values and texts (a text, a shape, a folder): its template,
+/// and the properties a Logic changed (« Animate a property »). Its data
+/// is not in it: such a layer's sprite follows the fields it shows
+/// (`Renderer::sprite_key`), so one field changed does not draw the others
+/// again.
 fn item_key(item: &cg_core::PlayoutItem) -> u64 {
     let mut k = sprite::Key::new();
-    k.add(&item.template_id).add(&item.data);
-    k.add(&serde_json::to_string(&item.widgets).unwrap_or_default());
-    k.add(&serde_json::to_string(&item.clocks).unwrap_or_default());
-    // Properties a Logic changed (« Animate a property »).
+    k.add(&item.template_id);
     if !item.tweaks.is_empty() {
         k.add(&serde_json::to_string(&item.tweaks).unwrap_or_default());
     }
     k.finish()
+}
+
+/// A graphic on air, hashed for the sprites of its widgets (they read its
+/// data and their states as they please): [`item_key`], `data`, the widget
+/// states and clocks — its timeline frame and age aside, which the layers'
+/// values and motion keys carry.
+fn full_key(item: &cg_core::PlayoutItem, data: &Data) -> u64 {
+    let mut k = sprite::Key::new();
+    k.add(&item_key(item)).add(data);
+    k.add(&serde_json::to_string(&item.widgets).unwrap_or_default());
+    k.add(&serde_json::to_string(&item.clocks).unwrap_or_default());
+    k.finish()
+}
+
+fn data_key(data: &Data) -> u64 {
+    let mut k = sprite::Key::new();
+    k.add(data);
+    k.finish()
+}
+
+/// [`item_key`], [`full_key`] and the data hashed, of a graphic shown with `data`.
+fn keys_of(item: &cg_core::PlayoutItem, data: &Data) -> (u64, u64, u64) {
+    (item_key(item), full_key(item, data), data_key(data))
+}
+
+/// Which graphic a sprite is of, whatever else is on air (a graphic taken
+/// or cleared on another layer leaves it alone): its playout layer, its
+/// template, and whether it is the one going.
+fn item_slot(layer: u32, template: &str, going: bool) -> u64 {
+    let mut k = sprite::Key::new();
+    k.add(&layer).add(template).add(&going);
+    k.finish()
+}
+
+/// Layers whose picture comes from their own values, their text and the
+/// fields their definition names (`{{field}}`), nothing else of the graphic.
+fn reads_own_fields(kind: &LayerKind) -> bool {
+    matches!(
+        kind,
+        LayerKind::Text { .. }
+            | LayerKind::Rect { .. }
+            | LayerKind::Ellipse { .. }
+            | LayerKind::Polygon { .. }
+            | LayerKind::Group { lottie: None, .. }
+    )
 }
 
 /// `t` laid out for `format`, with the settings in `data`.
@@ -430,10 +481,14 @@ struct Ctx<'a> {
     fps: f64,
     /// The project's language (texts without their own).
     lang: &'a str,
-    /// The graphic on air: its index among those on air and its state
-    /// hashed (`item_key`), for the sprites.
-    item_index: usize,
+    /// The graphic on air, for the sprites: which one it is (`item_slot`),
+    /// and its state hashed (`item_key`, `full_key`).
+    item_slot: u64,
     item_key: u64,
+    full_key: u64,
+    /// Its data, hashed (its template is laid out for it: the settings,
+    /// the rows of its lists).
+    data_key: u64,
     /// The template fixed to the set: where its picture goes (its pose,
     /// moved as its camera sees the set now), and whether that camera moves
     /// it (drawn again on each frame); none: where it was designed.
@@ -455,8 +510,10 @@ impl<'a> Ctx<'a> {
             item: self.item,
             fps: self.fps,
             lang: self.lang,
-            item_index: self.item_index,
+            item_slot: self.item_slot,
             item_key: self.item_key,
+            full_key: self.full_key,
+            data_key: self.data_key,
             place: self.place,
             people: self.people,
         }
@@ -671,6 +728,14 @@ impl Renderer {
         self.sprites_on = on;
     }
 
+    /// Lays and makes the sprites of `shared` from now on: the renderers
+    /// drawing the frames of one picture (the engine's render threads, the
+    /// one drawing a graphic ahead of its take) share theirs, so that what
+    /// one drew the others lay.
+    pub fn share_sprites(&mut self, shared: &SharedSprites) {
+        self.sprites.share(shared);
+    }
+
     /// Sprites made and laid again so far (measures).
     pub fn sprite_counts(&self) -> (u64, u64) {
         (self.sprites.made, self.sprites.found)
@@ -796,6 +861,7 @@ impl Renderer {
         self.images.clear();
         self.scaled.clear();
         self.assets_generation += 1;
+        lock_decoded().clear();
     }
 
     /// A still picture (`/assets/…`) filling the whole frame, cropped to the
@@ -920,14 +986,16 @@ impl Renderer {
                     .filter(|(_, k)| k.alpha > 0.0);
                 going
                     .into_iter()
-                    .chain([(item, item.look())])
-                    .map(|(it, k)| (*l, it, k))
+                    .map(|(it, k)| (it, k, true))
+                    .chain([(item, item.look(), false)])
+                    .map(|(it, k, going)| (*l, it, k, going))
             })
-            .filter(|(_, _, k)| k.alpha > 0.0)
-            .filter_map(|(l, item, look)| {
+            .filter(|(_, _, k, _)| k.alpha > 0.0)
+            .filter_map(|(l, item, look, going)| {
                 project.template(&item.template_id).map(|t| OnAir {
                     layer: l,
                     item,
+                    going,
                     alpha: look.alpha,
                     dx: look.dx as f32,
                     dy: look.dy as f32,
@@ -1005,8 +1073,10 @@ impl Renderer {
                     item: Some(a.item),
                     fps,
                     lang: &project.language,
-                    item_index: $i,
-                    item_key: *a.key.get_or_init(|| item_key(a.item)),
+                    item_slot: item_slot(a.layer, &a.item.template_id, a.going),
+                    item_key: a.key.get_or_init(|| keys_of(a.item, &a.item.data)).0,
+                    full_key: a.key.get_or_init(|| keys_of(a.item, &a.item.data)).1,
+                    data_key: a.key.get_or_init(|| keys_of(a.item, &a.item.data)).2,
                     // Its camera: fixed to the set (its tracking not cut),
                     // behind the people it sees (its mask not cut; nobody
                     // found: in front of them).
@@ -1171,22 +1241,26 @@ impl Renderer {
                 );
                 self.enter_step(pm);
                 self.steps.whole += 1;
-                self.steps.fading = true;
-                let mut going = Pixmap::new(pm.width(), pm.height()).expect("valid size");
+                // Its layers laid from their sprites, as when it was on air.
+                let mut going = pool::pixmap(pm.width(), pm.height());
                 self.draw_children(&mut going, ctx, None, root, 1.0, zone_mask.as_ref());
-                pm.draw_pixmap(
-                    0,
-                    0,
-                    going.as_ref(),
-                    &PixmapPaint {
-                        opacity: alpha,
-                        ..Default::default()
-                    },
-                    shift,
-                    None,
-                );
+                let (fx, fy) = (shift.tx.floor(), shift.ty.floor());
+                if shift.tx == fx && shift.ty == fy {
+                    scaled::composite(pm, &going, fx as i32, fy as i32, alpha, None);
+                } else {
+                    scaled::composite_bilinear(
+                        pm,
+                        &going,
+                        fx as i32,
+                        fy as i32,
+                        shift.tx - fx,
+                        shift.ty - fy,
+                        alpha,
+                        None,
+                    );
+                }
+                pool::give(going.take());
                 self.steps.whole -= 1;
-                self.steps.fading = false;
                 continue;
             }
             // Values sliding or turning over (a data source changed them): the
@@ -1248,6 +1322,8 @@ impl Renderer {
                     template: &t_old,
                     data: &old_data,
                     logic: &logic,
+                    full_key: full_key(item, &old_data),
+                    data_key: data_key(&old_data),
                     ..ctx.at_frame(ctx.frame)
                 };
                 self.steps.anim = Some(ValueAnim { layers, old: true });
@@ -1266,9 +1342,9 @@ impl Renderer {
                 Some((k, old_data)) => {
                     self.enter_step(pm);
                     self.steps.whole += 1;
-                    self.steps.fading = true;
                     let (w, h) = (pm.width(), pm.height());
-                    let mut new = Pixmap::new(w, h).expect("valid size");
+                    // The layers both show are laid from the same sprites.
+                    let mut new = pool::pixmap(w, h);
                     self.draw_children(&mut new, ctx, None, root, 1.0, zone_mask.as_ref());
                     let clock = cg_core::logic::Clock {
                         secs: item.age / fps,
@@ -1287,43 +1363,17 @@ impl Renderer {
                         template: &t_old,
                         data: old_data,
                         logic: &logic,
+                        full_key: full_key(item, old_data),
+                        data_key: data_key(old_data),
                         ..ctx.at_frame(ctx.frame)
                     };
-                    let mut old = Pixmap::new(w, h).expect("valid size");
+                    let mut old = pool::pixmap(w, h);
                     self.draw_children(&mut old, &old_ctx, None, root, 1.0, zone_mask.as_ref());
-                    let mut mix = Pixmap::new(w, h).expect("valid size");
-                    let paint = |opacity: f32, blend_mode| PixmapPaint {
-                        opacity,
-                        blend_mode,
-                        ..Default::default()
-                    };
-                    let id = Transform::identity();
-                    mix.draw_pixmap(
-                        0,
-                        0,
-                        new.as_ref(),
-                        &paint(1.0 - k, tiny_skia::BlendMode::SourceOver),
-                        id,
-                        None,
-                    );
-                    mix.draw_pixmap(
-                        0,
-                        0,
-                        old.as_ref(),
-                        &paint(k, tiny_skia::BlendMode::Plus),
-                        id,
-                        None,
-                    );
-                    pm.draw_pixmap(
-                        0,
-                        0,
-                        mix.as_ref(),
-                        &paint(1.0, tiny_skia::BlendMode::SourceOver),
-                        id,
-                        None,
-                    );
+                    scaled::cross_fade(&mut new, &old, k);
+                    scaled::composite(pm, &new, 0, 0, 1.0, None);
+                    pool::give(new.take());
+                    pool::give(old.take());
                     self.steps.whole -= 1;
-                    self.steps.fading = false;
                 }
             }
         }
@@ -1439,12 +1489,18 @@ impl Renderer {
             item: None,
             fps: project.frame_rate.as_f64().max(1.0),
             lang: &project.language,
-            item_index: 0,
+            item_slot: item_slot(0, &template.id, false),
             item_key: {
+                let mut k = sprite::Key::new();
+                k.add(&template.id);
+                k.finish()
+            },
+            full_key: {
                 let mut k = sprite::Key::new();
                 k.add(&template.id).add(data);
                 k.finish()
             },
+            data_key: data_key(data),
             place: None,
             people: None,
         };
@@ -1995,11 +2051,24 @@ impl Renderer {
                     }
             )
         }
+        // What a layer reads of the graphic: the fields its definition
+        // names, as shown now, when it reads nothing else; else all of it.
+        // (The styled parts of a text come from its definition and those
+        // fields too: the text itself is kept without their tags.)
+        fn of_graphic(k: &mut sprite::Key, ctx: &Ctx, l: &cg_core::Layer, named: &[String]) {
+            if reads_own_fields(&l.kind) {
+                k.add(&ctx.item_key);
+                for field in named {
+                    k.add(&ctx.data.get(field));
+                }
+            } else {
+                k.add(&ctx.full_key);
+            }
+        }
         let mut k = sprite::Key::new();
-        k.add(&ctx.item_key)
-            .add(&ctx.template.id)
-            .add(&ctx.template.revision)
-            .add(&self.sprites.def(r.layer));
+        let (def, named) = self.sprites.def(r.layer, ctx.data_key);
+        k.add(&ctx.template.id).add(&ctx.template.revision).add(&def);
+        of_graphic(&mut k, ctx, r.layer, &named);
         for (p, v) in &r.values {
             if !PLACE.contains(p) {
                 k.add(p);
@@ -2044,10 +2113,12 @@ impl Renderer {
                     .iter()
                     .filter(|l| l.parent.as_deref() == Some(parent))
                 {
-                    k.add(&self.sprites.def(l));
+                    let (def, named) = self.sprites.def(l, ctx.data_key);
+                    k.add(&def);
                     if !l.shown_at(ctx.frame) {
                         continue;
                     }
+                    of_graphic(&mut k, ctx, l, &named);
                     let mut c = resolve_layer(l, ctx.frame, ctx.data, hold);
                     if let Some(runs) = cg_core::rich::layer_runs(ctx.template, l, ctx.data) {
                         c.text = Some(runs.into_iter().map(|r| r.text).collect());
@@ -2218,7 +2289,7 @@ impl Renderer {
             k.add(&key).add(&true);
             key = k.finish();
         }
-        if let Some((spm, x, y)) = self.sprites.get(ctx.item_index, &r.layer.id, key) {
+        if let Some((spm, x, y)) = self.sprites.get(ctx.item_slot, &r.layer.id, key) {
             let Some(spm) = spm else {
                 return false;
             };
@@ -2252,14 +2323,14 @@ impl Renderer {
             // Drawn beyond the margin: straight, and remembered so.
             if self.caching && self.pending == pending {
                 self.sprites
-                    .put(ctx.item_index, &r.layer.id, key, None, x0, y0);
+                    .put(ctx.item_slot, &r.layer.id, key, None, x0, y0);
             }
             return false;
         }
         lay(pm, &spm, x0, y0);
         if self.caching && self.pending == pending {
             self.sprites
-                .put(ctx.item_index, &r.layer.id, key, Some(spm), x0, y0);
+                .put(ctx.item_slot, &r.layer.id, key, Some(spm), x0, y0);
         }
         true
     }
@@ -3278,7 +3349,7 @@ impl Renderer {
         clip: Option<tiny_skia::IntRect>,
     ) -> Option<(u32, u32)> {
         self.image(src)?;
-        let img = self.images.get(src)?.as_ref()?;
+        let img = self.images.get(src)?.as_deref()?;
         scaled_picture(
             &mut self.scaled,
             pm,
@@ -3295,7 +3366,7 @@ impl Renderer {
 
     fn image(&mut self, src: &str) -> Option<&Pixmap> {
         if !self.images.contains_key(src) {
-            let loaded = load_image(&self.assets_dir, src);
+            let loaded = decoded(&self.assets_dir, src);
             if loaded.is_none() {
                 // A web picture not fetched yet: asked for, and looked for again.
                 if is_url(src) {
@@ -3307,8 +3378,51 @@ impl Renderer {
             }
             self.images.insert(src.to_string(), loaded);
         }
-        self.images.get(src).and_then(Option::as_ref)
+        self.images.get(src).and_then(Option::as_deref)
     }
+
+    /// The same, to keep.
+    pub(crate) fn image_shared(&mut self, src: &str) -> Option<Arc<Pixmap>> {
+        self.image(src)?;
+        self.images.get(src).cloned().flatten()
+    }
+}
+
+/// The pictures decoded, by assets folder and name: decoded once for every
+/// renderer (the render threads of every picture, the thumbnails), and
+/// ahead of their first frame when a project is loaded ([`preload_images`]).
+type Decoded = HashMap<(PathBuf, String), Arc<Pixmap>>;
+static DECODED: std::sync::OnceLock<std::sync::Mutex<Decoded>> = std::sync::OnceLock::new();
+/// Held while a picture is decoded: a renderer asking for the same one
+/// waits for it instead of decoding it too.
+static DECODING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_decoded() -> std::sync::MutexGuard<'static, Decoded> {
+    DECODED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The picture `src` of `assets_dir`, decoded (now, if no renderer met it yet).
+fn decoded(assets_dir: &Path, src: &str) -> Option<Arc<Pixmap>> {
+    let key = (assets_dir.to_path_buf(), src.to_string());
+    if let Some(p) = lock_decoded().get(&key) {
+        return Some(p.clone());
+    }
+    let _one = DECODING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = lock_decoded().get(&key) {
+        return Some(p.clone());
+    }
+    let p = Arc::new(load_image(assets_dir, src)?);
+    lock_decoded().insert(key, p.clone());
+    Some(p)
+}
+
+/// Decodes the pictures `srcs` of `assets_dir` ahead of the frames showing
+/// them (a project just loaded: off the render threads); how many it read.
+pub fn preload_images<'a>(assets_dir: &Path, srcs: impl IntoIterator<Item = &'a str>) -> usize {
+    srcs.into_iter()
+        .filter(|s| !is_url(s))
+        .filter(|s| decoded(assets_dir, s).is_some())
+        .count()
 }
 
 /// Draws `img` (named `key`) through `img_tf`: kept scaled when the

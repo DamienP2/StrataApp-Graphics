@@ -57,6 +57,7 @@ mod timecode;
 mod tpllib;
 mod tracking;
 mod visca;
+mod warm;
 mod web;
 mod webimages;
 mod webproxy;
@@ -299,7 +300,7 @@ pub async fn serve(
             tokio::spawn(schedule::run(shared.clone())),
             // The picture library's updates, looked for once a week.
             tokio::spawn(iconlib::run(shared.clone())),
-            tokio::spawn(engine::give_back_memory()),
+            tokio::spawn(engine::give_back_memory(shared.clone())),
             // The destinations of the Core the channels are sent to.
             tokio::spawn(dests::run(shared.clone())),
         ];

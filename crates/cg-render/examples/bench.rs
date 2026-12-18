@@ -88,8 +88,14 @@ fn main() {
                 );
             }
             let cache = FrameCache::new();
+            // As the engine's render threads: their sprites shared.
+            let sprites = cg_render::SharedSprites::new();
             let mut renderers: Vec<Renderer> = (0..nr)
-                .map(|_| Renderer::new(std::env::temp_dir().join("bench-assets")))
+                .map(|_| {
+                    let mut r = Renderer::new(std::env::temp_dir().join("bench-assets"));
+                    r.share_sprites(&sprites);
+                    r
+                })
                 .collect();
             if std::env::var_os("NOSPRITES").is_some() {
                 renderers.iter_mut().for_each(|r| r.set_sprites(false));
