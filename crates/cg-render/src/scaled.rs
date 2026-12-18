@@ -661,6 +661,52 @@ pub(crate) fn composite(
     );
 }
 
+/// The part of `src` in `region` laid over the same part of `pm` (both the
+/// same size), × `opacity`, × `mask`: what [`composite`] does there.
+pub(crate) fn composite_region(
+    pm: &mut Pixmap,
+    src: &Pixmap,
+    region: IntRect,
+    opacity: f32,
+    mask: Option<&Mask>,
+) {
+    let (fw, fh) = (pm.width() as i32, pm.height() as i32);
+    if (src.width() as i32, src.height() as i32) != (fw, fh) {
+        return composite(pm, src, 0, 0, opacity, mask);
+    }
+    let (lx, ly) = (region.left().max(0), region.top().max(0));
+    let (rx, ry) = (region.right().min(fw), region.bottom().min(fh));
+    let op = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+    if rx <= lx || ry <= ly || op == 0 {
+        return;
+    }
+    let mask = mask.filter(|m| (m.width(), m.height()) == (pm.width(), pm.height()));
+    let mdata = mask.map(|m| m.data());
+    let sdata = src.data();
+    let n = (rx - lx) as usize;
+    let dst = pm.data_mut();
+    for y in ly..ry {
+        let row = (y * fw + lx) as usize;
+        let d = &mut dst[row * 4..(row + n) * 4];
+        let s = &sdata[row * 4..(row + n) * 4];
+        lay_row(d, s, mdata.map(|m| &m[row..row + n]), op);
+    }
+}
+
+/// `region` of `pm` made transparent again.
+pub(crate) fn clear_region(pm: &mut Pixmap, region: IntRect) {
+    let (fw, fh) = (pm.width() as i32, pm.height() as i32);
+    let (lx, ly) = (region.left().max(0), region.top().max(0));
+    let (rx, ry) = (region.right().min(fw), region.bottom().min(fh));
+    if rx <= lx || ry <= ly {
+        return;
+    }
+    let data = pm.data_mut();
+    for y in ly..ry {
+        data[((y * fw + lx) * 4) as usize..((y * fw + rx) * 4) as usize].fill(0);
+    }
+}
+
 /// [`composite`] of a `sw` × `sh` premultiplied RGBA buffer.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn composite_bytes(
@@ -1015,5 +1061,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A frame-sized picture laid in a strip, at an opacity, through a
+    /// mask: what tiny-skia draws there (to a level), nothing elsewhere;
+    /// the strip cleared after leaves the picture as it was.
+    #[test]
+    fn a_region_is_laid_as_tiny_skia_draws_it() {
+        let mut src = Pixmap::new(120, 90).unwrap();
+        composite(&mut src, &picture(100, 40), 10, 30, 1.0, None);
+        let region = IntRect::from_ltrb(4, 28, 118, 72).unwrap();
+        let m = mask();
+        for opacity in [1.0, 0.6] {
+            let mut ours = frame();
+            composite_region(&mut ours, &src, region, opacity, Some(&m));
+            let mut theirs = frame();
+            let paint = tiny_skia::PixmapPaint { opacity, ..Default::default() };
+            theirs.draw_pixmap(0, 0, src.as_ref(), &paint, Transform::identity(), Some(&m));
+            let worst = ours.data().iter().zip(theirs.data()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            assert!(worst <= 1, "{worst} levels apart at {opacity}");
+        }
+        // Outside the strip: untouched.
+        let mut f = frame();
+        let small = IntRect::from_ltrb(20, 40, 60, 50).unwrap();
+        composite_region(&mut f, &src, small, 1.0, None);
+        for (i, (a, b)) in f.data().chunks(4).zip(frame().data().chunks(4)).enumerate() {
+            let (x, y) = (i % 120, i / 120);
+            if !(20..60).contains(&x) || !(40..50).contains(&y) {
+                assert_eq!(a, b);
+            }
+        }
+        clear_region(&mut src, IntRect::from_ltrb(0, 0, 120, 90).unwrap());
+        assert!(src.data().iter().all(|b| *b == 0));
     }
 }

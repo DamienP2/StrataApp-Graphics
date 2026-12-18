@@ -157,6 +157,9 @@ pub struct Renderer {
     steps: Steps,
     /// A frame-sized picture for the drop shadows (cleared before each use).
     scratch: Option<Pixmap>,
+    /// A frame-sized picture for the folders laid faded (`draw_faded`),
+    /// kept transparent between uses.
+    faded: Option<Pixmap>,
     /// Pictures kept scaled to the size they are drawn at (see `scaled`).
     scaled: scaled::Scaled,
     /// Masks kept from frame to frame (faded zones, `mask::Kept`).
@@ -623,6 +626,7 @@ impl Renderer {
             pending: false,
             steps: Steps::default(),
             scratch: None,
+            faded: None,
             scaled: Default::default(),
             over: None,
             masks: Default::default(),
@@ -2544,12 +2548,21 @@ impl Renderer {
         mask: Option<&Mask>,
         rect: Option<Rect>,
     ) {
-        let mut content = match self.scratch.take() {
-            Some(mut c) if (c.width(), c.height()) == (pm.width(), pm.height()) => {
-                c.fill(tiny_skia::Color::TRANSPARENT);
-                c
-            }
-            _ => match Pixmap::new(pm.width(), pm.height()) {
+        let (fw, fh) = (pm.width(), pm.height());
+        // What it can cover: its crop or clip on the frame (rows going by
+        // in a strip: a ticker), or the whole frame without one.
+        let whole = tiny_skia::IntRect::from_xywh(0, 0, fw, fh).expect("a frame");
+        let region = match rect {
+            Some(rc) => match scaled::device_bounds(rc, tf, fw, fh) {
+                Some(b) => b,
+                None => return,
+            },
+            None => whole,
+        };
+        // Kept transparent between uses (only `region` is cleared after).
+        let mut content = match self.faded.take() {
+            Some(c) if (c.width(), c.height()) == (fw, fh) => c,
+            _ => match Pixmap::new(fw, fh) {
                 Some(c) => c,
                 None => return,
             },
@@ -2557,13 +2570,10 @@ impl Renderer {
         let cut = rect.map(|rc| build_mask(&content, None, rc, tf));
         self.draw_layer(&mut content, ctx, r, tf, 1.0, cut.as_ref());
         self.draw_children(&mut content, ctx, Some(&r.layer.id), tf, 1.0, cut.as_ref());
-        let paint = PixmapPaint {
-            opacity,
-            ..PixmapPaint::default()
-        };
-        pm.draw_pixmap(0, 0, content.as_ref(), &paint, Transform::identity(), mask);
+        scaled::composite_region(pm, &content, region, opacity, mask);
         if self.caching {
-            self.scratch = Some(content);
+            scaled::clear_region(&mut content, region);
+            self.faded = Some(content);
         }
     }
 
