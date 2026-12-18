@@ -641,18 +641,20 @@ impl Mixer {
                 // The source's pictures in turn, at the channel's frames.
                 let mut sync = strata_mxl::FrameSync::new();
                 loop {
-                    let next = match rx.try_recv() {
-                        Ok(f) => Ok(f),
+                    let (next, waited) = match rx.try_recv() {
+                        Ok(f) => (Ok(f), Duration::ZERO),
                         Err(mpsc::TryRecvError::Disconnected) => break,
                         Err(mpsc::TryRecvError::Empty) => {
                             watched.waiting();
-                            rx.recv()
+                            let since = Instant::now();
+                            let f = rx.recv();
+                            (f, since.elapsed())
                         }
                     };
                     let Ok((frame, at)) = next else {
                         break;
                     };
-                    watched.working();
+                    watched.working(waited);
                     let held = Duration::from_micros(hold.load(Ordering::Relaxed));
                     let video = inputs.synced(&source, &mut sync, at, held);
                     let c = sync.counts();
@@ -736,22 +738,29 @@ fn render_loop(
     // In real time when the Core allows, watched by the clock (`rt`).
     watch.start();
     loop {
-        // A job at hand, or a wait for one (said to the watch).
-        let job = {
-            let rx = lock(&rx);
-            match rx.try_recv() {
-                Ok(job) => Ok(job),
+        // A job at hand; else a wait for one, or for the thread that waits
+        // for one already (said to the watch: its time at work starts again).
+        let at_hand = match rx.try_lock() {
+            Ok(rx) => match rx.try_recv() {
+                Ok(job) => Some(job),
                 Err(mpsc::TryRecvError::Disconnected) => return,
-                Err(mpsc::TryRecvError::Empty) => {
-                    watch.waiting();
-                    rx.recv()
+                Err(mpsc::TryRecvError::Empty) => None,
+            },
+            Err(_) => None,
+        };
+        let (job, waited) = match at_hand {
+            Some(job) => (job, Duration::ZERO),
+            None => {
+                watch.waiting();
+                let since = Instant::now();
+                match lock(&rx).recv() {
+                    Ok(job) => (job, since.elapsed()),
+                    Err(_) => return,
                 }
             }
         };
-        let Ok((tick, project, channel, shown_ms)) = job else {
-            return;
-        };
-        watch.working();
+        let (tick, project, channel, shown_ms) = job;
+        watch.working(waited);
         let t = Instant::now();
         let frame = match project {
             Some(p) => renderer.render_channel_cached(&p, &channel, out, &tz, shown_ms, &cache),

@@ -40,6 +40,9 @@ pub enum Work {
 /// app at a second).
 pub const BUSY_LIMIT: Duration = Duration::from_millis(250);
 
+/// A wait for work shorter than this was no sleep (the work came first).
+const SLEPT: Duration = Duration::from_micros(100);
+
 /// The real-time priority of `work` (None: it keeps the service's), from
 /// the one the Core gives and whether rendering may have one.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -112,8 +115,10 @@ pub fn prioritize(work: Work) -> bool {
 /// A render thread watched by the clock: in real time, it must not work
 /// long without a wait (see the module).
 pub struct Watch {
-    /// When it began working without a wait, ms since `EPOCH`, plus one (0: waiting).
+    /// When it began working without a wait, ms since `EPOCH`, plus one (0: not at work).
     busy_since: AtomicU64,
+    /// Waiting for work now (asleep, or about to be).
+    idle: AtomicBool,
     /// In real time now.
     rt: AtomicBool,
     /// Put back at the service's priority by the clock.
@@ -139,6 +144,7 @@ impl Watch {
     pub fn new() -> Watch {
         Watch {
             busy_since: AtomicU64::new(0),
+            idle: AtomicBool::new(false),
             rt: AtomicBool::new(false),
             demoted: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
@@ -155,20 +161,27 @@ impl Watch {
         self.rt.store(prioritize(Work::Render), Ordering::Relaxed);
     }
 
-    /// The thread is about to wait for work: in real time again if the
-    /// clock had put it back.
+    /// The thread is about to wait for work.
     pub fn waiting(&self) {
-        self.busy_since.store(0, Ordering::Relaxed);
-        if self.demoted.swap(false, Ordering::Relaxed) {
-            self.rt.store(prioritize(Work::Render), Ordering::Relaxed);
-        }
+        self.idle.store(true, Ordering::Relaxed);
     }
 
-    /// The thread has work (it did not wait for it, or just got it).
-    pub fn working(&self) {
+    /// The thread has work, got after `waited` (zero: it was at hand). A
+    /// wait the thread really slept through starts its time at work again
+    /// (what the system counts: time on the processor without a blocking
+    /// call), and puts it back in real time if the clock had taken it out;
+    /// work that came before it could sleep does not.
+    pub fn working(&self, waited: Duration) {
+        if waited >= SLEPT {
+            self.busy_since.store(0, Ordering::Relaxed);
+            if self.demoted.swap(false, Ordering::Relaxed) {
+                self.rt.store(prioritize(Work::Render), Ordering::Relaxed);
+            }
+        }
         if self.busy_since.load(Ordering::Relaxed) == 0 {
             self.busy_since.store(since_epoch() + 1, Ordering::Relaxed);
         }
+        self.idle.store(false, Ordering::Relaxed);
     }
 
     /// How long it has worked without a wait.
@@ -183,7 +196,11 @@ impl Watch {
     /// than `limit` without a wait goes back to the service's priority
     /// (until it waits again). Whether it was put back now.
     pub fn check(&self, limit: Duration) -> bool {
-        if !self.rt.load(Ordering::Relaxed) || self.busy() <= limit || self.demoted.swap(true, Ordering::Relaxed) {
+        if !self.rt.load(Ordering::Relaxed)
+            || self.idle.load(Ordering::Relaxed)
+            || self.busy() <= limit
+            || self.demoted.swap(true, Ordering::Relaxed)
+        {
             return false;
         }
         self.rt.store(false, Ordering::Relaxed);
@@ -272,8 +289,8 @@ mod tests {
         use std::sync::atomic::Ordering;
         use std::time::Duration;
         let w = Watch::new();
-        // Not in real time (the test machine gives none): never put back.
-        w.working();
+        // Not in real time: never put back.
+        w.working(Duration::ZERO);
         std::thread::sleep(Duration::from_millis(30));
         assert!(!w.check(Duration::from_millis(10)));
         // In real time.
@@ -282,12 +299,23 @@ mod tests {
         assert!(w.check(Duration::from_millis(10)));
         assert!(!w.check(Duration::from_millis(10)), "once");
         assert_eq!(w.demotions.load(Ordering::Relaxed), 1);
-        // Working on: the time counts from the first job without a wait.
-        w.working();
-        assert!(w.busy() >= Duration::from_millis(30));
-        // It waits: asked for real time again (refused here), not busy.
+        // Working on, the next job at hand (or come before it could
+        // sleep): the time counts from the first job.
+        w.working(Duration::ZERO);
         w.waiting();
-        assert_eq!(w.busy(), Duration::ZERO);
+        w.working(Duration::from_micros(5));
+        assert!(w.busy() >= Duration::from_millis(30));
+        assert!(w.demoted.load(Ordering::Relaxed));
+        // Asleep waiting for work: not at work, whatever the time.
+        w.rt.store(true, Ordering::Relaxed);
+        w.demoted.store(false, Ordering::Relaxed);
+        w.waiting();
+        assert!(!w.check(Duration::from_millis(10)));
+        // It slept: its time at work starts again, in real time again
+        // (asked for; this machine may refuse).
+        w.demoted.store(true, Ordering::Relaxed);
+        w.working(Duration::from_millis(3));
+        assert!(w.busy() < Duration::from_millis(10));
         assert!(!w.demoted.load(Ordering::Relaxed));
     }
 
