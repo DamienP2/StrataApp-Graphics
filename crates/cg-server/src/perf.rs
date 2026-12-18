@@ -56,6 +56,9 @@ pub struct PictureStats {
     slipped: AtomicU64,
     /// Frames asked for and not sent yet, at the last tick.
     queue: AtomicU64,
+    /// Times a render thread in real time was put back at the service's
+    /// priority (at work too long without a wait).
+    demoted: AtomicU64,
     outputs: Mutex<Vec<Arc<SinkStats>>>,
 }
 
@@ -80,6 +83,9 @@ impl PictureStats {
     }
     pub fn set_queue(&self, frames: u64) {
         self.queue.store(frames, Ordering::Relaxed);
+    }
+    pub fn demoted(&self) {
+        self.demoted.fetch_add(1, Ordering::Relaxed);
     }
     pub fn output(&self, id: &str) -> Arc<SinkStats> {
         let s = Arc::new(SinkStats {
@@ -187,6 +193,8 @@ pub struct Counts {
     /// rendered in time; frames rendered ahead at the last tick.
     pub slipped: u64,
     pub queue: u64,
+    /// Main picture: times a render thread left real time (overloaded).
+    pub demoted: u64,
     pub render_us: Option<(u64, u64)>,
     /// Main picture's outputs: frames written, instants given the
     /// previous picture again, how long after its instant each frame was
@@ -233,6 +241,7 @@ impl Perf {
             passed: AtomicU64::new(0),
             slipped: AtomicU64::new(0),
             queue: AtomicU64::new(0),
+            demoted: AtomicU64::new(0),
             outputs: Mutex::new(Vec::new()),
         });
         lock(&self.pictures).insert((channel.into(), id.into()), s.clone());
@@ -256,6 +265,7 @@ impl Perf {
             c.passed = p.passed.load(Ordering::Relaxed);
             c.slipped = p.slipped.load(Ordering::Relaxed);
             c.queue = p.queue.load(Ordering::Relaxed);
+            c.demoted = p.demoted.load(Ordering::Relaxed);
             c.render_us = p.times.percentiles();
             let outs = lock(&p.outputs);
             c.sent = outs.iter().map(|o| o.sent.load(Ordering::Relaxed)).sum();

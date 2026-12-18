@@ -240,7 +240,10 @@ impl Matte {
         let (sh, c2) = (shared.clone(), c.clone());
         let spawned = std::thread::Builder::new()
             .name(format!("cg-ai-{name}"))
-            .spawn(move || work(&sh, &c2, &place));
+            .spawn(move || {
+                crate::rt::lower(10);
+                work(&sh, &c2, &place)
+            });
         if let Err(e) = spawned {
             *lock(&shared.state) = Some(State::Failed(e.to_string()));
         }

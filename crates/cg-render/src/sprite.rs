@@ -79,6 +79,11 @@ impl Shared {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// For a frame being drawn: never waited for (`pool::lock_briefly`).
+    fn briefly(&self) -> Option<std::sync::MutexGuard<'_, Kept>> {
+        crate::pool::lock_briefly(&self.0)
+    }
+
     /// Bytes of the pictures kept (measures).
     pub fn bytes(&self) -> usize {
         self.lock().bytes
@@ -122,7 +127,9 @@ impl Sprites {
         if self.frames.is_multiple_of(100) {
             self.defs.clear();
         }
-        self.kept.lock().tick += 1;
+        if let Some(mut k) = self.kept.briefly() {
+            k.tick += 1;
+        }
     }
 
     pub fn clear(&mut self) {
@@ -168,7 +175,7 @@ impl Sprites {
         layer: &str,
         key: u64,
     ) -> Option<(Option<Arc<Pixmap>>, i32, i32)> {
-        let mut k = self.kept.lock();
+        let mut k = self.kept.briefly()?;
         let tick = k.tick;
         let s = k
             .map
@@ -193,7 +200,10 @@ impl Sprites {
     ) -> Option<Arc<Pixmap>> {
         let pm = pm.map(Arc::new);
         let slot = (item, Self::id(layer));
-        let mut guard = self.kept.lock();
+        self.made += 1;
+        let Some(mut guard) = self.kept.briefly() else {
+            return pm;
+        };
         let k = &mut *guard;
         let tick = k.tick;
         let mut freed = 0;
@@ -238,7 +248,6 @@ impl Sprites {
                 }
             }
         }
-        self.made += 1;
         pm
     }
 }

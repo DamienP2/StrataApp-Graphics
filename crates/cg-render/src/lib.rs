@@ -3404,15 +3404,23 @@ fn lock_decoded() -> std::sync::MutexGuard<'static, Decoded> {
 /// The picture `src` of `assets_dir`, decoded (now, if no renderer met it yet).
 fn decoded(assets_dir: &Path, src: &str) -> Option<Arc<Pixmap>> {
     let key = (assets_dir.to_path_buf(), src.to_string());
-    if let Some(p) = lock_decoded().get(&key) {
-        return Some(p.clone());
+    let known = |key: &(PathBuf, String)| {
+        let all = pool::lock_briefly(DECODED.get_or_init(Default::default))?;
+        all.get(key).cloned()
+    };
+    if let Some(p) = known(&key) {
+        return Some(p);
     }
-    let _one = DECODING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(p) = lock_decoded().get(&key) {
-        return Some(p.clone());
+    // One at a time when it costs nothing to wait (never behind the thread
+    // that decodes ahead, which may be put aside: see `pool::lock_briefly`).
+    let _one = DECODING.try_lock();
+    if let Some(p) = known(&key) {
+        return Some(p);
     }
     let p = Arc::new(load_image(assets_dir, src)?);
-    lock_decoded().insert(key, p.clone());
+    if let Some(mut all) = pool::lock_briefly(DECODED.get_or_init(Default::default)) {
+        all.insert(key, p.clone());
+    }
     Some(p)
 }
 

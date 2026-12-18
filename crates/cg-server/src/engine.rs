@@ -449,11 +449,26 @@ struct Picture {
     /// The live source under the graphics (it then holds the outputs).
     mixer: Option<Mixer>,
     renders: Vec<std::thread::JoinHandle<()>>,
+    /// Its render threads, watched while in real time.
+    watches: Vec<Arc<crate::rt::Watch>>,
     /// The output whose graphics it draws (0: the antenne).
     bus: u32,
 }
 
 impl Picture {
+    /// From the clock, each tick: a render thread (or the keying) in real
+    /// time at work too long without a wait goes back to the service's
+    /// priority (`rt::Watch`): frames heavier than the machine draws at
+    /// the channel's rate must not starve the rest of the server.
+    fn guard(&self) {
+        let mixer = self.mixer.as_ref().map(|m| &m.watch);
+        for w in self.watches.iter().chain(mixer) {
+            if w.check(crate::rt::BUSY_LIMIT) {
+                self.stats.demoted();
+            }
+        }
+    }
+
     /// Whether frame `seq` is rendered (or was never asked of this picture:
     /// one opened since).
     fn has(&self, seq: u64) -> bool {
@@ -606,6 +621,8 @@ struct Mixer {
     frames: mpsc::SyncSender<(Arc<Frame>, SystemTime)>,
     /// How long the source is held, µs (its camera's delay at the mixer).
     held: Arc<AtomicU64>,
+    /// Its thread, watched while in real time.
+    watch: Arc<crate::rt::Watch>,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -619,17 +636,31 @@ impl Mixer {
         let (frames, rx) = mpsc::sync_channel::<(Arc<Frame>, SystemTime)>(QUEUED);
         let held = Arc::new(AtomicU64::new(0));
         let hold = held.clone();
+        let watch: Arc<crate::rt::Watch> = Default::default();
+        let watched = watch.clone();
         let thread = std::thread::Builder::new()
             .name(name)
             .spawn(move || {
-                crate::rt::prioritize(crate::rt::Work::Render);
+                watched.start();
                 use cg_render::LiveInputs;
                 // The last keyed frame, with the graphics and video it came from.
                 let mut last: Option<(Arc<Frame>, Arc<tiny_skia::Pixmap>, Arc<Frame>)> = None;
                 // A source of another size, fitted to the picture (once per source picture).
                 let mut fitted: Option<(Arc<tiny_skia::Pixmap>, Arc<tiny_skia::Pixmap>)> = None;
                 let mut line = DelayLine::default();
-                while let Ok((frame, at)) = rx.recv() {
+                loop {
+                    let next = match rx.try_recv() {
+                        Ok(f) => Ok(f),
+                        Err(mpsc::TryRecvError::Disconnected) => break,
+                        Err(mpsc::TryRecvError::Empty) => {
+                            watched.waiting();
+                            rx.recv()
+                        }
+                    };
+                    let Ok((frame, at)) = next else {
+                        break;
+                    };
+                    watched.working();
                     let now = Instant::now();
                     let video = match inputs.picture(&source) {
                         Some(p) => {
@@ -682,7 +713,7 @@ impl Mixer {
                 }
             })
             .expect("spawn mixer thread");
-        Self { frames, held, thread }
+        Self { frames, held, watch, thread }
     }
 
     /// Hands over a frame to go out (dropped when the keying is behind:
@@ -715,13 +746,27 @@ fn render_loop(
     // every time, whichever thread (the line then knows nothing moves).
     idle: Arc<Mutex<Option<Arc<Frame>>>>,
     keep: usize,
+    watch: Arc<crate::rt::Watch>,
 ) {
-    crate::rt::prioritize(crate::rt::Work::Render);
+    // In real time when the Core allows, watched by the clock (`rt`).
+    watch.start();
     loop {
-        let job = lock(&rx).recv();
+        // A job at hand, or a wait for one (said to the watch).
+        let job = {
+            let rx = lock(&rx);
+            match rx.try_recv() {
+                Ok(job) => Ok(job),
+                Err(mpsc::TryRecvError::Disconnected) => return,
+                Err(mpsc::TryRecvError::Empty) => {
+                    watch.waiting();
+                    rx.recv()
+                }
+            }
+        };
         let Ok((tick, project, channel, shown_ms)) = job else {
             return;
         };
+        watch.working();
         let t = Instant::now();
         let frame = match project {
             Some(p) => renderer.render_channel_cached(&p, &channel, out, &tz, shown_ms, &cache),
@@ -794,8 +839,10 @@ fn build_picture(
     // and so does a take of what was drawn ahead of it (`crate::warm`).
     let sprites = cg_render::SharedSprites::new();
     crate::warm::register(&cfg.id, id, sprites.clone(), OutputFormat { width, height });
+    let watches: Vec<Arc<crate::rt::Watch>> = (0..ahead).map(|_| Default::default()).collect();
     let renders = (0..ahead)
         .map(|k| {
+            let watch = watches[k as usize].clone();
             std::thread::Builder::new()
                 .name(format!("cg-render-{}-{id}-{k}", cfg.id))
                 .spawn({
@@ -813,7 +860,7 @@ fn build_picture(
                         r.set_live(live);
                         // Its render threads share what widgets remember.
                         r.set_scope(scope);
-                        render_loop(r, out, tz, slate, rx, done, stats, cache, idle, depth)
+                        render_loop(r, out, tz, slate, rx, done, stats, cache, idle, depth, watch)
                     }
                 })
                 .expect("spawn render thread")
@@ -844,6 +891,7 @@ fn build_picture(
         outputs,
         mixer,
         renders,
+        watches,
         bus,
     }
 }
@@ -1130,6 +1178,9 @@ fn clock(
             n += tick.skipped;
         }
         let at = tick.at;
+        for p in &pictures {
+            p.guard();
+        }
         let still = dispatch(&mut line, &mut pictures, n, at, period);
         // Graphics following a camera are drawn for where it looks when
         // they are shown: not known further ahead than its delay at the
@@ -1844,6 +1895,7 @@ mod tests {
             outputs: vec![out],
             mixer: None,
             renders: Vec::new(),
+            watches: Vec::new(),
             bus: 0,
         }];
         let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);

@@ -508,9 +508,13 @@ impl Inputs {
             let l = live.clone();
             let spawned = std::thread::Builder::new()
                 .name(format!("cg-input-{}", c.id))
-                .spawn(move || match l.config.kind {
-                    InputKind::Core => run_core(&l),
-                    _ => l.say("Not available: choose a source of the Core"),
+                .spawn(move || {
+                    // Below the frames of the graphics (their render threads).
+                    crate::rt::lower(5);
+                    match l.config.kind {
+                        InputKind::Core => run_core(&l),
+                        _ => l.say("Not available: choose a source of the Core"),
+                    }
                 });
             if let Err(e) = spawned {
                 live.say(format!("cannot start: {e}"));
@@ -752,7 +756,7 @@ pub async fn snapshot(
         return none(Some(n));
     }
     let width = q.w.unwrap_or(480).clamp(64, 1920);
-    let jpeg = tokio::task::spawn_blocking(move || cg_render::jpeg(&pic, width, 75))
+    let jpeg = tokio::task::spawn_blocking(move || crate::rt::lowered(15, || cg_render::jpeg(&pic, width, 75)))
         .await
         .ok()
         .flatten();
@@ -805,7 +809,7 @@ pub async fn mjpeg(
                     let pic = hub.latest(&id).map(|(_, p)| p);
                     let jpeg = match pic {
                         Some(p) => {
-                            tokio::task::spawn_blocking(move || cg_render::jpeg(&p, width, 78))
+                            tokio::task::spawn_blocking(move || crate::rt::lowered(15, || cg_render::jpeg(&p, width, 78)))
                                 .await
                                 .ok()
                                 .flatten()

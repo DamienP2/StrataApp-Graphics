@@ -403,7 +403,11 @@ impl People {
             );
             let spawned = std::thread::Builder::new()
                 .name(format!("cg-people-{id}"))
-                .spawn(move || run(c, inputs, tracking, name, data));
+                .spawn(move || {
+                    // Below the frames (and the rest of the server).
+                    crate::rt::lower(10);
+                    run(c, inputs, tracking, name, data)
+                });
             if let Err(e) = spawned {
                 cam.say(format!("cannot start: {e}"));
             }
@@ -789,7 +793,10 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String, 
     let c = cam.clone();
     let spawned = std::thread::Builder::new()
         .name("cg-people-edges".into())
-        .spawn(move || refine_all(&c, edges));
+        .spawn(move || {
+            crate::rt::lower(10);
+            refine_all(&c, edges)
+        });
     if let Err(e) = spawned {
         return cam.say(format!("cannot start: {e}"));
     }

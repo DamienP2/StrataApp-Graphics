@@ -260,7 +260,8 @@ impl FontStore {
             }
             fontdb::Source::Binary(_) => format!("bin:{}#{}", f.post_script_name, f.index),
         });
-        if let Some(f) = face.as_ref().and_then(|k| lock_faces().get(k).cloned()) {
+        let faces = || crate::pool::lock_briefly(FACES.get_or_init(Default::default));
+        if let Some(f) = face.as_ref().and_then(|k| faces()?.get(k).cloned()) {
             self.cache.insert(id, f.clone());
             return Some(f);
         }
@@ -272,9 +273,9 @@ impl FontStore {
             .flatten()
             .map(FontArc::new)?;
         // Read by another renderer meanwhile: that one, for all.
-        let font = match face {
-            Some(k) => lock_faces().entry(k).or_insert(font).clone(),
-            None => font,
+        let font = match (face, faces()) {
+            (Some(k), Some(mut all)) => all.entry(k).or_insert(font).clone(),
+            _ => font,
         };
         self.cache.insert(id, font.clone());
         Some(font)
@@ -581,10 +582,10 @@ pub(crate) fn outline(font: &FontArc, g: ab_glyph::GlyphId) -> Option<Arc<[Outli
         glyphs
             .entry(g)
             .or_insert_with(|| {
-                let mut all = ALL_OUTLINES
-                    .get_or_init(Default::default)
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                // Never waited for (`pool::lock_briefly`): read from the font here then.
+                let Some(mut all) = crate::pool::lock_briefly(ALL_OUTLINES.get_or_init(Default::default)) else {
+                    return font.outline(g).map(|o| o.curves.into());
+                };
                 let (_, shared) = all
                     .entry(at)
                     .or_insert_with(|| (font.clone(), HashMap::new()));

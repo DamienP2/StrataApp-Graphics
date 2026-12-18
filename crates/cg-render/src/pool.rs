@@ -28,12 +28,38 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// `m` locked, unless it stays held for longer than a moment (None).
+///
+/// What the renderers share (these buffers, the sprites, the decoded
+/// pictures, the glyph outlines) is held for microseconds at a time. But
+/// one of them draws at the lowest priority (graphics drawn ahead of their
+/// take) while the render threads may run in real time: if it is put aside
+/// by the system while it holds a lock, a render thread waiting for that
+/// lock would wait for as long. So a render thread never waits: it tries
+/// for a moment, then goes without what is shared (it draws the layer
+/// itself, allocates its buffer).
+pub(crate) fn lock_briefly<T>(m: &Mutex<T>) -> Option<std::sync::MutexGuard<'_, T>> {
+    let t = std::time::Instant::now();
+    loop {
+        match m.try_lock() {
+            Ok(g) => return Some(g),
+            Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if t.elapsed() > Duration::from_micros(200) {
+                    return None;
+                }
+                std::hint::spin_loop();
+            }
+        }
+    }
+}
+
 fn spare(len: usize) -> Option<Vec<u8>> {
     if len < MIN_LEN {
         return None;
     }
     USED_AT.store(now_ms(), Ordering::Relaxed);
-    let mut free = FREE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut free = lock_briefly(&FREE)?;
     let i = free.iter().position(|b| b.len() == len)?;
     Some(free.swap_remove(i))
 }
@@ -68,7 +94,9 @@ pub(crate) fn give(buf: Vec<u8>) {
     if buf.len() < MIN_LEN {
         return;
     }
-    let mut free = FREE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut free) = lock_briefly(&FREE) else {
+        return;
+    };
     if free.len() < SPARE {
         free.push(buf);
     }
