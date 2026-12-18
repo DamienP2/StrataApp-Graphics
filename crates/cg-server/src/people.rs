@@ -272,7 +272,9 @@ impl Cam {
         let period = *lock(&self.period);
         // Before any was measured: as long as the method takes, about.
         let guess = guess(lock(&self.cut).method);
-        let took = self.took().map_or(period * guess, |(_, slow)| slow / 1000.0);
+        let took = self
+            .took()
+            .map_or(period * guess, |(_, slow)| slow / 1000.0);
         let lead = *lock(&self.lead);
         let need = 1 + ((lead + took) / period).ceil().max(1.0) as u32;
         self.need.fetch_max(need, Ordering::Relaxed);
@@ -356,7 +358,13 @@ impl People {
     fn plate_dir(&self, id: &str) -> PathBuf {
         let safe: String = id
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         self.data.join("people").join(safe).join("plate")
     }
@@ -372,7 +380,12 @@ impl People {
         let wanted: BTreeMap<&str, (&str, &Cut, u32)> = configs
             .iter()
             .filter(|c| c.enabled && c.kind == InputKind::Tracking && !c.image.is_empty())
-            .map(|c| (c.id.as_str(), (c.image.as_str(), &c.cut, c.mixer.unwrap_or(0))))
+            .map(|c| {
+                (
+                    c.id.as_str(),
+                    (c.image.as_str(), &c.cut, c.mixer.unwrap_or(0)),
+                )
+            })
             .collect();
         let mut cams = lock(&self.cams);
         cams.retain(|id, cam| {
@@ -392,7 +405,11 @@ impl People {
             if cams.contains_key(id) {
                 continue;
             }
-            let cam = Arc::new(Cam::new(image, cut.clone(), Plate::load(self.plate_dir(id))));
+            let cam = Arc::new(Cam::new(
+                image,
+                cut.clone(),
+                Plate::load(self.plate_dir(id)),
+            ));
             cam.mixer.store(mixer, Ordering::Relaxed);
             let (c, inputs, tracking, name, data) = (
                 cam.clone(),
@@ -417,7 +434,11 @@ impl People {
 
     /// The people the cameras of a project's templates with their mask on
     /// see, for a frame shown at `shown` (none found: drawn in front of them).
-    pub fn for_project(&self, p: &cg_core::Project, shown: SystemTime) -> BTreeMap<String, Arc<Found>> {
+    pub fn for_project(
+        &self,
+        p: &cg_core::Project,
+        shown: SystemTime,
+    ) -> BTreeMap<String, Arc<Found>> {
         let cams = lock(&self.cams);
         let mut out = BTreeMap::new();
         if lock(&self.set).is_empty() {
@@ -517,7 +538,11 @@ impl People {
                     .zip(&known)
                     .enumerate()
                     .map(|(i, (p, k))| {
-                        let off = if (i % W / 12 + i / W / 12).is_multiple_of(2) { 0.16 } else { 0.1 };
+                        let off = if (i % W / 12 + i / W / 12).is_multiple_of(2) {
+                            0.16
+                        } else {
+                            0.1
+                        };
                         p.map(|c| c * k + off * (1.0 - k))
                     })
                     .collect();
@@ -536,7 +561,12 @@ impl People {
                 View::Image | View::Plate => *p,
                 View::People => {
                     // Premultiplied, as a pixmap holds it.
-                    data.extend_from_slice(&[byte(p[0] * m), byte(p[1] * m), byte(p[2] * m), byte(m)]);
+                    data.extend_from_slice(&[
+                        byte(p[0] * m),
+                        byte(p[1] * m),
+                        byte(p[2] * m),
+                        byte(m),
+                    ]);
                     continue;
                 }
                 View::Cut => {
@@ -808,7 +838,9 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String, 
     while !cam.stop.load(Ordering::Relaxed) {
         if !cam.wanted() {
             // Not wanted a while: the AI's model let go.
-            if fine.ai.matte.is_some() && lock(&cam.asked).is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+            if fine.ai.matte.is_some()
+                && lock(&cam.asked).is_none_or(|t| t.elapsed() > Duration::from_secs(30))
+            {
                 fine.ai = AiState::default();
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -860,7 +892,15 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String, 
         plate_views(&cam, &pic, at, camera.as_ref(), &mut fine);
         match rough(net, &picture) {
             Ok(people) => {
-                let finer = finely(&cam, &data, &mut fine, (n, &pic), &picture, camera.as_ref(), &id);
+                let finer = finely(
+                    &cam,
+                    &data,
+                    &mut fine,
+                    (n, &pic),
+                    &picture,
+                    camera.as_ref(),
+                    &id,
+                );
                 let r = Rough {
                     came: at,
                     started,
@@ -883,7 +923,13 @@ fn run(cam: Arc<Cam>, inputs: Arc<Inputs>, tracking: Arc<Tracking>, id: String, 
 /// The empty set: the picture kept as a view while it is taken (or the
 /// one asked for, `People::snap`), and how much of what the camera sees it
 /// covers (every tenth picture).
-fn plate_views(cam: &Cam, pic: &Pixmap, at: Instant, camera: Option<&CameraSample>, st: &mut FineState) {
+fn plate_views(
+    cam: &Cam,
+    pic: &Pixmap,
+    at: Instant,
+    camera: Option<&CameraSample>,
+    st: &mut FineState,
+) {
     let capturing = cam.capturing.load(Ordering::Relaxed);
     // The view asked for: this picture?
     let snap = {
@@ -959,7 +1005,13 @@ fn finely(
 }
 
 /// The people as the AI finds them: its newest mask carried to this picture.
-fn ai_find(cam: &Cam, st: &mut AiState, (n, pic): (u64, &Arc<Pixmap>), picture: &[[f32; 3]], id: &str) -> Result<Finer, String> {
+fn ai_find(
+    cam: &Cam,
+    st: &mut AiState,
+    (n, pic): (u64, &Arc<Pixmap>),
+    picture: &[[f32; 3]],
+    id: &str,
+) -> Result<Finer, String> {
     let (chosen, choice) = ai::current();
     let place = match ai::usable(choice.as_ref()) {
         Ok(p) => p,
@@ -993,24 +1045,44 @@ fn ai_find(cam: &Cam, st: &mut AiState, (n, pic): (u64, &Arc<Pixmap>), picture: 
         ai::State::Ready { provider } => {
             let mut d = lock(&cam.device);
             if d.as_ref().is_none_or(|d| d.provider != provider) {
-                *d = Some(Device { kind: if provider == "CPU" { "cpu" } else { "gpu" }, provider, ..Device::default() });
+                *d = Some(Device {
+                    kind: if provider == "CPU" { "cpu" } else { "gpu" },
+                    provider,
+                    ..Device::default()
+                });
             }
         }
     }
     let luma = Luma::of(n, picture, W, H);
     matte.offer(pic, &luma, *lock(&cam.period));
-    let fresh = matte.take().map(|d| Fresh { alpha: d.alpha, w: d.w, h: d.h, luma: d.luma });
+    let fresh = matte.take().map(|d| Fresh {
+        alpha: d.alpha,
+        w: d.w,
+        h: d.h,
+        luma: d.luma,
+    });
     if fresh.is_some() {
         st.fresh = Some(Instant::now());
     }
     // Nothing new for a while (an engine being built): not carried further.
     if st.fresh.is_none_or(|t| t.elapsed() > AI_LATE) {
         st.temporal.reset();
-        return Err(if st.fresh.is_none() { ai::LOADING } else { ai::LATE }.into());
+        return Err(if st.fresh.is_none() {
+            ai::LOADING
+        } else {
+            ai::LATE
+        }
+        .into());
     }
     let steady = lock(&cam.cut).steady;
     let (alpha, w, h) = st.temporal.step(&luma, fresh, steady).ok_or(ai::LOADING)?;
-    Ok(Finer { w, h, alpha: alpha.to_vec(), known: None, steadied: true })
+    Ok(Finer {
+        w,
+        h,
+        alpha: alpha.to_vec(),
+        known: None,
+        steadied: true,
+    })
 }
 
 /// The people as the empty set's model finds them.
@@ -1052,11 +1124,19 @@ fn plate_find(
     };
     let (pw, ph) = (pic.width() as usize, pic.height() as usize);
     // At most `FINE_MAX_W` across, an even size.
-    let (w, h) = if pw > FINE_MAX_W { (FINE_MAX_W, (ph * FINE_MAX_W / pw) & !1) } else { (pw & !1, ph & !1) };
+    let (w, h) = if pw > FINE_MAX_W {
+        (FINE_MAX_W, (ph * FINE_MAX_W / pw) & !1)
+    } else {
+        (pw & !1, ph & !1)
+    };
     if w < 64 || h < 64 {
         return Err("The picture is too small".into());
     }
-    let rgb = if (w, h) == (pw, ph) { exact(pic) } else { shrink(pic, w, h) };
+    let rgb = if (w, h) == (pw, ph) {
+        exact(pic)
+    } else {
+        shrink(pic, w, h)
+    };
     let (set, known) = lock(&cam.plate).render(&s, PW, PH);
     // Its light brought to the picture's, where nobody was before.
     let small = shrink_rgb(&set, PW, PH, W, H);
@@ -1074,8 +1154,16 @@ fn plate_find(
         return Err("The empty set is not known where the camera looks".into());
     }
     let bgr = planar(&stretch_rgb(&set, PW, PH, w, h));
-    let alpha = net.run(planar(&rgb), bgr, w, h).map_err(|e| e.to_string())?;
-    Ok(Finer { w, h, alpha, known: Some(known), steadied: false })
+    let alpha = net
+        .run(planar(&rgb), bgr, w, h)
+        .map_err(|e| e.to_string())?;
+    Ok(Finer {
+        w,
+        h,
+        alpha,
+        known: Some(known),
+        steadied: false,
+    })
 }
 
 /// Why the empty set's model cannot be tried now (the built-in one finds the
@@ -1104,7 +1192,13 @@ fn exact(pic: &Pixmap) -> Vec<[f32; 3]> {
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0])
+        .map(|p| {
+            [
+                p[0] as f32 / 255.0,
+                p[1] as f32 / 255.0,
+                p[2] as f32 / 255.0,
+            ]
+        })
         .collect()
 }
 
@@ -1125,9 +1219,9 @@ fn refine_all(cam: &Cam, pictures: std::sync::mpsc::Receiver<Rough>) {
     let mut prev: Option<(Instant, Vec<f32>, Option<Vec<f32>>)> = None;
     for (n, r) in (1u64..).zip(pictures) {
         // Steadied with the picture before only when it came just before.
-        let before = prev
-            .as_ref()
-            .filter(|(at, _, _)| r.came.saturating_duration_since(*at) < Duration::from_millis(200));
+        let before = prev.as_ref().filter(|(at, _, _)| {
+            r.came.saturating_duration_since(*at) < Duration::from_millis(200)
+        });
         let cut = lock(&cam.cut).clone();
         let out = refine(
             &r.picture,
@@ -1167,14 +1261,7 @@ fn refine_all(cam: &Cam, pictures: std::sync::mpsc::Receiver<Rough>) {
 fn find(net: &mut Engine, pic: &Pixmap, prev: Option<&[f32]>) -> anyhow::Result<(Found, Vec<f32>)> {
     let picture = shrink(pic, W, H);
     let people = rough(net, &picture)?;
-    let out = refine(
-        &picture,
-        &people,
-        None,
-        prev,
-        None,
-        &Cut::default(),
-    );
+    let out = refine(&picture, &people, None, prev, None, &Cut::default());
     Ok((out.found, out.mask))
 }
 
@@ -1443,7 +1530,10 @@ fn shrink_rgb(src: &[[f32; 3]], sw: usize, sh: usize, w: usize, h: usize) -> Vec
 /// Values made smaller (each point the average of those it covers).
 fn shrink_gray(src: &[f32], sw: usize, sh: usize, w: usize, h: usize) -> Vec<f32> {
     let rgb: Vec<[f32; 3]> = src.iter().map(|v| [*v, 0.0, 0.0]).collect();
-    shrink_rgb(&rgb, sw, sh, w, h).iter().map(|p| p[0]).collect()
+    shrink_rgb(&rgb, sw, sh, w, h)
+        .iter()
+        .map(|p| p[0])
+        .collect()
 }
 
 /// Colours stretched to `w` × `h` (between the four points around).
@@ -1693,7 +1783,10 @@ fn keyed_preview(
         found: None,
     });
     let sample = s.tracking.newest(id).map(|(_, x)| x);
-    let mut r = own.unwrap_or(&s.renderer).lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = own
+        .unwrap_or(&s.renderer)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let pm = keyed_frame(&mut r, project, tid, data, id, &still, sample)?;
     Some((still.n, pm))
 }
@@ -1788,7 +1881,11 @@ pub async fn preview_stream(
         _ => None,
     };
     // A template is keyed over the result only; the people alone are a PNG.
-    let view = if project.is_some() { View::Result } else { q.view };
+    let view = if project.is_some() {
+        View::Result
+    } else {
+        q.view
+    };
     if view == View::People {
         return (StatusCode::BAD_REQUEST, "view=people: people.jpg").into_response();
     }
@@ -1812,10 +1909,12 @@ pub async fn preview_stream(
                 let n = n.or(project.as_ref().map(|_| 0));
                 if n.is_some() && n != last {
                     let (st, cam, p, own) = (s.clone(), id.clone(), project.clone(), own.clone());
-                    let got = tokio::task::spawn_blocking(move || preview_frame(&st, &cam, view, p, own.as_deref()))
-                        .await
-                        .ok()
-                        .flatten();
+                    let got = tokio::task::spawn_blocking(move || {
+                        preview_frame(&st, &cam, view, p, own.as_deref())
+                    })
+                    .await
+                    .ok()
+                    .flatten();
                     if let Some((n, jpeg, kind)) = got {
                         let mut part = format!(
                             "--frame\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n",
@@ -1836,7 +1935,10 @@ pub async fn preview_stream(
     });
     (
         [
-            (header::CONTENT_TYPE, "multipart/x-mixed-replace; boundary=frame"),
+            (
+                header::CONTENT_TYPE,
+                "multipart/x-mixed-replace; boundary=frame",
+            ),
             (header::CACHE_CONTROL, "no-store"),
         ],
         axum::body::Body::from_stream(stream),
@@ -1998,10 +2100,19 @@ mod tests {
         let t0 = Instant::now();
         ten_pictures(&cam, t0);
         // Shown at picture 9's time: the picture of 4 frames before, come a frame later (6).
-        assert_eq!(picture(cam.for_frame(t0 + Duration::from_millis(180))), Some(6));
+        assert_eq!(
+            picture(cam.for_frame(t0 + Duration::from_millis(180))),
+            Some(6)
+        );
         // The last ones stand in a little while, then they are lost.
-        assert_eq!(picture(cam.for_frame(t0 + Duration::from_millis(180 + 400))), Some(9));
-        assert!(matches!(cam.for_frame(t0 + Duration::from_secs(5)), Seen::Lost));
+        assert_eq!(
+            picture(cam.for_frame(t0 + Duration::from_millis(180 + 400))),
+            Some(9)
+        );
+        assert!(matches!(
+            cam.for_frame(t0 + Duration::from_secs(5)),
+            Seen::Lost
+        ));
         // Nothing found yet: lost.
         let none = Cam::new("sdi-1", Cut::default(), Plate::default());
         assert!(matches!(none.for_frame(t0), Seen::Lost));
@@ -2019,7 +2130,10 @@ mod tests {
         lock(&cam.took).extend([30.0; 20]);
         cam.update_need();
         for method in [Method::Plate, Method::Ai] {
-            cam.set_cut(Cut { method, ..Cut::default() });
+            cam.set_cut(Cut {
+                method,
+                ..Cut::default()
+            });
             assert_eq!(picture(cam.for_frame(at)), Some(6), "{method:?}");
             assert_eq!(cam.mixer.load(Ordering::Relaxed), 4);
         }
@@ -2075,7 +2189,14 @@ mod tests {
         let cam = Arc::new(Cam::new("sdi-1", input.cut.clone(), Plate::default()));
         lock(&people.cams).insert("am7".into(), cam.clone());
         assert_eq!(lock(&cam.cut).method, Method::Plate);
-        assert!(people.try_cut("am7", Cut { method: Method::Ai, edge: 55.0, ..input.cut.clone() }));
+        assert!(people.try_cut(
+            "am7",
+            Cut {
+                method: Method::Ai,
+                edge: 55.0,
+                ..input.cut.clone()
+            }
+        ));
         let cut = lock(&cam.cut).clone();
         assert_eq!((cut.method, cut.edge), (Method::Ai, 55.0));
         assert!(!people.try_cut("fr7", Cut::default()));
@@ -2092,7 +2213,10 @@ mod tests {
         graphics[..4].copy_from_slice(&[255, 0, 0, 255]);
         graphics[4..8].copy_from_slice(&[0, 0, 128, 128]);
         let pm = keyed(&picture, &graphics).unwrap();
-        assert_eq!((pm.width() as usize, pm.height() as usize), (W * KEYED, H * KEYED));
+        assert_eq!(
+            (pm.width() as usize, pm.height() as usize),
+            (W * KEYED, H * KEYED)
+        );
         let d = pm.data();
         assert_eq!(&d[..4], &[255, 0, 0, 255]);
         assert_eq!(&d[4..8], &[25, 51, 204, 255]);
@@ -2148,13 +2272,28 @@ mod tests {
         // All of it goes behind them.
         let p = tagged(serde_json::json!([red.clone()]));
         let pm = keyed_frame(&mut r, p, "tag", BTreeMap::new(), "cam", &still, None).unwrap();
-        assert!(near(at(&pm, w / 4, h / 2), [128, 128, 128]), "{:?}", at(&pm, w / 4, h / 2));
-        assert!(near(at(&pm, w * 3 / 4, h / 2), [255, 0, 0]), "{:?}", at(&pm, w * 3 / 4, h / 2));
+        assert!(
+            near(at(&pm, w / 4, h / 2), [128, 128, 128]),
+            "{:?}",
+            at(&pm, w / 4, h / 2)
+        );
+        assert!(
+            near(at(&pm, w * 3 / 4, h / 2), [255, 0, 0]),
+            "{:?}",
+            at(&pm, w * 3 / 4, h / 2)
+        );
         // Nobody found: drawn as it is, not hidden.
-        let none = Still { found: None, ..still.clone() };
+        let none = Still {
+            found: None,
+            ..still.clone()
+        };
         let p = tagged(serde_json::json!([red.clone()]));
         let pm = keyed_frame(&mut r, p, "tag", BTreeMap::new(), "cam", &none, None).unwrap();
-        assert!(near(at(&pm, w / 4, h / 2), [255, 0, 0]), "{:?}", at(&pm, w / 4, h / 2));
+        assert!(
+            near(at(&pm, w / 4, h / 2), [255, 0, 0]),
+            "{:?}",
+            at(&pm, w / 4, h / 2)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2198,9 +2337,19 @@ mod tests {
         let people = vec![0f32; IN_W * IN_H];
         let (w, h) = (1920, 1080);
         // Someone on the left half, known everywhere but the right quarter.
-        let alpha: Vec<f32> = (0..w * h).map(|i| if i % w < w / 2 { 1.0 } else { 0.0 }).collect();
-        let known: Vec<f32> = (0..w * h).map(|i| if i % w < w * 3 / 4 { 1.0 } else { 0.0 }).collect();
-        let fine = Finer { w, h, alpha, known: Some(known), steadied: false };
+        let alpha: Vec<f32> = (0..w * h)
+            .map(|i| if i % w < w / 2 { 1.0 } else { 0.0 })
+            .collect();
+        let known: Vec<f32> = (0..w * h)
+            .map(|i| if i % w < w * 3 / 4 { 1.0 } else { 0.0 })
+            .collect();
+        let fine = Finer {
+            w,
+            h,
+            alpha,
+            known: Some(known),
+            steadied: false,
+        };
         let out = refine(&picture, &people, Some(&fine), None, None, &Cut::default());
         assert_eq!((out.found.width, out.found.height), (1920, 1080));
         let small = out.small.unwrap();
@@ -2214,7 +2363,9 @@ mod tests {
     #[test]
     fn a_contour_grows_the_mask_at_any_size() {
         let (w, h) = (1920, 1080);
-        let m: Vec<f32> = (0..w * h).map(|i| if i % w < 960 { 1.0 } else { 0.0 }).collect();
+        let m: Vec<f32> = (0..w * h)
+            .map(|i| if i % w < 960 { 1.0 } else { 0.0 })
+            .collect();
         let cut = Cut {
             contour: 4.0,
             ..Cut::default()
@@ -2234,7 +2385,10 @@ mod tests {
             let cut: Cut = serde_json::from_str(&format!(r#"{{"method":"{old}"}}"#)).unwrap();
             assert_eq!(cut.method, Method::Ai, "{old}");
         }
-        assert_eq!(serde_json::to_value(Cut::default()).unwrap()["method"], "ai");
+        assert_eq!(
+            serde_json::to_value(Cut::default()).unwrap()["method"],
+            "ai"
+        );
     }
 
     #[test]
@@ -2244,19 +2398,50 @@ mod tests {
         assert_eq!(ahead(true, 0), Err("No picture of the empty set".into()));
         assert_eq!(ahead(true, 1), Ok(()));
         // The model on its way, or not fetched.
-        assert_eq!(fetch_why(Fetch::Coming { done: 0.5 }), "The model is being fetched");
-        assert_eq!(fetch_why(Fetch::Failed { error: "HTTP 404".into() }), "HTTP 404");
+        assert_eq!(
+            fetch_why(Fetch::Coming { done: 0.5 }),
+            "The model is being fetched"
+        );
+        assert_eq!(
+            fetch_why(Fetch::Failed {
+                error: "HTTP 404".into()
+            }),
+            "HTTP 404"
+        );
         // What finds them then: the built-in model, the reason kept for the page.
-        let cam = Cam::new("pic", Cut { method: Method::Plate, ..Cut::default() }, Plate::default());
+        let cam = Cam::new(
+            "pic",
+            Cut {
+                method: Method::Plate,
+                ..Cut::default()
+            },
+            Plate::default(),
+        );
         let pic = Arc::new(Pixmap::new(64, 36).unwrap());
         let small = shrink(&pic, W, H);
         let nowhere = std::path::Path::new("/nonexistent");
-        let r = finely(&cam, nowhere, &mut FineState::default(), (1, &pic), &small, None, "pic");
+        let r = finely(
+            &cam,
+            nowhere,
+            &mut FineState::default(),
+            (1, &pic),
+            &small,
+            None,
+            "pic",
+        );
         assert!(r.is_none());
         assert_eq!(lock(&cam.using).builtin.as_deref(), Some("No tracking"));
         // The AI without a model chosen in the Core (none in the tests): the same.
         cam.set_cut(Cut::default());
-        let r = finely(&cam, nowhere, &mut FineState::default(), (1, &pic), &small, None, "pic");
+        let r = finely(
+            &cam,
+            nowhere,
+            &mut FineState::default(),
+            (1, &pic),
+            &small,
+            None,
+            "pic",
+        );
         assert!(r.is_none());
         assert!(lock(&cam.using).builtin.is_some());
     }
@@ -2267,12 +2452,19 @@ mod tests {
         *lock(&cam.period) = 0.02;
         cam.update_need();
         let auto = cam.need();
-        cam.set_cut(Cut { method: Method::Plate, ..Cut::default() });
+        cam.set_cut(Cut {
+            method: Method::Plate,
+            ..Cut::default()
+        });
         // Taken longer by the empty set's model, before it is measured.
         assert!(cam.need() > auto, "{} {auto}", cam.need());
         // The same method: kept.
         let plate = cam.need();
-        cam.set_cut(Cut { method: Method::Plate, edge: 10.0, ..Cut::default() });
+        cam.set_cut(Cut {
+            method: Method::Plate,
+            edge: 10.0,
+            ..Cut::default()
+        });
         assert_eq!(cam.need(), plate);
     }
 }

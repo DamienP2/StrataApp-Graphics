@@ -42,9 +42,13 @@ pub const PLATE: Model = Model {
 #[serde(rename_all = "camelCase", tag = "state")]
 pub enum Fetch {
     /// Coming: how much of it, 0 to 1.
-    Coming { done: f32 },
+    Coming {
+        done: f32,
+    },
     Ready,
-    Failed { error: String },
+    Failed {
+        error: String,
+    },
 }
 
 fn states() -> &'static Mutex<HashMap<&'static str, Fetch>> {
@@ -77,7 +81,9 @@ pub fn get(data: &Path, m: &'static Model) -> Result<PathBuf, Fetch> {
         _ => {}
     }
     // Kept from before: looked at once (a file cut short is fetched again).
-    if file.metadata().is_ok_and(|md| md.len() == m.bytes) && sha256_of(&file).is_ok_and(|h| h == m.sha256) {
+    if file.metadata().is_ok_and(|md| md.len() == m.bytes)
+        && sha256_of(&file).is_ok_and(|h| h == m.sha256)
+    {
         st.insert(m.file, Fetch::Ready);
         return Ok(file);
     }

@@ -110,7 +110,13 @@ fn read_payload(xml: &str, item: &mut MosItem) -> bool {
         .attribute("hold")
         .and_then(|v| v.trim().parse::<f64>().ok())
         .filter(|v| v.is_finite() && *v >= 0.0);
-    item.playlist = p.attribute("playlist").unwrap_or("").trim().chars().take(120).collect();
+    item.playlist = p
+        .attribute("playlist")
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(120)
+        .collect();
     for f in p.children().filter(|c| c.has_tag_name("field")) {
         if let Some(k) = f.attribute("key") {
             item.data
@@ -305,7 +311,10 @@ pub fn apply_to_project(p: &mut Project, ro: &RunningOrder) -> usize {
                 name,
                 auto_next: model.as_ref().map(|m| m.auto_next).unwrap_or_default(),
                 looping: Default::default(),
-                outputs: model.as_ref().map(|m| m.outputs.clone()).unwrap_or_default(),
+                outputs: model
+                    .as_ref()
+                    .map(|m| m.outputs.clone())
+                    .unwrap_or_default(),
                 owner: String::new(),
             },
         }
@@ -361,8 +370,9 @@ pub fn apply_to_project(p: &mut Project, ro: &RunningOrder) -> usize {
 
 /// FNV-1a: stable across versions and machines.
 fn fnv(s: &str) -> u32 {
-    s.bytes()
-        .fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193))
+    s.bytes().fold(0x811c9dc5u32, |h, b| {
+        (h ^ b as u32).wrapping_mul(0x01000193)
+    })
 }
 
 /// A page's playlist of the running order whose playlist is `pl`.
@@ -723,7 +733,12 @@ async fn sync(state: &Shared, feed: Feed) {
         }
         match place(state, &pid, &ro).await {
             Ok(n) => {
-                tracing::info!(ro = ro.id, items = n, project = pid, "MOS running order received");
+                tracing::info!(
+                    ro = ro.id,
+                    items = n,
+                    project = pid,
+                    "MOS running order received"
+                );
                 report_ready(&ro, state.project(&pid).await.as_deref());
                 state.mos.change(|m| {
                     m.insert(ro.id.clone(), (pid, ro));
@@ -749,7 +764,11 @@ async fn unplace(state: &Shared, project_id: &str, ro_id: &str) -> Result<(), St
     };
     let mut p = (*p).clone();
     remove_from_project(&mut p, ro_id);
-    state.save_project(p).await.map(|_| ()).map_err(|e| e.to_string())
+    state
+        .save_project(p)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 // ------------------------------------------ the state sent to the NCS ----
@@ -825,7 +844,10 @@ fn send_stat(body: Value) {
 /// (a template missing).
 fn report_ready(ro: &RunningOrder, project: Option<&Project>) {
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    if said.as_ref().is_some_and(|(at, _)| at.elapsed() > SAY_AGAIN) {
+    if said
+        .as_ref()
+        .is_some_and(|(at, _)| at.elapsed() > SAY_AGAIN)
+    {
         *said = None;
     }
     let (_, said) = said.get_or_insert_with(|| (std::time::Instant::now(), HashSet::new()));
@@ -834,7 +856,12 @@ fn report_ready(ro: &RunningOrder, project: Option<&Project>) {
             let ok = project.is_some_and(|p| p.template(&item.template).is_some());
             let key = format!("{}|{}", rundown_id(ro, story, item), ok);
             if said.insert(key) {
-                send_stat(stat(ro, story, item, if ok { "READY" } else { "NOT READY" }));
+                send_stat(stat(
+                    ro,
+                    story,
+                    item,
+                    if ok { "READY" } else { "NOT READY" },
+                ));
             }
         }
     }
@@ -985,13 +1012,26 @@ mod tests {
         let f = feed();
         assert_eq!(rev_text(&f.rev).as_deref(), Some("7"));
         let device = f.mos_id.clone();
-        let ro = f.running_orders.into_iter().next().unwrap().into_model(&device);
+        let ro = f
+            .running_orders
+            .into_iter()
+            .next()
+            .unwrap()
+            .into_model(&device);
         assert_eq!((ro.slug.as_str(), ro.stories.len()), ("Evening news", 2));
         let s1 = &ro.stories[0].items;
         // The video server's item is not ours, nor another plugin's; the Core's device keeps its own.
-        assert_eq!(s1.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["1", "3"]);
         assert_eq!(
-            (s1[0].project.as_str(), s1[0].template.as_str(), s1[0].zone.as_str(), s1[0].channel.as_str()),
+            s1.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["1", "3"]
+        );
+        assert_eq!(
+            (
+                s1[0].project.as_str(),
+                s1[0].template.as_str(),
+                s1[0].zone.as_str(),
+                s1[0].channel.as_str()
+            ),
             ("demo", "lower-third", "lower-third", "CG1")
         );
         assert_eq!(s1[0].data["name"], "Ada & co");
@@ -1006,7 +1046,12 @@ mod tests {
     fn running_order_to_playlist() {
         let f = feed();
         let device = f.mos_id.clone();
-        let mut ro = f.running_orders.into_iter().next().unwrap().into_model(&device);
+        let mut ro = f
+            .running_orders
+            .into_iter()
+            .next()
+            .unwrap()
+            .into_model(&device);
         let mut p = cg_core::sample::demo_project();
         assert_eq!(apply_to_project(&mut p, &ro), 2);
         let items: Vec<_> = p
@@ -1025,7 +1070,13 @@ mod tests {
         // The Core sends it again without the lower third: replaced.
         ro.stories[0].items.remove(0);
         assert_eq!(apply_to_project(&mut p, &ro), 1);
-        assert_eq!(p.rundown.iter().filter(|r| r.playlist == "mos-RO-1").count(), 1);
+        assert_eq!(
+            p.rundown
+                .iter()
+                .filter(|r| r.playlist == "mos-RO-1")
+                .count(),
+            1
+        );
         remove_from_project(&mut p, "RO-1");
         assert!(!p.rundown.iter().any(|r| r.playlist == "mos-RO-1"));
         assert!(!p.playlists.iter().any(|x| x.id == "mos-RO-1"));
@@ -1035,13 +1086,26 @@ mod tests {
     fn one_playlist_per_page() {
         let f = feed();
         let device = f.mos_id.clone();
-        let mut ro = f.running_orders.into_iter().next().unwrap().into_model(&device);
+        let mut ro = f
+            .running_orders
+            .into_iter()
+            .next()
+            .unwrap()
+            .into_model(&device);
         ro.stories[0].items[0].playlist = "A01 TITRES".into();
         ro.stories[1].items[0].playlist = "A02 SPORT".into();
         let mut p = cg_core::sample::demo_project();
         assert_eq!(apply_to_project(&mut p, &ro), 2);
-        let names: Vec<&str> = p.playlists.iter().filter(|x| x.id.starts_with("mos-RO-1")).map(|x| x.name.as_str()).collect();
-        assert_eq!(names, ["Evening news · A01 TITRES", "Evening news · A02 SPORT"]);
+        let names: Vec<&str> = p
+            .playlists
+            .iter()
+            .filter(|x| x.id.starts_with("mos-RO-1"))
+            .map(|x| x.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["Evening news · A01 TITRES", "Evening news · A02 SPORT"]
+        );
         assert!(p.rundown.iter().all(|r| r.playlist != "mos-RO-1"));
         // Back to one playlist.
         for s in ro.stories.iter_mut() {
@@ -1050,7 +1114,13 @@ mod tests {
             }
         }
         apply_to_project(&mut p, &ro);
-        assert_eq!(p.playlists.iter().filter(|x| x.id.starts_with("mos-RO-1")).count(), 1);
+        assert_eq!(
+            p.playlists
+                .iter()
+                .filter(|x| x.id.starts_with("mos-RO-1"))
+                .count(),
+            1
+        );
         remove_from_project(&mut p, "RO-1");
         assert!(!p.playlists.iter().any(|x| x.id.starts_with("mos-RO-1")));
     }
@@ -1069,7 +1139,13 @@ mod tests {
         assert_eq!(meta["mosSchema"], SCHEMA);
         // The payload reads back as an item of this template.
         let mut item = MosItem::default();
-        assert!(read_payload(meta["mosPayload"].as_str().unwrap(), &mut item));
-        assert_eq!((item.project.as_str(), item.template.as_str()), (p.id.as_str(), t.id.as_str()));
+        assert!(read_payload(
+            meta["mosPayload"].as_str().unwrap(),
+            &mut item
+        ));
+        assert_eq!(
+            (item.project.as_str(), item.template.as_str()),
+            (p.id.as_str(), t.id.as_str())
+        );
     }
 }

@@ -76,8 +76,17 @@ fn warm() -> &'static Warm {
 }
 
 /// A picture of `channel` renders with `sprites` from now on.
-pub fn register(channel: &str, picture: &str, sprites: SharedSprites, out: OutputFormat, rate: (f64, bool)) {
-    lock(&warm().targets).insert((channel.into(), picture.into()), Target { sprites, out, rate });
+pub fn register(
+    channel: &str,
+    picture: &str,
+    sprites: SharedSprites,
+    out: OutputFormat,
+    rate: (f64, bool),
+) {
+    lock(&warm().targets).insert(
+        (channel.into(), picture.into()),
+        Target { sprites, out, rate },
+    );
 }
 
 /// A picture of `channel` is closed.
@@ -91,9 +100,12 @@ fn pictures_of(project: &Project) -> Vec<String> {
         match v {
             serde_json::Value::String(s) => {
                 let l = s.to_ascii_lowercase();
-                let picture = [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".tga", ".tif", ".tiff"]
-                    .iter()
-                    .any(|e| l.ends_with(e));
+                let picture = [
+                    ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".tga", ".tif",
+                    ".tiff",
+                ]
+                .iter()
+                .any(|e| l.ends_with(e));
                 if s.starts_with("/assets/") && picture && !out.contains(s) {
                     out.push(s.clone());
                 }
@@ -154,7 +166,9 @@ fn push(jobs: impl IntoIterator<Item = Job>, drop_of: Option<&str>) {
     }
     w.ready.notify_one();
     w.started.call_once(|| {
-        let spawned = std::thread::Builder::new().name("cg-warm".into()).spawn(work);
+        let spawned = std::thread::Builder::new()
+            .name("cg-warm".into())
+            .spawn(work);
         if let Err(e) = spawned {
             tracing::warn!("graphics are not drawn ahead of their take: {e}");
         }
@@ -251,7 +265,14 @@ fn now_ms() -> f64 {
 }
 
 /// Draws `state` for each picture of `channel`, into their sprites.
-fn draw(r: &mut Renderer, channel: &str, project: &Project, state: ChannelState, step: f64, whole: bool) {
+fn draw(
+    r: &mut Renderer,
+    channel: &str,
+    project: &Project,
+    state: ChannelState,
+    step: f64,
+    whole: bool,
+) {
     let targets: Vec<(SharedSprites, OutputFormat, (f64, bool))> = lock(&warm().targets)
         .iter()
         .filter(|((c, _), _)| c == channel)
@@ -271,7 +292,9 @@ fn draw(r: &mut Renderer, channel: &str, project: &Project, state: ChannelState,
     }
     // Its own sprites again (nothing kept of the pictures closed since).
     r.share_sprites(&SharedSprites::new());
-    warm().drawn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    warm()
+        .drawn
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn work() {
@@ -293,13 +316,24 @@ fn work() {
                 let t = std::time::Instant::now();
                 let n = cg_render::preload_images(&dir, srcs.iter().map(String::as_str));
                 if n > 0 {
-                    tracing::debug!(pictures = n, ms = t.elapsed().as_millis() as u64, "pictures decoded ahead");
+                    tracing::debug!(
+                        pictures = n,
+                        ms = t.elapsed().as_millis() as u64,
+                        "pictures decoded ahead"
+                    );
                 }
                 if renderer.as_ref().is_none_or(|(d, _)| *d != dir) {
                     renderer = Some((dir.clone(), Renderer::new(dir)));
                 }
             }
-            Job::Graphic { channel, project, state, step, whole, .. } => {
+            Job::Graphic {
+                channel,
+                project,
+                state,
+                step,
+                whole,
+                ..
+            } => {
                 let Some((_, r)) = renderer.as_mut() else {
                     continue;
                 };
@@ -335,12 +369,23 @@ mod tests {
     #[test]
     fn the_pictures_of_a_project_are_found() {
         let mut p = cg_core::sample::demo_project();
-        p.rundown[0].data.insert("logo".into(), "/assets/logos/a.PNG".into());
-        p.rundown[0].data.insert("name".into(), "/assets/not-a-picture".into());
-        p.rundown[0].data.insert("web".into(), "https://example.com/b.png".into());
+        p.rundown[0]
+            .data
+            .insert("logo".into(), "/assets/logos/a.PNG".into());
+        p.rundown[0]
+            .data
+            .insert("name".into(), "/assets/not-a-picture".into());
+        p.rundown[0]
+            .data
+            .insert("web".into(), "https://example.com/b.png".into());
         let found = pictures_of(&p);
-        assert!(found.contains(&"/assets/logos/a.PNG".to_string()), "{found:?}");
-        assert!(!found.iter().any(|s| s.contains("not-a-picture") || s.contains("example.com")));
+        assert!(
+            found.contains(&"/assets/logos/a.PNG".to_string()),
+            "{found:?}"
+        );
+        assert!(!found
+            .iter()
+            .any(|s| s.contains("not-a-picture") || s.contains("example.com")));
     }
 
     /// A graphic is drawn as it comes in and as it holds.
@@ -348,10 +393,14 @@ mod tests {
     fn a_graphic_is_drawn_coming_in_and_holding() {
         let p = cg_core::sample::demo_project();
         let mut st = ChannelState::default();
-        st.apply(&p, Command::take("lower-third", "lower-third")).unwrap();
+        st.apply(&p, Command::take("lower-third", "lower-third"))
+            .unwrap();
         let m = moments(st.clone(), 1.0, false);
         assert_eq!(m.len(), 2);
-        let (first, held) = (m[0].layers.values().next().unwrap(), m[1].layers.values().next().unwrap());
+        let (first, held) = (
+            m[0].layers.values().next().unwrap(),
+            m[1].layers.values().next().unwrap(),
+        );
         assert_eq!(first.phase, Phase::Playing);
         assert_eq!(held.phase, Phase::Holding);
         assert!(held.frame > first.frame);
@@ -360,8 +409,16 @@ mod tests {
         assert!(all.len() > 10);
         assert_eq!(all[0], m[0]);
         assert_eq!(all.last(), m.last());
-        let frames: Vec<f64> = all.iter().map(|s| s.layers.values().next().unwrap().frame).collect();
-        assert!(frames.windows(2).all(|w| w[1] == w[0] + 1.0 || w[1] == w[0]), "{frames:?}");
+        let frames: Vec<f64> = all
+            .iter()
+            .map(|s| s.layers.values().next().unwrap().frame)
+            .collect();
+        assert!(
+            frames
+                .windows(2)
+                .all(|w| w[1] == w[0] + 1.0 || w[1] == w[0]),
+            "{frames:?}"
+        );
     }
 
     /// A project loaded on a channel: its graphics are drawn into the
@@ -379,7 +436,16 @@ mod tests {
         let sprites = SharedSprites::new();
         // Its own channel name: the tests share the thread.
         let channel = format!("warm-test-{id}");
-        register(&channel, "main", sprites.clone(), OutputFormat { width: 320, height: 180 }, (50.0, false));
+        register(
+            &channel,
+            "main",
+            sprites.clone(),
+            OutputFormat {
+                width: 320,
+                height: 180,
+            },
+            (50.0, false),
+        );
         let wait = |until: &dyn Fn() -> bool| {
             let t = std::time::Instant::now();
             while !until() && t.elapsed() < std::time::Duration::from_secs(60) {

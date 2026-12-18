@@ -18,14 +18,20 @@ use crate::library::Library;
 
 /// The cameras the templates of `p` use (tracking or mask).
 pub fn of_project(p: &Project) -> BTreeSet<String> {
-    p.templates.iter().filter_map(|t| t.track.camera()).map(String::from).collect()
+    p.templates
+        .iter()
+        .filter_map(|t| t.track.camera())
+        .map(String::from)
+        .collect()
 }
 
 /// The cameras the graphics `st` has on air use (taken, held or going out).
 pub fn on_air(p: &Project, st: &ChannelState) -> BTreeSet<String> {
     st.layers
         .values()
-        .flat_map(|it| std::iter::once(&it.template_id).chain(it.leaving.as_ref().map(|l| &l.item.template_id)))
+        .flat_map(|it| {
+            std::iter::once(&it.template_id).chain(it.leaving.as_ref().map(|l| &l.item.template_id))
+        })
         .filter_map(|id| p.template(id))
         .filter_map(|t| t.track.camera())
         .map(String::from)
@@ -44,7 +50,11 @@ pub fn by_project(library: &Library) -> BTreeMap<String, BTreeSet<String>> {
 /// The delay at the mixer older versions applied to a camera whose delay was
 /// not set: the frames the graphics drawn ahead need (a quarter of a frame
 /// to spare), its people found as long as its method takes at first.
-pub fn applied_mixer(c: &InputConfig, channels: &[ChannelConfig], cams: &BTreeMap<String, BTreeSet<String>>) -> u32 {
+pub fn applied_mixer(
+    c: &InputConfig,
+    channels: &[ChannelConfig],
+    cams: &BTreeMap<String, BTreeSet<String>>,
+) -> u32 {
     // The channels playing a project with a template following it.
     let ahead = channels
         .iter()
@@ -76,7 +86,11 @@ pub fn set_mixer(cfg: &mut ServerConfig, cams: &BTreeMap<String, BTreeSet<String
             continue;
         }
         let n = applied_mixer(c, &cfg.channels, cams);
-        tracing::info!(camera = c.name, frames = n, "delay at the mixer set to the one applied");
+        tracing::info!(
+            camera = c.name,
+            frames = n,
+            "delay at the mixer set to the one applied"
+        );
         cfg.inputs[i].mixer = Some(n);
         changed = true;
     }
@@ -92,7 +106,9 @@ mod tests {
         let mut cfg = ServerConfig::default();
         let cam = |id: &str, extra: serde_json::Value| -> InputConfig {
             let mut v = serde_json::json!({"id": id, "name": id, "kind": "tracking"});
-            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
             serde_json::from_value(v).unwrap()
         };
         cfg.inputs = vec![
@@ -103,9 +119,15 @@ mod tests {
             // Its people found by the AI: 1 + ceil(2 + 1) = 4.
             cam("am7", serde_json::json!({"image": "sdi-1"})),
             // The empty set's model, three frames ahead: 1 + ceil(3 + 2) = 6.
-            cam("plate", serde_json::json!({"image": "sdi-2", "cut": {"method": "plate"}})),
+            cam(
+                "plate",
+                serde_json::json!({"image": "sdi-2", "cut": {"method": "plate"}}),
+            ),
             // Nobody cut out, in older settings: the AI now.
-            cam("none", serde_json::json!({"image": "sdi-3", "cut": {"method": "none"}})),
+            cam(
+                "none",
+                serde_json::json!({"image": "sdi-3", "cut": {"method": "none"}}),
+            ),
             // Set already: kept.
             cam("set", serde_json::json!({"mixer": 7})),
         ];
@@ -118,10 +140,14 @@ mod tests {
         let cams = BTreeMap::from([("show".to_string(), BTreeSet::from(["plate".to_string()]))]);
         assert!(set_mixer(&mut cfg, &cams));
         let got: Vec<Option<u32>> = cfg.inputs.iter().map(|i| i.mixer).collect();
-        assert_eq!(got, vec![Some(3), Some(1), Some(4), Some(6), Some(4), Some(7)]);
+        assert_eq!(
+            got,
+            vec![Some(3), Some(1), Some(4), Some(6), Some(4), Some(7)]
+        );
         // Saved as set: nothing more to do, read back the same.
         assert!(!set_mixer(&mut cfg, &cams));
-        let again: ServerConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
+        let again: ServerConfig =
+            serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
         assert_eq!(again.inputs[3].mixer, Some(6));
     }
 
@@ -140,7 +166,10 @@ mod tests {
             t.track.mask = on;
             p.templates.push(t);
         }
-        assert_eq!(of_project(&p), BTreeSet::from(["fr7".to_string(), "am7".to_string()]));
+        assert_eq!(
+            of_project(&p),
+            BTreeSet::from(["fr7".to_string(), "am7".to_string()])
+        );
         let mut st = ChannelState::default();
         assert!(on_air(&p, &st).is_empty());
         let item = |t: &str| -> cg_core::PlayoutItem {

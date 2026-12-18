@@ -124,7 +124,10 @@ pub fn reply(p: &[u8]) -> Option<Reply> {
 
 /// `n` in `count` nibbles (`0x 0x …`), the high one first.
 pub fn nibbles(n: u32, count: usize) -> Vec<u8> {
-    (0..count).rev().map(|i| ((n >> (4 * i)) & 0x0F) as u8).collect()
+    (0..count)
+        .rev()
+        .map(|i| ((n >> (4 * i)) & 0x0F) as u8)
+        .collect()
 }
 
 /// The number in nibbles (the low four bits of each byte).
@@ -207,7 +210,10 @@ impl Model {
         } else {
             (-30.0, hung_top)
         };
-        Limits { pan: (-pan, pan), tilt }
+        Limits {
+            pan: (-pan, pan),
+            tilt,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -299,7 +305,11 @@ impl Hub {
     /// Bound to `port` of this machine (0: any), else to any port (said
     /// by [`Hub::note`]); its replies read by a thread while it lasts.
     pub fn open(port: u16, v6: bool) -> Result<Arc<Self>, Error> {
-        let any = if v6 { IpAddr::V6(Ipv6Addr::UNSPECIFIED) } else { IpAddr::V4(Ipv4Addr::UNSPECIFIED) };
+        let any = if v6 {
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+        } else {
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+        };
         let io = |e: std::io::Error| Error::Io(e.to_string());
         let (sock, taken) = match UdpSocket::bind((any, port)) {
             Ok(s) => (s, None),
@@ -311,7 +321,8 @@ impl Hub {
             tracing::warn!("VISCA: port {port} taken ({e}), sending from port {bound}");
             format!("port {port} taken, sent from {bound}")
         });
-        sock.set_read_timeout(Some(Duration::from_millis(200))).map_err(io)?;
+        sock.set_read_timeout(Some(Duration::from_millis(200)))
+            .map_err(io)?;
         let read = sock.try_clone().map_err(io)?;
         let hub = Arc::new(Self {
             sock,
@@ -348,7 +359,13 @@ impl Hub {
             let boxes = lock(&hub.boxes);
             // The head at that port; else at that address, whatever its port.
             let exact = boxes.iter().any(|x| x.to == from);
-            for x in boxes.iter().filter(|x| if exact { x.to == from } else { x.to.ip() == from.ip() }) {
+            for x in boxes.iter().filter(|x| {
+                if exact {
+                    x.to == from
+                } else {
+                    x.to.ip() == from.ip()
+                }
+            }) {
                 let _ = x.tx.send(m.clone());
             }
         }
@@ -429,7 +446,13 @@ impl Client {
     }
 
     /// As [`Client::open`], from `hub`.
-    pub fn open_on(hub: &Arc<Hub>, addr: &str, port: u16, model: Model, strict: bool) -> Result<Self, Error> {
+    pub fn open_on(
+        hub: &Arc<Hub>,
+        addr: &str,
+        port: u16,
+        model: Model,
+        strict: bool,
+    ) -> Result<Self, Error> {
         if !model.drivable() {
             return Err(Error::NotDriven);
         }
@@ -580,10 +603,12 @@ impl Client {
 
     /// An inquiry's answer (what follows `90 50`).
     pub fn inquire(&mut self, payload: &[u8]) -> Result<Vec<u8>, Error> {
-        self.exchange(INQUIRY, payload, |_, _, m| match (m.kind, reply(&m.payload)) {
-            (REPLY, Some(Reply::Done(_, data))) => Some(Ok(data)),
-            (REPLY, Some(Reply::Error(_, e))) => Some(Err(Error::Refused(e))),
-            _ => None,
+        self.exchange(INQUIRY, payload, |_, _, m| {
+            match (m.kind, reply(&m.payload)) {
+                (REPLY, Some(Reply::Done(_, data))) => Some(Ok(data)),
+                (REPLY, Some(Reply::Error(_, e))) => Some(Err(Error::Refused(e))),
+                _ => None,
+            }
         })
     }
 
@@ -591,15 +616,17 @@ impl Client {
     /// then is told by the next `position`).
     pub fn command(&mut self, payload: &[u8]) -> Result<(), Error> {
         self.refused = None;
-        self.exchange(COMMAND, payload, |c, seq, m| match (m.kind, reply(&m.payload)) {
-            (REPLY, Some(Reply::Ack(_))) => {
-                c.pending.push(seq);
-                Some(Ok(()))
+        self.exchange(COMMAND, payload, |c, seq, m| {
+            match (m.kind, reply(&m.payload)) {
+                (REPLY, Some(Reply::Ack(_))) => {
+                    c.pending.push(seq);
+                    Some(Ok(()))
+                }
+                // Done before its ACK came (or that was lost).
+                (REPLY, Some(Reply::Done(..))) => Some(Ok(())),
+                (REPLY, Some(Reply::Error(_, e))) => Some(Err(Error::Refused(e))),
+                _ => None,
             }
-            // Done before its ACK came (or that was lost).
-            (REPLY, Some(Reply::Done(..))) => Some(Ok(())),
-            (REPLY, Some(Reply::Error(_, e))) => Some(Err(Error::Refused(e))),
-            _ => None,
         })
     }
 
@@ -637,11 +664,37 @@ pub const HOME: [u8; 5] = [0x81, 0x01, 0x06, 0x04, 0xFF];
 /// Pan-tiltDrive at a speed: pan −1 (left) to 1 (right), tilt −1 (down)
 /// to 1 (up), the speeds 01 to 18 (pan) and 17 (tilt), as far as asked.
 pub fn pan_tilt_drive(pan: f64, tilt: f64) -> Vec<u8> {
-    let speed = |v: f64, most: u8| ((v.abs().min(1.0) * f64::from(most)).round() as u8).clamp(1, most);
-    let (pan, tilt) = (if pan.is_finite() { pan } else { 0.0 }, if tilt.is_finite() { tilt } else { 0.0 });
-    let x = if pan.abs() < 0.02 { 0x03 } else if pan < 0.0 { 0x01 } else { 0x02 };
-    let y = if tilt.abs() < 0.02 { 0x03 } else if tilt > 0.0 { 0x01 } else { 0x02 };
-    vec![0x81, 0x01, 0x06, 0x01, speed(pan, 0x18), speed(tilt, 0x17), x, y, 0xFF]
+    let speed =
+        |v: f64, most: u8| ((v.abs().min(1.0) * f64::from(most)).round() as u8).clamp(1, most);
+    let (pan, tilt) = (
+        if pan.is_finite() { pan } else { 0.0 },
+        if tilt.is_finite() { tilt } else { 0.0 },
+    );
+    let x = if pan.abs() < 0.02 {
+        0x03
+    } else if pan < 0.0 {
+        0x01
+    } else {
+        0x02
+    };
+    let y = if tilt.abs() < 0.02 {
+        0x03
+    } else if tilt > 0.0 {
+        0x01
+    } else {
+        0x02
+    };
+    vec![
+        0x81,
+        0x01,
+        0x06,
+        0x01,
+        speed(pan, 0x18),
+        speed(tilt, 0x17),
+        x,
+        y,
+        0xFF,
+    ]
 }
 
 /// CAM_Zoom Tele or Wide (Variable) at a speed, −1 (wide) to 1 (tele); Stop at 0.
@@ -651,7 +704,14 @@ pub fn zoom_variable(speed: f64) -> Vec<u8> {
         return vec![0x81, 0x01, 0x04, 0x07, 0x00, 0xFF];
     }
     let p = ((speed.abs().min(1.0) * 7.0).round() as u8).min(7);
-    vec![0x81, 0x01, 0x04, 0x07, if speed > 0.0 { 0x20 } else { 0x30 } | p, 0xFF]
+    vec![
+        0x81,
+        0x01,
+        0x04,
+        0x07,
+        if speed > 0.0 { 0x20 } else { 0x30 } | p,
+        0xFF,
+    ]
 }
 
 /// Pan-tiltDrive AbsolutePosition.
@@ -743,7 +803,8 @@ pub mod fake {
         /// At `ip` (one of 127.0.0.0/8: told apart from the others there).
         pub fn start_on(ip: &str, model: Model, pan: f64, tilt: f64, zoom: f64) -> Self {
             let sock = UdpSocket::bind((ip, 0)).unwrap();
-            sock.set_read_timeout(Some(Duration::from_millis(5))).unwrap();
+            sock.set_read_timeout(Some(Duration::from_millis(5)))
+                .unwrap();
             let addr = sock.local_addr().unwrap();
             let out_sock = UdpSocket::bind((ip, 0)).unwrap();
             let out = out_sock.local_addr().unwrap();
@@ -771,7 +832,12 @@ pub mod fake {
             let stop = Arc::new(AtomicBool::new(false));
             let (h, s) = (head.clone(), stop.clone());
             std::thread::spawn(move || serve(sock, out_sock, h, s));
-            Self { addr, out, head, stop }
+            Self {
+                addr,
+                out,
+                head,
+                stop,
+            }
         }
 
         pub fn head(&self) -> std::sync::MutexGuard<'_, Head> {
@@ -817,7 +883,8 @@ pub mod fake {
             }
             if let Some((to, other)) = peer {
                 for seq in done {
-                    let _ = if other { &out } else { &sock }.send_to(&encode(REPLY, seq, &[0x90, 0x51, 0xFF]), to);
+                    let _ = if other { &out } else { &sock }
+                        .send_to(&encode(REPLY, seq, &[0x90, 0x51, 0xFF]), to);
                 }
             }
             let Some((n, from)) = got else { continue };
@@ -859,7 +926,11 @@ pub mod fake {
                 INQUIRY if h.mute_inquiries => {}
                 INQUIRY => match p {
                     [0x81, 0x09, 0x00, 0x02, 0xFF] => {
-                        let code: u16 = if h.model == Model::Fr7 { 0x051E } else { 0x051F };
+                        let code: u16 = if h.model == Model::Fr7 {
+                            0x051E
+                        } else {
+                            0x051F
+                        };
                         let c = code.to_be_bytes();
                         answer(&[0x90, 0x50, 0x00, 0x01, c[0], c[1], 0x01, 0x00, 0x02, 0xFF]);
                     }
@@ -882,7 +953,10 @@ pub mod fake {
                 COMMAND if h.refuse => answer(&[0x90, 0x61, 0x41, 0xFF]),
                 COMMAND => match p {
                     [0x81, 0x01, 0x06, 0x02, _, _, rest @ ..] if rest.len() == 11 => {
-                        let (pan, tilt) = (h.model.degrees(from_nibbles(&rest[0..5])), h.model.degrees(from_nibbles(&rest[5..10])));
+                        let (pan, tilt) = (
+                            h.model.degrees(from_nibbles(&rest[0..5])),
+                            h.model.degrees(from_nibbles(&rest[5..10])),
+                        );
                         h.moves.push((pan, tilt));
                         h.target = Some((pan, tilt, m.seq));
                         answer(&[0x90, 0x41, 0xFF]);
@@ -893,7 +967,9 @@ pub mod fake {
                         h.zoom_target = Some((f64::from(z), m.seq));
                         answer(&[0x90, 0x42, 0xFF]);
                     }
-                    [0x81, 0x01, 0x06, 0x01, ..] | [0x81, 0x01, 0x04, 0x07, ..] | [0x81, 0x01, 0x06, 0x04, 0xFF] => {
+                    [0x81, 0x01, 0x06, 0x01, ..]
+                    | [0x81, 0x01, 0x04, 0x07, ..]
+                    | [0x81, 0x01, 0x06, 0x04, 0xFF] => {
                         h.drives.push(p.to_vec());
                         answer(&[0x90, 0x41, 0xFF]);
                         answer(&[0x90, 0x51, 0xFF]);
@@ -912,12 +988,19 @@ mod tests {
 
     #[test]
     fn a_message_has_its_header() {
-        let b = encode(COMMAND, 0x0102_0304, &[0x81, 0x01, 0x04, 0x47, 0x00, 0x00, 0x00, 0x00, 0xFF]);
+        let b = encode(
+            COMMAND,
+            0x0102_0304,
+            &[0x81, 0x01, 0x04, 0x47, 0x00, 0x00, 0x00, 0x00, 0xFF],
+        );
         assert_eq!(&b[..8], &[0x01, 0x00, 0x00, 0x09, 0x01, 0x02, 0x03, 0x04]);
         let m = decode(&b).unwrap();
         assert_eq!((m.kind, m.seq, m.payload.len()), (COMMAND, 0x0102_0304, 9));
         // The control message RESET.
-        assert_eq!(encode(CONTROL, 0, &[0x01]), vec![0x02, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0x01]);
+        assert_eq!(
+            encode(CONTROL, 0, &[0x01]),
+            vec![0x02, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0x01]
+        );
         // Too short, a length it does not have, more than 16 bytes.
         assert!(decode(&[0x01, 0x11, 0x00, 0x03, 0, 0, 0, 1, 0x90]).is_none());
         assert!(decode(&[0x01, 0x11, 0x00, 0x00, 0, 0, 0, 1, 0x90]).is_none());
@@ -925,16 +1008,28 @@ mod tests {
         // Pan-tiltDrive AbsolutePosition: 17 bytes.
         let abs = pan_tilt(Model::Am7, 0x10, 1.0, 2.0);
         assert_eq!(abs.len(), 17);
-        assert_eq!(decode(&encode(COMMAND, 7, &abs)).map(|m| m.payload), Some(abs));
+        assert_eq!(
+            decode(&encode(COMMAND, 7, &abs)).map(|m| m.payload),
+            Some(abs)
+        );
     }
 
     #[test]
     fn replies_are_told_apart() {
         assert_eq!(reply(&[0x90, 0x41, 0xFF]), Some(Reply::Ack(1)));
         assert_eq!(reply(&[0x90, 0x52, 0xFF]), Some(Reply::Done(2, vec![])));
-        assert_eq!(reply(&[0x90, 0x50, 0x01, 0x02, 0xFF]), Some(Reply::Done(0, vec![1, 2])));
-        assert_eq!(reply(&[0x90, 0x61, 0x41, 0xFF]), Some(Reply::Error(1, 0x41)));
-        assert_eq!(reply(&[0x90, 0x60, 0x02, 0xFF]), Some(Reply::Error(0, 0x02)));
+        assert_eq!(
+            reply(&[0x90, 0x50, 0x01, 0x02, 0xFF]),
+            Some(Reply::Done(0, vec![1, 2]))
+        );
+        assert_eq!(
+            reply(&[0x90, 0x61, 0x41, 0xFF]),
+            Some(Reply::Error(1, 0x41))
+        );
+        assert_eq!(
+            reply(&[0x90, 0x60, 0x02, 0xFF]),
+            Some(Reply::Error(0, 0x02))
+        );
         assert_eq!(reply(&[0x90, 0x41]), None);
         assert_eq!(reply(&[0x81, 0x41, 0xFF]), None);
     }
@@ -957,7 +1052,10 @@ mod tests {
         assert_eq!(fr7.steps(-210.0), 0xF3E7D);
         for m in [am7, fr7] {
             for d in [-123.456, -0.5, 0.0, 12.25, 89.9] {
-                assert!((m.degrees(m.steps(d)) - d).abs() < 1.0 / m.per_degree(), "{m:?} {d}");
+                assert!(
+                    (m.degrees(m.steps(d)) - d).abs() < 1.0 / m.per_degree(),
+                    "{m:?} {d}"
+                );
             }
         }
         assert_eq!(Model::of_code(0x051F), Some(Model::Am7));
@@ -969,9 +1067,15 @@ mod tests {
     fn the_commands_are_written_as_sony_says() {
         assert_eq!(
             pan_tilt(Model::Am7, 0x10, -30.0, 30.0),
-            vec![0x81, 0x01, 0x06, 0x02, 0x10, 0x10, 0x0F, 0x08, 0x0A, 0x0D, 0x00, 0x00, 0x07, 0x05, 0x03, 0x00, 0xFF]
+            vec![
+                0x81, 0x01, 0x06, 0x02, 0x10, 0x10, 0x0F, 0x08, 0x0A, 0x0D, 0x00, 0x00, 0x07, 0x05,
+                0x03, 0x00, 0xFF
+            ]
         );
-        assert_eq!(zoom_direct(0x4000), vec![0x81, 0x01, 0x04, 0x47, 0x04, 0x00, 0x00, 0x00, 0xFF]);
+        assert_eq!(
+            zoom_direct(0x4000),
+            vec![0x81, 0x01, 0x04, 0x47, 0x04, 0x00, 0x00, 0x00, 0xFF]
+        );
         // Clear Image Zoom left out.
         assert_eq!(zoom_direct(0x6000), zoom_direct(0x4000));
         assert_eq!(from_nibbles(&[0x0F, 0x08, 0x0A, 0x0D, 0x00]), 0xF8AD0);
@@ -980,9 +1084,21 @@ mod tests {
 
     #[test]
     fn the_limits_follow_how_it_stands() {
-        assert_eq!(Model::Am7.limits(0.0), Limits { pan: (-175.0, 175.0), tilt: (-30.0, 30.0) });
+        assert_eq!(
+            Model::Am7.limits(0.0),
+            Limits {
+                pan: (-175.0, 175.0),
+                tilt: (-30.0, 30.0)
+            }
+        );
         assert_eq!(Model::Am7.limits(45.0).tilt, (-30.0, 90.0));
-        assert_eq!(Model::Fr7.limits(-60.0), Limits { pan: (-170.0, 170.0), tilt: (-90.0, 15.0) });
+        assert_eq!(
+            Model::Fr7.limits(-60.0),
+            Limits {
+                pan: (-170.0, 170.0),
+                tilt: (-90.0, 15.0)
+            }
+        );
     }
 
     #[test]
@@ -1003,7 +1119,13 @@ mod tests {
             p = c.position().unwrap();
         }
         assert!((p.tilt - 12.5).abs() < 0.01);
-        assert_eq!(f.head().moves, vec![(c.model.degrees(c.model.steps(-20.0)), c.model.degrees(c.model.steps(12.5)))]);
+        assert_eq!(
+            f.head().moves,
+            vec![(
+                c.model.degrees(c.model.steps(-20.0)),
+                c.model.degrees(c.model.steps(12.5))
+            )]
+        );
         // Its completions taken on the way.
         std::thread::sleep(Duration::from_millis(30));
         let _ = c.position().unwrap();
@@ -1046,8 +1168,12 @@ mod tests {
         assert_ne!(a.out.port(), a.addr.port());
         let mut ca = Client::open_on(&hub, "127.0.0.2", a.addr.port(), Model::Auto, true).unwrap();
         let mut cb = Client::open_on(&hub, "127.0.0.3", b.addr.port(), Model::Auto, true).unwrap();
-        let mut co = Client::open_on(&hub, "127.0.0.1", old.addr.port(), Model::Auto, true).unwrap();
-        assert_eq!((ca.model, cb.model, co.model), (Model::Fr7, Model::Fr7, Model::Am7));
+        let mut co =
+            Client::open_on(&hub, "127.0.0.1", old.addr.port(), Model::Auto, true).unwrap();
+        assert_eq!(
+            (ca.model, cb.model, co.model),
+            (Model::Fr7, Model::Fr7, Model::Am7)
+        );
         assert!(!ca.mute && !cb.mute && !co.mute);
         ca.go(-20.0, 5.0).unwrap();
         cb.go(30.0, -5.0).unwrap();
@@ -1055,7 +1181,14 @@ mod tests {
         assert!((settled(&mut ca, -20.0).tilt - 5.0).abs() < 0.01);
         assert!((settled(&mut cb, 30.0).tilt + 5.0).abs() < 0.01);
         assert!((settled(&mut co, 45.0).tilt - 10.0).abs() < 0.01);
-        assert_eq!((a.head().moves.len(), b.head().moves.len(), old.head().moves.len()), (1, 1, 1));
+        assert_eq!(
+            (
+                a.head().moves.len(),
+                b.head().moves.len(),
+                old.head().moves.len()
+            ),
+            (1, 1, 1)
+        );
         // Gone: its replies no longer kept.
         drop(cb);
         assert_eq!(lock(&hub.boxes).len(), 2);
@@ -1095,10 +1228,16 @@ mod tests {
         assert_eq!(c.model, Model::Auto);
         c.command(&pan_tilt_drive(1.0, 0.0)).unwrap();
         c.command(&HOME).unwrap();
-        assert_eq!(f.head().drives, vec![pan_tilt_drive(1.0, 0.0), HOME.to_vec()]);
+        assert_eq!(
+            f.head().drives,
+            vec![pan_tilt_drive(1.0, 0.0), HOME.to_vec()]
+        );
         c.ping().unwrap();
         // Where it looks is asked for by the sweep: not driven.
-        assert!(matches!(Client::open_on(&hub, "127.0.0.5", f.addr.port(), Model::Auto, true), Err(Error::Silent)));
+        assert!(matches!(
+            Client::open_on(&hub, "127.0.0.5", f.addr.port(), Model::Auto, true),
+            Err(Error::Silent)
+        ));
         f.head().deaf = true;
         assert_eq!(c.ping(), Err(Error::Silent));
     }
@@ -1109,7 +1248,10 @@ mod tests {
         let port = held.local_addr().unwrap().port();
         let hub = Hub::open(port, false).unwrap();
         assert_ne!(hub.port(), port);
-        assert_eq!(hub.note(), Some(format!("port {port} taken, sent from {}", hub.port()).as_str()));
+        assert_eq!(
+            hub.note(),
+            Some(format!("port {port} taken, sent from {}", hub.port()).as_str())
+        );
         // Answered from its port, to the sender's: driven all the same.
         let f = fake::Fake::start(Model::Am7, 0.0, 0.0, 0.0);
         let c = Client::open_on(&hub, "127.0.0.1", f.addr.port(), Model::Auto, true).unwrap();
@@ -1120,6 +1262,9 @@ mod tests {
     fn a_head_that_does_not_answer_is_not_driven() {
         let f = fake::Fake::start(Model::Am7, 0.0, 0.0, 0.0);
         f.head().deaf = true;
-        assert!(matches!(Client::connect("127.0.0.1", f.addr.port(), Model::Auto), Err(Error::Silent)));
+        assert!(matches!(
+            Client::connect("127.0.0.1", f.addr.port(), Model::Auto),
+            Err(Error::Silent)
+        ));
     }
 }

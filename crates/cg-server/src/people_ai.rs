@@ -35,7 +35,8 @@ pub const NO_GPU: &str = "No graphics card for the AI";
 pub const LOADING: &str = "Loading the AI model";
 pub const LATE: &str = "The AI model is late";
 pub const MAXINE: &str = "NVIDIA Maxine is not supported yet";
-pub const SAM_NEEDS_DETECTOR: &str = "SAM 2.1 needs the people detector of MODNet: download MODNet in the Core";
+pub const SAM_NEEDS_DETECTOR: &str =
+    "SAM 2.1 needs the people detector of MODNet: download MODNet in the Core";
 
 /// The model chosen for a need, as the Core gives it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -91,7 +92,9 @@ pub fn set(c: Option<Choice>) {
 /// From the runtime of the Core (`ai`), read at launch and every 10 s.
 pub fn set_from_runtime(rt: &Value) {
     if let Some(v) = rt.get("ai").and_then(|a| a.get(NEED)) {
-        set(serde_json::from_value(v.clone()).ok().filter(|c: &Choice| !c.model.is_empty()));
+        set(serde_json::from_value(v.clone())
+            .ok()
+            .filter(|c: &Choice| !c.model.is_empty()));
     }
 }
 
@@ -112,13 +115,19 @@ pub fn usable(c: Option<&Choice>) -> Result<Place, String> {
         return Err(format!("{} is not supported", c.model));
     }
     if !c.ready {
-        return Err(c.why.clone().unwrap_or_else(|| "The model is not ready".into()));
+        return Err(c
+            .why
+            .clone()
+            .unwrap_or_else(|| "The model is not ready".into()));
     }
     let gpu = c.gpu.as_ref().and_then(|g| g.index);
     if gpu.is_none() && !cpu_ok() {
         return Err(NO_GPU.into());
     }
-    Ok(Place { gpu, ..Place::default() })
+    Ok(Place {
+        gpu,
+        ..Place::default()
+    })
 }
 
 /// Where TensorRT keeps its engines (`<data>/ai-engines`).
@@ -247,7 +256,11 @@ impl Matte {
         if let Err(e) = spawned {
             *lock(&shared.state) = Some(State::Failed(e.to_string()));
         }
-        Self { chosen, model: c.model.clone(), shared }
+        Self {
+            chosen,
+            model: c.model.clone(),
+            shared,
+        }
     }
 
     pub fn state(&self) -> State {
@@ -260,7 +273,11 @@ impl Matte {
         if self.shared.busy.swap(true, Ordering::AcqRel) {
             return;
         }
-        *lock(&self.shared.job) = Some(Job { pic: pic.clone(), luma: luma.clone(), t: seconds() });
+        *lock(&self.shared.job) = Some(Job {
+            pic: pic.clone(),
+            luma: luma.clone(),
+            t: seconds(),
+        });
         self.shared.wake.notify_one();
     }
 
@@ -287,7 +304,8 @@ impl Drop for Matte {
 
 /// The thread: the model loaded (and run once at each size), then each picture given.
 fn work(sh: &Shared, c: &Choice, place: &Place) {
-    let loaded = Matter::load(c, place, CACHE.get().map(|p| p.as_path())).and_then(|mut m| m.warm().map(|_| m));
+    let loaded = Matter::load(c, place, CACHE.get().map(|p| p.as_path()))
+        .and_then(|mut m| m.warm().map(|_| m));
     let mut m = match loaded {
         Ok(m) => m,
         Err(e) => {
@@ -297,14 +315,19 @@ fn work(sh: &Shared, c: &Choice, place: &Place) {
         }
     };
     tracing::info!("people: {} on {}", c.model, m.provider);
-    *lock(&sh.state) = Some(State::Ready { provider: m.provider.clone() });
+    *lock(&sh.state) = Some(State::Ready {
+        provider: m.provider.clone(),
+    });
     let pci = place.gpu.and(c.gpu.as_ref().map(|g| g.pci.clone()));
     add_loaded(&c.model, pci);
     while !sh.stop.load(Ordering::Relaxed) {
         let job = {
             let mut j = lock(&sh.job);
             while j.is_none() && !sh.stop.load(Ordering::Relaxed) {
-                j = sh.wake.wait_timeout(j, Duration::from_millis(200)).map_or_else(|p| p.into_inner().0, |r| r.0);
+                j = sh
+                    .wake
+                    .wait_timeout(j, Duration::from_millis(200))
+                    .map_or_else(|p| p.into_inner().0, |r| r.0);
             }
             j.take()
         };
@@ -317,7 +340,12 @@ fn work(sh: &Shared, c: &Choice, place: &Place) {
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         match r {
             Ok((alpha, w, h)) => {
-                *lock(&sh.done) = Some(Done { alpha, w, h, luma: job.luma });
+                *lock(&sh.done) = Some(Done {
+                    alpha,
+                    w,
+                    h,
+                    luma: job.luma,
+                });
                 let mut took = lock(&sh.took);
                 took.push_back(ms);
                 while took.len() > 50 {
@@ -341,8 +369,12 @@ fn work(sh: &Shared, c: &Choice, place: &Place) {
 
 /// `POST /strata/ai`: the model chosen changed (taken by the cameras at their next picture).
 pub async fn notify(Json(v): Json<Value>) -> Json<Value> {
-    let c: Option<Choice> = serde_json::from_value(v).ok().filter(|c: &Choice| !c.model.is_empty());
-    if c.as_ref().is_none_or(|c| c.need.is_empty() || c.need == NEED) {
+    let c: Option<Choice> = serde_json::from_value(v)
+        .ok()
+        .filter(|c: &Choice| !c.model.is_empty());
+    if c.as_ref()
+        .is_none_or(|c| c.need.is_empty() || c.need == NEED)
+    {
         set(c);
     }
     Json(json!({ "ok": true }))
@@ -351,7 +383,9 @@ pub async fn notify(Json(v): Json<Value>) -> Json<Value> {
 /// The picture a model is tried on: the astronaut of the tests, at 1920 × 1080.
 fn test_picture() -> Option<Pixmap> {
     let img = image::load_from_memory(include_bytes!("../tests/fixtures/people.jpg")).ok()?;
-    let img = img.resize_exact(1920, 1080, image::imageops::FilterType::Triangle).to_rgba8();
+    let img = img
+        .resize_exact(1920, 1080, image::imageops::FilterType::Triangle)
+        .to_rgba8();
     Pixmap::from_vec(img.into_raw(), tiny_skia::IntSize::from_wh(1920, 1080)?)
 }
 
@@ -396,7 +430,11 @@ mod tests {
             need: NEED.into(),
             model: model.into(),
             ready: true,
-            gpu: Some(Gpu { pci: "0000:01:00.0".into(), index: Some(0), name: "RTX".into() }),
+            gpu: Some(Gpu {
+                pci: "0000:01:00.0".into(),
+                index: Some(0),
+                name: "RTX".into(),
+            }),
             ..Choice::default()
         }
     }
@@ -405,9 +443,19 @@ mod tests {
     fn what_cannot_run_says_why() {
         assert_eq!(usable(None).unwrap_err(), NO_MODEL);
         assert_eq!(usable(Some(&choice("maxine-aigs"))).unwrap_err(), MAXINE);
-        let not = Choice { ready: false, why: Some("the model is not downloaded".into()), ..choice("modnet-yolox") };
-        assert_eq!(usable(Some(&not)).unwrap_err(), "the model is not downloaded");
-        let cpu = Choice { gpu: None, ..choice("modnet-yolox") };
+        let not = Choice {
+            ready: false,
+            why: Some("the model is not downloaded".into()),
+            ..choice("modnet-yolox")
+        };
+        assert_eq!(
+            usable(Some(&not)).unwrap_err(),
+            "the model is not downloaded"
+        );
+        let cpu = Choice {
+            gpu: None,
+            ..choice("modnet-yolox")
+        };
         assert_eq!(usable(Some(&cpu)).unwrap_err(), NO_GPU);
         assert_eq!(usable(Some(&choice("sam2.1-tiny"))).unwrap().gpu, Some(0));
         assert!(usable(Some(&choice("whisper-small"))).is_err());
@@ -425,13 +473,18 @@ mod tests {
         set_from_runtime(&rt);
         let (n, c) = current();
         let c = c.unwrap();
-        assert_eq!((c.model.as_str(), c.gpu.as_ref().unwrap().index), ("modnet-yolox", Some(0)));
+        assert_eq!(
+            (c.model.as_str(), c.gpu.as_ref().unwrap().index),
+            ("modnet-yolox", Some(0))
+        );
         assert_eq!(c.files["modnet.onnx"], "/m/modnet-yolox/modnet.onnx");
         // The same again: nothing changed.
         set_from_runtime(&rt);
         assert_eq!(current().0, n);
         // The Core says another one: taken.
-        let rt2 = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let rt2 = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let mut sam = rt["ai"]["people.matte"].clone();
         sam["model"] = json!("sam2.1-tiny");
         let answer = rt2.block_on(notify(Json(sam)));
@@ -439,13 +492,18 @@ mod tests {
         assert_eq!(current().1.unwrap().model, "sam2.1-tiny");
         assert!(current().0 > n);
         // Another need's: not ours.
-        let _ = rt2.block_on(notify(Json(json!({ "need": "speech", "model": "whisper-small", "ready": true }))));
+        let _ = rt2.block_on(notify(Json(
+            json!({ "need": "speech", "model": "whisper-small", "ready": true }),
+        )));
         assert_eq!(current().1.unwrap().model, "sam2.1-tiny");
     }
 
     #[test]
     fn a_model_that_cannot_run_is_tried_and_says_why() {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
         let r = rt.block_on(test(Json(choice("maxine-aigs"))));
         assert_eq!(r.0, json!({ "error": MAXINE }));
         // Its files missing.
@@ -472,7 +530,11 @@ mod tests {
                     if let Some(end) = text.find("\r\n\r\n") {
                         let len = text
                             .lines()
-                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap())
+                            })
                             .unwrap_or(0);
                         if req.len() >= end + 4 + len || n == 0 {
                             break;
@@ -498,20 +560,35 @@ mod tests {
         let c: Choice = serde_json::from_value(got["ai"][NEED].clone()).unwrap();
         assert_eq!(usable(Some(&c)).unwrap_err(), "the model is not downloaded");
         // Loaded: told.
-        post_loaded(&core, &json!({ "need": NEED, "model": "modnet-yolox", "gpu": "0000:01:00.0" }));
+        post_loaded(
+            &core,
+            &json!({ "need": NEED, "model": "modnet-yolox", "gpu": "0000:01:00.0" }),
+        );
         let reqs = h.join().unwrap();
-        assert!(reqs[0].starts_with("GET /api/apps/graphics/runtime "), "{}", reqs[0]);
+        assert!(
+            reqs[0].starts_with("GET /api/apps/graphics/runtime "),
+            "{}",
+            reqs[0]
+        );
         let post = &reqs[1];
         assert!(post.starts_with("POST /api/ai/loaded "), "{post}");
-        assert!(post.to_ascii_lowercase().contains("x-strata-app: graphics"), "{post}");
-        let body: Value = serde_json::from_str(&post[post.find("\r\n\r\n").unwrap() + 4..]).unwrap();
-        assert_eq!(body, json!({ "need": "people.matte", "model": "modnet-yolox", "gpu": "0000:01:00.0" }));
+        assert!(
+            post.to_ascii_lowercase().contains("x-strata-app: graphics"),
+            "{post}"
+        );
+        let body: Value =
+            serde_json::from_str(&post[post.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        assert_eq!(
+            body,
+            json!({ "need": "people.matte", "model": "modnet-yolox", "gpu": "0000:01:00.0" })
+        );
     }
 
     #[test]
     fn the_core_is_told_what_is_loaded_once_each_change() {
         let mut l = Loaded::default();
-        l.models.push(("modnet-yolox".into(), Some("0000:01:00.0".into())));
+        l.models
+            .push(("modnet-yolox".into(), Some("0000:01:00.0".into())));
         tell(&mut l);
         assert_eq!(l.told, Some(Some("modnet-yolox".into())));
         // A second camera with the same: nothing new to say.
@@ -541,50 +618,115 @@ mod tests {
         let files = std::fs::read_dir(&d)
             .unwrap()
             .flatten()
-            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path().display().to_string()))
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    e.path().display().to_string(),
+                )
+            })
             .collect();
-        let c = Choice { model: "modnet-yolox".into(), dir: d.display().to_string(), files, ready: true, ..Choice::default() };
+        let c = Choice {
+            model: "modnet-yolox".into(),
+            dir: d.display().to_string(),
+            files,
+            ready: true,
+            ..Choice::default()
+        };
         let mut every = Matter::load(&c, &Place::default(), None).unwrap();
         let mut some = Matter::load(&c, &Place::default(), None).unwrap();
-        let mut list: Vec<PathBuf> = std::fs::read_dir(&frames).unwrap().flatten().map(|e| e.path()).collect();
+        let mut list: Vec<PathBuf> = std::fs::read_dir(&frames)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
         list.sort();
         let (mut temporal, mut held) = (Temporal::default(), None::<Vec<f32>>);
         let mut waiting: VecDeque<(usize, Fresh)> = VecDeque::new();
         let (mut carried_iou, mut held_iou, mut n) = (0.0, 0.0, 0);
         let mut step_ms = Vec::new();
         let iou = |a: &[f32], b: &[f32]| {
-            let i = a.iter().zip(b).filter(|(a, b)| **a > 0.5 && **b > 0.5).count();
-            let u = a.iter().zip(b).filter(|(a, b)| **a > 0.5 || **b > 0.5).count();
-            if u == 0 { 1.0 } else { i as f64 / u as f64 }
+            let i = a
+                .iter()
+                .zip(b)
+                .filter(|(a, b)| **a > 0.5 && **b > 0.5)
+                .count();
+            let u = a
+                .iter()
+                .zip(b)
+                .filter(|(a, b)| **a > 0.5 || **b > 0.5)
+                .count();
+            if u == 0 {
+                1.0
+            } else {
+                i as f64 / u as f64
+            }
         };
         for (i, f) in list.iter().take(30).enumerate() {
             let img = image::open(f).unwrap().to_rgba8();
             let (w, h) = img.dimensions();
-            let pic = Pixmap::from_vec(img.into_raw(), tiny_skia::IntSize::from_wh(w, h).unwrap()).unwrap();
+            let pic = Pixmap::from_vec(img.into_raw(), tiny_skia::IntSize::from_wh(w, h).unwrap())
+                .unwrap();
             let t = i as f64 / 10.0;
-            let all = Rect { x0: 0.0, y0: 0.0, x1: w as f32, y1: h as f32 };
+            let all = Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: w as f32,
+                y1: h as f32,
+            };
             let x = planar_of(&pic, &all, 480, 270, [0.0; 3], |p| p);
-            let picture: Vec<[f32; 3]> = (0..480 * 270).map(|k| [x[k], x[480 * 270 + k], x[2 * 480 * 270 + k]]).collect();
+            let picture: Vec<[f32; 3]> = (0..480 * 270)
+                .map(|k| [x[k], x[480 * 270 + k], x[2 * 480 * 270 + k]])
+                .collect();
             let luma = Luma::of(i as u64, &picture, 480, 270);
             let (truth, tw, th) = every.run(&pic, t).unwrap();
             if let Some(out) = std::env::var_os("STRATA_TEST_OUT") {
-                let g = image::GrayImage::from_raw(tw as u32, th as u32, truth.iter().map(|v| (v * 255.0) as u8).collect()).unwrap();
-                g.save(PathBuf::from(out).join(format!("v{i:03}.png"))).unwrap();
+                let g = image::GrayImage::from_raw(
+                    tw as u32,
+                    th as u32,
+                    truth.iter().map(|v| (v * 255.0) as u8).collect(),
+                )
+                .unwrap();
+                g.save(PathBuf::from(out).join(format!("v{i:03}.png")))
+                    .unwrap();
             }
             if i % 3 == 0 {
                 let (alpha, mw, mh) = some.run(&pic, t).unwrap();
-                waiting.push_back((i + 2, Fresh { alpha, w: mw, h: mh, luma: luma.clone() }));
+                waiting.push_back((
+                    i + 2,
+                    Fresh {
+                        alpha,
+                        w: mw,
+                        h: mh,
+                        luma: luma.clone(),
+                    },
+                ));
             }
-            let fresh = waiting.front().filter(|(at, _)| *at <= i).is_some().then(|| waiting.pop_front().unwrap().1);
+            let fresh = waiting
+                .front()
+                .filter(|(at, _)| *at <= i)
+                .is_some()
+                .then(|| waiting.pop_front().unwrap().1);
             if let Some(f) = &fresh {
                 held = Some(f.alpha.clone());
             }
             let t0 = Instant::now();
-            let out = temporal.step(&luma, fresh, 60.0).map(|(m, _, _)| m.to_vec());
+            let out = temporal
+                .step(&luma, fresh, 60.0)
+                .map(|(m, _, _)| m.to_vec());
             step_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            if let (Some(out), Some(held), true) = (&out, &held, std::env::var_os("STRATA_TEST_OUT").is_some()) {
+            if let (Some(out), Some(held), true) =
+                (&out, &held, std::env::var_os("STRATA_TEST_OUT").is_some())
+            {
                 let cov = |m: &[f32]| m.iter().filter(|v| **v > 0.5).count();
-                eprintln!("{i}: truth {} out {} held {} iou {:.3} {:.3} people {}", cov(&truth), cov(out), cov(held), iou(out, &truth), iou(held, &truth), every.tracker.tracks.len());
+                eprintln!(
+                    "{i}: truth {} out {} held {} iou {:.3} {:.3} people {}",
+                    cov(&truth),
+                    cov(out),
+                    cov(held),
+                    iou(out, &truth),
+                    iou(held, &truth),
+                    every.tracker.tracks.len()
+                );
             }
             if let (Some(out), Some(held)) = (out, &held) {
                 carried_iou += iou(&out, &truth);
@@ -594,7 +736,10 @@ mod tests {
         }
         let (c, h) = (carried_iou / n as f64, held_iou / n as f64);
         step_ms.sort_by(f64::total_cmp);
-        println!("{n} pictures: carried {c:.3}, held {h:.3} (IoU with MODNet on each); a step {:.1} ms", step_ms[step_ms.len() / 2]);
+        println!(
+            "{n} pictures: carried {c:.3}, held {h:.3} (IoU with MODNet on each); a step {:.1} ms",
+            step_ms[step_ms.len() / 2]
+        );
         assert!(c > h, "carried {c}, held {h}");
     }
 }

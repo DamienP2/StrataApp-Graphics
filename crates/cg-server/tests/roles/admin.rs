@@ -227,7 +227,8 @@ fn api_keys_act_with_their_role() {
     .expect(204, "rundown with the key");
     deck.post("/api/projects", json!({ "name": "x" }))
         .expect(403, "the key creates no project");
-    deck.get("/strata/settings").expect(403, "the key is no admin");
+    deck.get("/strata/settings")
+        .expect(403, "the key is no admin");
     assert_eq!(deck.get_json("/api/auth/state")["user"]["role"], "operator");
     // An automation is not a person at a computer: it goes on air without a
     // production station (and in another site's page, `?key=` works).

@@ -173,7 +173,11 @@ pub fn field(a: &Luma, b: &Luma, only: Option<&[bool]>) -> Field {
             v[by * bw + bx] = (dx as f32 + fx, dy as f32 + fy);
         }
     }
-    Field { bw, bh, v: median(&v, bw, bh) }
+    Field {
+        bw,
+        bh,
+        v: median(&v, bw, bh),
+    }
 }
 
 /// Each vector the middle of those around it (a stray block follows its neighbours).
@@ -227,7 +231,12 @@ pub fn warp(m: &[f32], w: usize, h: usize, f: &Field) -> Vec<f32> {
     for y in 0..h {
         let (b0, b1, t) = along(y, ky, f.bh);
         for (x, &(c0, c1, s)) in cols.iter().enumerate() {
-            let q = [f.v[b0 * f.bw + c0], f.v[b0 * f.bw + c1], f.v[b1 * f.bw + c0], f.v[b1 * f.bw + c1]];
+            let q = [
+                f.v[b0 * f.bw + c0],
+                f.v[b0 * f.bw + c1],
+                f.v[b1 * f.bw + c0],
+                f.v[b1 * f.bw + c1],
+            ];
             let i = y * w + x;
             if q.iter().all(|(a, b)| *a == 0.0 && *b == 0.0) {
                 out[i] = m[i];
@@ -280,7 +289,12 @@ impl Temporal {
     /// The mask of the picture `now`, given the AI's newest if it came
     /// since (`fresh`), mixed with the one before where still as much as
     /// `steady` (0 to 100) says; none before the AI's first.
-    pub fn step(&mut self, now: &Luma, fresh: Option<Fresh>, steady: f32) -> Option<(&[f32], usize, usize)> {
+    pub fn step(
+        &mut self,
+        now: &Luma,
+        fresh: Option<Fresh>,
+        steady: f32,
+    ) -> Option<(&[f32], usize, usize)> {
         // Carried along; with a new mask, only mixed where nothing moved: as it was.
         let carried = match (self.out.take(), &self.prev) {
             (Some((m, w, h)), Some(p)) if p.n != now.n && fresh.is_none() => {
@@ -367,7 +381,10 @@ mod tests {
             for bx in 2..bw - 2 {
                 let (x, y) = f.v[by * bw + bx];
                 // Its content was 3.4 points to the left, 2 below.
-                assert!((x + 3.4).abs() < 0.35 && (y - 2.0).abs() < 0.35, "{bx},{by}: {x},{y}");
+                assert!(
+                    (x + 3.4).abs() < 0.35 && (y - 2.0).abs() < 0.35,
+                    "{bx},{by}: {x},{y}"
+                );
             }
         }
     }
@@ -380,7 +397,11 @@ mod tests {
             (0..w * h)
                 .map(|i| {
                     let (x, y) = ((i % w) as f32 - ox, (i / w) as f32);
-                    if (100.0..160.0).contains(&x) && (80.0..140.0).contains(&y) { 1.0 } else { 0.0 }
+                    if (100.0..160.0).contains(&x) && (80.0..140.0).contains(&y) {
+                        1.0
+                    } else {
+                        0.0
+                    }
                 })
                 .collect()
         };
@@ -388,7 +409,11 @@ mod tests {
         let f = field(&scene(1, 0.0, 0.0), &scene(2, 4.0, 0.0), None);
         let out = warp(&mask(0.0), w, h, &f);
         let want = mask(8.0);
-        let off = out.iter().zip(&want).filter(|(a, b)| (*a - *b).abs() > 0.5).count();
+        let off = out
+            .iter()
+            .zip(&want)
+            .filter(|(a, b)| (*a - *b).abs() > 0.5)
+            .count();
         // At most the points of its two edges a point off.
         assert!(off <= 2 * 60, "{off} points off");
     }
@@ -418,19 +443,61 @@ mod tests {
     fn between_two_masks_the_last_is_carried_not_held() {
         let (w, h) = (LW, LH);
         let square = |ox: usize| -> Vec<f32> {
-            (0..w * h).map(|i| if (40 + ox..80 + ox).contains(&(i % w)) && (40..80).contains(&(i / w)) { 1.0 } else { 0.0 }).collect()
+            (0..w * h)
+                .map(|i| {
+                    if (40 + ox..80 + ox).contains(&(i % w)) && (40..80).contains(&(i / w)) {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                })
+                .collect()
         };
         let mut t = Temporal::default();
         let f0 = scene(1, 0.0, 0.0);
-        let first = t.step(&f0, Some(Fresh { alpha: square(0), w, h, luma: f0.clone() }), 60.0).unwrap().0.to_vec();
+        let first = t
+            .step(
+                &f0,
+                Some(Fresh {
+                    alpha: square(0),
+                    w,
+                    h,
+                    luma: f0.clone(),
+                }),
+                60.0,
+            )
+            .unwrap()
+            .0
+            .to_vec();
         assert_eq!(first, square(0));
         // The next picture moved 3 points, no new mask: the square moved with it.
         let f1 = scene(2, 3.0, 0.0);
         let (out, _, _) = t.step(&f1, None, 60.0).unwrap();
-        assert!(out[60 * w + 41] < 0.5 && out[60 * w + 82] > 0.5, "{} {}", out[60 * w + 41], out[60 * w + 82]);
+        assert!(
+            out[60 * w + 41] < 0.5 && out[60 * w + 82] > 0.5,
+            "{} {}",
+            out[60 * w + 41],
+            out[60 * w + 82]
+        );
         // A mask of an older picture comes: carried to this one.
         let f2 = scene(3, 6.0, 0.0);
-        let (out, _, _) = t.step(&f2, Some(Fresh { alpha: square(3), w, h, luma: f1 }), 0.0).unwrap();
-        assert!(out[60 * w + 44] < 0.5 && out[60 * w + 85] > 0.5, "{} {}", out[60 * w + 44], out[60 * w + 85]);
+        let (out, _, _) = t
+            .step(
+                &f2,
+                Some(Fresh {
+                    alpha: square(3),
+                    w,
+                    h,
+                    luma: f1,
+                }),
+                0.0,
+            )
+            .unwrap();
+        assert!(
+            out[60 * w + 44] < 0.5 && out[60 * w + 85] > 0.5,
+            "{} {}",
+            out[60 * w + 44],
+            out[60 * w + 85]
+        );
     }
 }

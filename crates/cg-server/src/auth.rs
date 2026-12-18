@@ -186,7 +186,10 @@ impl User {
     /// The person the Core says (None: no headers, not through the Core).
     pub fn from_headers(h: &HeaderMap) -> Option<User> {
         let id = header_of(h, "x-strata-user-id").filter(|v| !v.is_empty())?;
-        let admin = matches!(header_of(h, "x-strata-admin").as_deref(), Some("1" | "true"));
+        let admin = matches!(
+            header_of(h, "x-strata-admin").as_deref(),
+            Some("1" | "true")
+        );
         let rights: Option<Vec<String>> = header_of(h, "x-strata-rights").map(|v| {
             v.split(',')
                 .map(str::trim)
@@ -616,9 +619,15 @@ mod tests {
         h.insert("x-strata-user-id", "u1".parse().unwrap());
         h.insert("x-strata-user", "ann".parse().unwrap());
         h.insert("x-strata-user-name", "Ann%20L%C3%A9vy".parse().unwrap());
-        h.insert("x-strata-rights", "graphics.access,graphics.operate".parse().unwrap());
+        h.insert(
+            "x-strata-rights",
+            "graphics.access,graphics.operate".parse().unwrap(),
+        );
         let u = User::from_headers(&h).unwrap();
-        assert_eq!((u.display_name.as_str(), u.role, u.access), ("Ann Lévy", Role::Operator, true));
+        assert_eq!(
+            (u.display_name.as_str(), u.role, u.access),
+            ("Ann Lévy", Role::Operator, true)
+        );
         assert!(u.can_operate("a") && !u.can_design("p"));
         h.insert("x-strata-rights", "".parse().unwrap());
         let u = User::from_headers(&h).unwrap();
@@ -633,11 +642,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let auth = Auth::load(&dir);
-        let (secret, key) = auth.create_api_key("u1", "Companion", Role::Operator).unwrap();
+        let (secret, key) = auth
+            .create_api_key("u1", "Companion", Role::Operator)
+            .unwrap();
         assert!(secret.starts_with(API_KEY_PREFIX) && secret.starts_with(&key.prefix));
         assert_eq!(auth.user_for_token(&secret).unwrap().role, Role::Operator);
         assert!(auth.user_for_token("pcg_wrong").is_none());
-        assert!(!std::fs::read_to_string(dir.join("api_keys.json")).unwrap().contains(&secret));
+        assert!(!std::fs::read_to_string(dir.join("api_keys.json"))
+            .unwrap()
+            .contains(&secret));
         assert_eq!(Auth::load(&dir).api_keys().len(), 1);
         auth.delete_api_key(&key.id).unwrap();
         assert!(auth.user_for_token(&secret).is_none());

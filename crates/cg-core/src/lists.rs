@@ -1060,7 +1060,10 @@ mod tests {
         assert_eq!(snapped_speed(120.0, 25.0, 1.0, false), 125.0);
         // A 1080p project on a 720p picture (2/3): whole pixels there.
         let s = snapped_speed(120.0, 50.0, 2.0 / 3.0, false);
-        assert!(((s * 2.0 / 3.0 / 50.0).round() - s * 2.0 / 3.0 / 50.0).abs() < 1e-9, "{s}");
+        assert!(
+            ((s * 2.0 / 3.0 / 50.0).round() - s * 2.0 / 3.0 / 50.0).abs() < 1e-9,
+            "{s}"
+        );
         // Going up on an interlaced picture: 2, 4… lines a field.
         assert_eq!(snapped_speed(120.0, 50.0, 1.0, true), 100.0);
         assert_eq!(snapped_speed(160.0, 50.0, 1.0, true), 200.0);
@@ -1073,7 +1076,9 @@ mod tests {
     #[test]
     fn a_snapped_roll_makes_a_snapped_crawl() {
         for snap in [false, true] {
-            let g = template(serde_json::json!({"roll": {"mode": "continuous", "dir": "left", "speed": 120.0, "snap": snap}}));
+            let g = template(
+                serde_json::json!({"roll": {"mode": "continuous", "dir": "left", "speed": 120.0, "snap": snap}}),
+            );
             let data = [("L".to_string(), r#"[{"a":"One"},{"a":"Two"}]"#.to_string())].into();
             let out = expand(&g, &data, &mut |_, s| s.len() as f64 * 10.0).expect("a list");
             let m = out.iter().find_map(|l| l.motion).expect("a crawl");

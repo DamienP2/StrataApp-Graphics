@@ -175,9 +175,20 @@ fn shift(a: &[f64], b: &[f64]) -> f64 {
     };
     let e: Vec<(f64, f64)> = (-40..=40)
         .map(|k| f64::from(k) / 40.0)
-        .map(|s| (s, (2..a.len() - 2).map(|x| (a[x] - at(b, x as f64 + s)).powi(2)).sum()))
+        .map(|s| {
+            (
+                s,
+                (2..a.len() - 2)
+                    .map(|x| (a[x] - at(b, x as f64 + s)).powi(2))
+                    .sum(),
+            )
+        })
         .collect();
-    let best = e.iter().copied().min_by(|p, q| p.1.total_cmp(&q.1)).unwrap_or((0.0, 0.0));
+    let best = e
+        .iter()
+        .copied()
+        .min_by(|p, q| p.1.total_cmp(&q.1))
+        .unwrap_or((0.0, 0.0));
     // Nothing to tell where it is (next to nothing in the band): not moved.
     let (at0, far) = (e[40].1, (e[0].1 + e[80].1) / 2.0);
     if at0 - best.1 <= 0.02 * (far - best.1) {
@@ -218,7 +229,10 @@ fn rows_kept_and_straight(
     for _ in 0..frames {
         let a = kept.render_channel_at(p, st, OUT, "UTC", ms);
         let b = straight.render_channel_at(p, st, OUT, "UTC", ms);
-        let s = shift(&profile(&b, x_axis, band.clone(), from), &profile(&a, x_axis, band.clone(), from));
+        let s = shift(
+            &profile(&b, x_axis, band.clone(), from),
+            &profile(&a, x_axis, band.clone(), from),
+        );
         let moved = before.as_ref().is_some_and(|f| f.data != b.data);
         out.push((s, differ(&a, &b), moved));
         before = Some(b);
@@ -280,7 +294,12 @@ fn pages_and_a_single_pass_rest_sharp() {
     // Two pages: 0.5 s at rest, 0.6 s sliding.
     let (got, _) = rows_kept_and_straight(&p, &mut st, 110, false, 160..480, 4);
     let (still, moving): (Vec<_>, Vec<_>) = got.iter().skip(1).partition(|g| !g.2);
-    assert!(still.len() >= 30 && moving.len() >= 30, "{} still, {} moving", still.len(), moving.len());
+    assert!(
+        still.len() >= 30 && moving.len() >= 30,
+        "{} still, {} moving",
+        still.len(),
+        moving.len()
+    );
     for (s, _, _) in &got {
         assert!(s.abs() <= 0.25, "{s} px off");
     }
@@ -372,7 +391,12 @@ fn a_tracked_template_follows_the_camera() {
         x: 300.0,
         y: 0.0,
         s: 1.0,
-        anchor: Some(serde_json::from_value(serde_json::json!({"pan": 0.0, "tilt": 0.0, "focal": 35.0, "sensor": 35.6})).unwrap()),
+        anchor: Some(
+            serde_json::from_value(
+                serde_json::json!({"pan": 0.0, "tilt": 0.0, "focal": 35.0, "sensor": 35.6}),
+            )
+            .unwrap(),
+        ),
         at: Some((1260.0, 540.0)),
     };
     let mut p = sample::demo_project();
@@ -418,10 +442,16 @@ fn a_tracked_template_follows_the_camera() {
     // Pan 5° to the left: the scene, and the box, go right (1/3 scale).
     let f = 35.0 / 35.6 * 1920.0;
     let want = f * (5f64.to_radians() + (300f64 / f).atan()).tan() / 3.0 - 300.0 / 3.0;
-    assert!((panned - still - want).abs() < 2.0, "{} vs {want}", panned - still);
+    assert!(
+        (panned - still - want).abs() < 2.0,
+        "{} vs {want}",
+        panned - still
+    );
     // Its tracking cut: where it was designed, whatever the camera.
     let mut off = frames[10].0.clone();
-    off.layers.values_mut().for_each(|it| it.off.no_tracking = true);
+    off.layers
+        .values_mut()
+        .for_each(|it| it.off.no_tracking = true);
     assert!((middle(&off) - 960.0 / 3.0).abs() < 2.0);
 }
 
@@ -482,7 +512,11 @@ fn a_masked_template_is_cut_where_the_people_are() {
     assert_eq!(alpha(&frames[0].0, 40), 255, "drawn where nobody is");
     assert_eq!(alpha(&frames[0].0, OUT.width - 40), 0, "cut on the person");
     assert_eq!(alpha(&frames[4].0, OUT.width - 40), 255, "nobody: whole");
-    assert_eq!(alpha(&frames[7].0, OUT.width - 40), 255, "nobody found: whole, in front");
+    assert_eq!(
+        alpha(&frames[7].0, OUT.width - 40),
+        255,
+        "nobody found: whole, in front"
+    );
     let mut off = frames[0].0.clone();
     off.layers.values_mut().for_each(|it| it.off.no_mask = true);
     assert_eq!(alpha(&off, OUT.width - 40), 255, "mask cut: in front");
@@ -494,7 +528,10 @@ fn a_masked_template_is_cut_where_the_people_are() {
 /// on every frame). As typed (2.4 px a frame), no two frames are.
 #[test]
 fn a_snapped_roll_moves_by_whole_pixels() {
-    const FULL: OutputFormat = OutputFormat { width: 1920, height: 1080 };
+    const FULL: OutputFormat = OutputFormat {
+        width: 1920,
+        height: 1080,
+    };
     let frames = |snap: bool| -> Vec<cg_render::Frame> {
         let mut p = sample::demo_project();
         let fps = p.frame_rate.as_f64();
@@ -515,23 +552,42 @@ fn a_snapped_roll_moves_by_whole_pixels() {
         (0..8)
             .map(|i| {
                 st.tick(1.0);
-                r.render_channel_at(&p, &st, FULL, "UTC", 1_800_000_000_000.0 + f64::from(i) * 20.0)
+                r.render_channel_at(
+                    &p,
+                    &st,
+                    FULL,
+                    "UTC",
+                    1_800_000_000_000.0 + f64::from(i) * 20.0,
+                )
             })
             .collect()
     };
     // The ticker's band, away from its ends: `b` is `a` moved left by `k` px.
     let moved_by = |a: &cg_render::Frame, b: &cg_render::Frame, k: usize| {
         (966..1050usize).all(|y| {
-            let row = |f: &cg_render::Frame, x0: usize| f.data[(y * 1920 + x0) * 4..(y * 1920 + x0 + 600) * 4].to_vec();
+            let row = |f: &cg_render::Frame, x0: usize| {
+                f.data[(y * 1920 + x0) * 4..(y * 1920 + x0 + 600) * 4].to_vec()
+            };
             row(a, 700 + k) == row(b, 700)
         })
     };
     let snapped = frames(true);
-    assert!(snapped.windows(2).all(|w| w[0].data != w[1].data), "it moves");
+    assert!(
+        snapped.windows(2).all(|w| w[0].data != w[1].data),
+        "it moves"
+    );
     for (i, w) in snapped.windows(2).enumerate() {
-        assert!(!moved_by(&w[0], &w[1], 0), "frame {i}: rows are in the band, and move");
-        assert!(moved_by(&w[0], &w[1], 2), "frame {i}: not the frame before moved by 2 px");
+        assert!(
+            !moved_by(&w[0], &w[1], 0),
+            "frame {i}: rows are in the band, and move"
+        );
+        assert!(
+            moved_by(&w[0], &w[1], 2),
+            "frame {i}: not the frame before moved by 2 px"
+        );
     }
     let typed = frames(false);
-    assert!(typed.windows(2).all(|w| (0..6).all(|k| !moved_by(&w[0], &w[1], k))));
+    assert!(typed
+        .windows(2)
+        .all(|w| (0..6).all(|k| !moved_by(&w[0], &w[1], k))));
 }

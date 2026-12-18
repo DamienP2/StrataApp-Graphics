@@ -1683,7 +1683,10 @@ pub struct Template {
     pub marker_model: u8,
     /// Its camera, the set it is fixed to and the people it passes behind
     /// (Designer › template: Caméra, Tracking, Masque, Positionnement).
-    #[serde(default, skip_serializing_if = "crate::tracking::TemplateTrack::is_default")]
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tracking::TemplateTrack::is_default"
+    )]
     pub track: crate::tracking::TemplateTrack,
 }
 
@@ -3321,7 +3324,13 @@ mod setting_tests {
         .unwrap();
         assert!(p.templates[0].track.is_default());
         let json = serde_json::to_value(&p).unwrap();
-        assert!(json.get("tracking").is_none() && json["templates"][0].get("camera").is_none(), "{json}");
-        assert!(json["templates"][0]["layers"][0].get("anchor").is_none(), "{json}");
+        assert!(
+            json.get("tracking").is_none() && json["templates"][0].get("camera").is_none(),
+            "{json}"
+        );
+        assert!(
+            json["templates"][0]["layers"][0].get("anchor").is_none(),
+            "{json}"
+        );
     }
 }

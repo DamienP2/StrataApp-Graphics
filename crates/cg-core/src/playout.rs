@@ -2191,7 +2191,7 @@ impl ChannelState {
                 }
             },
             Command::Tracking { on, zone, layer } | Command::Mask { on, zone, layer } => {
-                                let set = |it: &mut PlayoutItem| {
+                let set = |it: &mut PlayoutItem| {
                     let mut x = it.off;
                     if is_tracking {
                         x.no_tracking = !on;
@@ -2323,10 +2323,14 @@ impl ChannelState {
             let auto_out = match own {
                 Some(s) if s > 0.0 => Some(s * fps),
                 Some(_) => None,
-                None => t.markers.iter().find(|m| m.kind == MarkerKind::Out).and_then(|m| match m.resume {
-                    Resume::After { seconds } => Some(seconds.max(0.0) * fps),
-                    _ => None,
-                }),
+                None => t
+                    .markers
+                    .iter()
+                    .find(|m| m.kind == MarkerKind::Out)
+                    .and_then(|m| match m.resume {
+                        Resume::After { seconds } => Some(seconds.max(0.0) * fps),
+                        _ => None,
+                    }),
             };
             if on_air {
                 if auto_out.is_some_and(|a| item.held >= a) {
@@ -5354,19 +5358,50 @@ mod tests {
         let cmd = |j: serde_json::Value| serde_json::from_value::<Command>(j).unwrap();
         ch.apply(&p, cmd(serde_json::json!({"action": "take", "zone": "z", "templateId": "t", "noMask": true}))).unwrap();
         let l = *ch.layers.keys().next().unwrap();
-        assert_eq!(ch.layers[&l].off, CameraOff { no_tracking: false, no_mask: true });
+        assert_eq!(
+            ch.layers[&l].off,
+            CameraOff {
+                no_tracking: false,
+                no_mask: true
+            }
+        );
         let j = serde_json::to_value(&ch).unwrap();
         assert_eq!(j["layers"][l.to_string()]["noMask"], true);
         assert!(j["layers"][l.to_string()].get("noTracking").is_none());
-        ch.apply_routed(&p, cmd(serde_json::json!({"action": "tracking", "on": false})), &[0, 1]).unwrap();
-        ch.apply(&p, cmd(serde_json::json!({"action": "mask", "on": true, "zone": "z"}))).unwrap();
-        assert_eq!(ch.layers[&l].off, CameraOff { no_tracking: true, no_mask: false });
+        ch.apply_routed(
+            &p,
+            cmd(serde_json::json!({"action": "tracking", "on": false})),
+            &[0, 1],
+        )
+        .unwrap();
+        ch.apply(
+            &p,
+            cmd(serde_json::json!({"action": "mask", "on": true, "zone": "z"})),
+        )
+        .unwrap();
+        assert_eq!(
+            ch.layers[&l].off,
+            CameraOff {
+                no_tracking: true,
+                no_mask: false
+            }
+        );
         // Older clients said « cut ».
-        ch.apply(&p, cmd(serde_json::json!({"action": "cut", "on": false}))).unwrap();
+        ch.apply(&p, cmd(serde_json::json!({"action": "cut", "on": false})))
+            .unwrap();
         assert!(ch.layers[&l].off.no_mask);
         // Read back as sent.
-        let back: ChannelState = serde_json::from_value(serde_json::to_value(&ch).unwrap()).unwrap();
+        let back: ChannelState =
+            serde_json::from_value(serde_json::to_value(&ch).unwrap()).unwrap();
         assert_eq!(back.layers[&l].off, ch.layers[&l].off);
-        assert!(Command::Mask { on: true, zone: None, layer: None }.is_camera() && !Command::take("z", "t").is_camera());
+        assert!(
+            Command::Mask {
+                on: true,
+                zone: None,
+                layer: None
+            }
+            .is_camera()
+                && !Command::take("z", "t").is_camera()
+        );
     }
 }

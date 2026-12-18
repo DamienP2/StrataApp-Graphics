@@ -48,14 +48,20 @@ pub fn router() -> Router<Shared> {
         )
         .route("/api/inputs/{id}/live.mjpeg", get(crate::inputs::mjpeg))
         .route("/api/inputs/{id}/people.jpg", get(crate::people::preview))
-        .route("/api/inputs/{id}/people.mjpeg", get(crate::people::preview_stream))
+        .route(
+            "/api/inputs/{id}/people.mjpeg",
+            get(crate::people::preview_stream),
+        )
         .route("/api/inputs/{id}/cut", put(crate::people::try_cut))
         .route(
             "/api/inputs/{id}/plate",
             get(crate::people::plate_cover).post(crate::people::plate),
         )
         .route("/api/inputs/{id}/sweep", post(crate::sweep::sweep))
-        .route("/api/inputs/{id}/head", get(crate::ptz::status).post(crate::ptz::drive))
+        .route(
+            "/api/inputs/{id}/head",
+            get(crate::ptz::status).post(crate::ptz::drive),
+        )
         .route("/api/tracking/discover", get(crate::tracking::discover))
         .route("/api/keys", get(list_keys).post(create_key))
         .route("/api/keys/{id}", axum::routing::delete(delete_key))
@@ -155,7 +161,10 @@ pub fn router() -> Router<Shared> {
         .route("/api/channels/{id}/project", put(load_project))
         .route("/api/channels/{id}/command", post(channel_command))
         .route("/api/channels/{id}/warm", post(channel_warm))
-        .route("/api/channels/{id}/test-pattern", post(channel_test_pattern))
+        .route(
+            "/api/channels/{id}/test-pattern",
+            post(channel_test_pattern),
+        )
         .route(
             "/api/channels/{id}/undo",
             get(channel_undo_list).post(channel_undo),
@@ -360,7 +369,8 @@ async fn create_key(
     // Keys go on air from anywhere: only an admin makes them (for anyone).
     require(me.is_admin())?;
     let owner = n.user_id.unwrap_or_else(|| me.id.clone());
-    let (secret, key) = s.auth
+    let (secret, key) = s
+        .auth
         .create_api_key(&owner, &n.name, n.role.unwrap_or(Role::Operator))
         .map_err(bad)?;
     tracing::info!(by = me.username, key = key.name, "API key created");
@@ -712,7 +722,12 @@ async fn import_archive(
         .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
     // Its media go to the media space.
     let all: u64 = u.files.iter().map(|(_, b)| b.len() as u64).sum();
-    let largest = u.files.iter().map(|(_, b)| b.len() as u64).max().unwrap_or(0);
+    let largest = u
+        .files
+        .iter()
+        .map(|(_, b)| b.len() as u64)
+        .max()
+        .unwrap_or(0);
     crate::space::check(&s, largest, all, crate::space::french(&me)).await?;
     crate::space::forget();
     let _edit = s.edits.lock().await;
@@ -2482,9 +2497,16 @@ async fn channel_test_pattern(
     require(me.is_admin())?;
     s.channel(&id).ok_or_else(|| not_found("channel"))?;
     if !s.perf.set_test(&id, body.on) && body.on {
-        return Err(bad("this channel sends nothing: no output to show the pattern on".to_string()));
+        return Err(bad(
+            "this channel sends nothing: no output to show the pattern on".to_string(),
+        ));
     }
-    tracing::info!(channel = id, on = body.on, user = me.username, "test pattern");
+    tracing::info!(
+        channel = id,
+        on = body.on,
+        user = me.username,
+        "test pattern"
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2973,7 +2995,10 @@ async fn put_system_config(
     crate::dests::apply_known(&mut cfg);
     cfg.normalize();
     // A camera just added: the delay at the mixer it would need at first, set.
-    crate::cameras::set_mixer(&mut cfg, &crate::cameras::by_project(&*s.library.read().await));
+    crate::cameras::set_mixer(
+        &mut cfg,
+        &crate::cameras::by_project(&*s.library.read().await),
+    );
     cfg.validate().map_err(bad)?;
     // The projects on air are not settings (they change at once): kept as
     // they are now, « no project » included.

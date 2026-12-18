@@ -53,7 +53,12 @@ fn the_core_says_who_comes_in() {
     // The Core gives its address.
     let r = w
         .viewer
-        .try_request("GET", "/api/auth/state", None, &[("X-Strata-Cockpit", "https://core.example/")])
+        .try_request(
+            "GET",
+            "/api/auth/state",
+            None,
+            &[("X-Strata-Cockpit", "https://core.example/")],
+        )
         .unwrap();
     assert_eq!(r.json()["cockpit"], "https://core.example/");
 }
@@ -101,8 +106,11 @@ fn the_mos_plugin_reads_with_its_key_only() {
     let anon = w.server.anonymous();
     // Through the relay: no identity, the key as Bearer or in the address.
     anon.get("/mos/_/api/mos/info").expect(401, "no key");
-    anon.get("/mos/_/api/fonts").expect(401, "no key, even for a public read");
-    anon.with_key("pcg_wrong").get("/mos/_/api/projects").expect(401, "a wrong key");
+    anon.get("/mos/_/api/fonts")
+        .expect(401, "no key, even for a public read");
+    anon.with_key("pcg_wrong")
+        .get("/mos/_/api/projects")
+        .expect(401, "a wrong key");
     let plugin = anon.with_key(&secret);
     let info = plugin.get_json("/mos/_/api/mos/info");
     assert_eq!(info["schema"], "https://stratagraphics.io/mos/v1", "{info}");
@@ -114,14 +122,22 @@ fn the_mos_plugin_reads_with_its_key_only() {
     anon.get(&format!("/mos/_/api/projects?key={secret}"))
         .expect(200, "the key in the address");
     // Nothing else.
-    plugin.get("/mos/_/api/keys").expect(404, "not for the plugin");
     plugin
-        .put(&format!("/mos/_/api/projects/{}/rundown", w.show.project), json!([]))
+        .get("/mos/_/api/keys")
+        .expect(404, "not for the plugin");
+    plugin
+        .put(
+            &format!("/mos/_/api/projects/{}/rundown", w.show.project),
+            json!([]),
+        )
         .expect(404, "no writes");
     // The Core asks for the templates as MOS objects.
     let objects = anon.get_json("/strata/mos/objects");
     let first = &objects["objects"][0];
-    assert!(first["objID"].as_str().unwrap().starts_with("graphics:"), "{objects}");
+    assert!(
+        first["objID"].as_str().unwrap().starts_with("graphics:"),
+        "{objects}"
+    );
     assert_eq!(
         first["mosExternalMetadata"][0]["mosSchema"],
         "https://stratagraphics.io/mos/v1"

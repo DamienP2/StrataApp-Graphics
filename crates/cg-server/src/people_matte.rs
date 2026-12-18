@@ -66,7 +66,11 @@ impl Rect {
         let ih = (self.y1.min(o.y1) - self.y0.max(o.y0)).max(0.0);
         let i = iw * ih;
         let u = self.w() * self.h() + o.w() * o.h() - i;
-        if u <= 0.0 { 0.0 } else { i / u }
+        if u <= 0.0 {
+            0.0
+        } else {
+            i / u
+        }
     }
 }
 
@@ -190,7 +194,12 @@ impl Tracker {
                     let dt = (t - k.seen) as f32;
                     if dt > 1e-3 {
                         let (a, b) = (k.rect, d.rect);
-                        let v = [(b.x0 - a.x0) / dt, (b.y0 - a.y0) / dt, (b.x1 - a.x1) / dt, (b.y1 - a.y1) / dt];
+                        let v = [
+                            (b.x0 - a.x0) / dt,
+                            (b.y0 - a.y0) / dt,
+                            (b.x1 - a.x1) / dt,
+                            (b.y1 - a.y1) / dt,
+                        ];
                         for (o, n) in k.vel.iter_mut().zip(v) {
                             *o = *o * 0.5 + n * 0.5;
                         }
@@ -200,7 +209,12 @@ impl Tracker {
                 }
                 None => {
                     self.next += 1;
-                    self.tracks.push(Track { id: self.next, rect: d.rect, vel: [0.0; 4], seen: t });
+                    self.tracks.push(Track {
+                        id: self.next,
+                        rect: d.rect,
+                        vel: [0.0; 4],
+                        seen: t,
+                    });
                     taken.push(true);
                 }
             }
@@ -243,8 +257,14 @@ pub fn gate(people: &[Rect], pw: f32, ph: f32, w: usize, h: usize) -> Vec<f32> {
         let (x0, x1) = ((r.x0 - gx) * sx, (r.x1 + gx) * sx);
         // Arms raised: more above.
         let (y0, y1) = ((r.y0 - 2.0 * gy) * sy, (r.y1 + gy) * sy);
-        let ys = ((y0 - soft).floor().max(0.0) as usize, ((y1 + soft).ceil().max(0.0) as usize).min(h));
-        let xs = ((x0 - soft).floor().max(0.0) as usize, ((x1 + soft).ceil().max(0.0) as usize).min(w));
+        let ys = (
+            (y0 - soft).floor().max(0.0) as usize,
+            ((y1 + soft).ceil().max(0.0) as usize).min(h),
+        );
+        let xs = (
+            (x0 - soft).floor().max(0.0) as usize,
+            ((x1 + soft).ceil().max(0.0) as usize).min(w),
+        );
         for y in ys.0..ys.1 {
             let fy = y as f32 + 0.5;
             let ky = (1.0 - (y0 - fy).max(fy - y1).max(0.0) / soft).clamp(0.0, 1.0);
@@ -261,7 +281,14 @@ pub fn gate(people: &[Rect], pw: f32, ph: f32, w: usize, h: usize) -> Vec<f32> {
 
 /// The part `r` of the picture (points), `w` × `h`, colour by colour, each
 /// point `f` of its RGB from 0 to 1; outside the picture, `pad`.
-pub fn planar_of(pic: &Pixmap, r: &Rect, w: usize, h: usize, pad: [f32; 3], f: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<f32> {
+pub fn planar_of(
+    pic: &Pixmap,
+    r: &Rect,
+    w: usize,
+    h: usize,
+    pad: [f32; 3],
+    f: impl Fn([f32; 3]) -> [f32; 3],
+) -> Vec<f32> {
     let (pw, ph) = (pic.width() as usize, pic.height() as usize);
     let data = pic.data();
     let n = w * h;
@@ -276,7 +303,10 @@ pub fn planar_of(pic: &Pixmap, r: &Rect, w: usize, h: usize, pad: [f32; 3], f: i
             let rgb = if sx < -0.5 || sy < -0.5 || sx > pw as f32 - 0.5 || sy > ph as f32 - 0.5 {
                 pad
             } else {
-                let (cx, cy) = (sx.clamp(0.0, (pw - 1) as f32), sy.clamp(0.0, (ph - 1) as f32));
+                let (cx, cy) = (
+                    sx.clamp(0.0, (pw - 1) as f32),
+                    sy.clamp(0.0, (ph - 1) as f32),
+                );
                 let (x0, y0) = (cx as usize, cy as usize);
                 let (x1, y1) = ((x0 + 1).min(pw - 1), (y0 + 1).min(ph - 1));
                 let (fx, fy) = (cx - x0 as f32, cy - y0 as f32);
@@ -297,10 +327,22 @@ pub fn planar_of(pic: &Pixmap, r: &Rect, w: usize, h: usize, pad: [f32; 3], f: i
 
 /// Values of `src` (`sw` × `sh`, covering `r` of a picture) laid on a
 /// `w` × `h` mask of a `pw` × `ph` picture (the largest where they overlap).
-fn paste(dst: &mut [f32], (w, h): (usize, usize), (pw, ph): (f32, f32), (src, sw, sh): (&[f32], usize, usize), r: &Rect) {
+fn paste(
+    dst: &mut [f32],
+    (w, h): (usize, usize),
+    (pw, ph): (f32, f32),
+    (src, sw, sh): (&[f32], usize, usize),
+    r: &Rect,
+) {
     let (sx, sy) = (w as f32 / pw, h as f32 / ph);
-    let (x0, x1) = ((r.x0 * sx).floor().max(0.0) as usize, ((r.x1 * sx).ceil().max(0.0) as usize).min(w));
-    let (y0, y1) = ((r.y0 * sy).floor().max(0.0) as usize, ((r.y1 * sy).ceil().max(0.0) as usize).min(h));
+    let (x0, x1) = (
+        (r.x0 * sx).floor().max(0.0) as usize,
+        ((r.x1 * sx).ceil().max(0.0) as usize).min(w),
+    );
+    let (y0, y1) = (
+        (r.y0 * sy).floor().max(0.0) as usize,
+        ((r.y1 * sy).ceil().max(0.0) as usize).min(h),
+    );
     for y in y0..y1 {
         let v = ((y as f32 + 0.5) / sy - r.y0) / r.h() * sh as f32 - 0.5;
         if v < -0.5 || v > sh as f32 - 0.5 {
@@ -333,8 +375,15 @@ fn run1(s: &mut ort::session::Session, x: Vec<f32>, shape: [usize; 4]) -> Result
 }
 
 enum Nets {
-    Modnet { det: ort::session::Session, net: ort::session::Session },
-    Sam { det: ort::session::Session, enc: ort::session::Session, dec: ort::session::Session },
+    Modnet {
+        det: ort::session::Session,
+        net: ort::session::Session,
+    },
+    Sam {
+        det: ort::session::Session,
+        enc: ort::session::Session,
+        dec: ort::session::Session,
+    },
 }
 
 /// One picture cut out by the model chosen.
@@ -368,7 +417,11 @@ fn detector(c: &Choice) -> Result<PathBuf, String> {
             .parent()
             .map(|d| d.join("modnet-yolox").join("yolox_s.onnx"))
             .filter(|p| p.exists())
-            .ok_or(if c.model == "sam2.1-tiny" { crate::people_ai::SAM_NEEDS_DETECTOR.to_string() } else { e })
+            .ok_or(if c.model == "sam2.1-tiny" {
+                crate::people_ai::SAM_NEEDS_DETECTOR.to_string()
+            } else {
+                e
+            })
     })
 }
 
@@ -380,7 +433,10 @@ impl Matter {
             shapes,
             ..place.clone()
         };
-        let cuda = Place { tensorrt: None, ..place.clone() };
+        let cuda = Place {
+            tensorrt: None,
+            ..place.clone()
+        };
         let (det, provider) = ai_session(&detector(c)?, &trt(None))?;
         let nets = match c.model.as_str() {
             "modnet-yolox" => {
@@ -419,7 +475,10 @@ impl Matter {
         let pic = Pixmap::new(1920, 1080).ok_or("no picture")?;
         self.detect(&pic)?;
         if let Nets::Modnet { net, .. } = &mut self.nets {
-            let sizes = SIZES.iter().take(if cfg!(test) { 1 } else { SIZES.len() }).map(|l| full_size(*l, 16.0, 9.0));
+            let sizes = SIZES
+                .iter()
+                .take(if cfg!(test) { 1 } else { SIZES.len() })
+                .map(|l| full_size(*l, 16.0, 9.0));
             for (w, h) in sizes.chain([CROP]) {
                 run1(net, vec![0.0; 3 * w * h], [1, 3, h, w])?;
             }
@@ -434,8 +493,15 @@ impl Matter {
         let (pw, ph) = (pic.width() as f32, pic.height() as f32);
         let r = (DET as f32 / pw).min(DET as f32 / ph);
         // The picture in the top left of a grey square, BGR from 0 to 255.
-        let area = Rect { x0: 0.0, y0: 0.0, x1: DET as f32 / r, y1: DET as f32 / r };
-        let x = planar_of(pic, &area, DET, DET, [114.0; 3], |p| [p[2] * 255.0, p[1] * 255.0, p[0] * 255.0]);
+        let area = Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: DET as f32 / r,
+            y1: DET as f32 / r,
+        };
+        let x = planar_of(pic, &area, DET, DET, [114.0; 3], |p| {
+            [p[2] * 255.0, p[1] * 255.0, p[0] * 255.0]
+        });
         let out = run1(det, x, [1, 3, DET, DET])?;
         if out.len() != 8400 * 85 {
             return Err(format!("the detector gave {} values", out.len()));
@@ -449,7 +515,11 @@ impl Matter {
         let (pw, ph) = (pic.width() as f32, pic.height() as f32);
         let sam = matches!(self.nets, Nets::Sam { .. });
         // Not every picture: every other, and whenever nobody is followed.
-        if sam || self.tracker.tracks.is_empty() || self.jobs.is_multiple_of(2) || t - self.last_det > 0.2 {
+        if sam
+            || self.tracker.tracks.is_empty()
+            || self.jobs.is_multiple_of(2)
+            || t - self.last_det > 0.2
+        {
             let found = self.detect(pic)?;
             self.tracker.update(&found, t);
             self.last_det = t;
@@ -478,7 +548,12 @@ impl Matter {
                     }
                 } else {
                     let (sw, sh) = full_size(SIZES[step.min(SIZES.len() - 1)], pw, ph);
-                    let all = Rect { x0: 0.0, y0: 0.0, x1: pw, y1: ph };
+                    let all = Rect {
+                        x0: 0.0,
+                        y0: 0.0,
+                        x1: pw,
+                        y1: ph,
+                    };
                     let x = planar_of(pic, &all, sw, sh, [0.0; 3], modnet);
                     let a = run1(net, x, [1, 3, sh, sw])?;
                     paste(&mut m, (w, h), (pw, ph), (&a, sw, sh), &all);
@@ -486,14 +561,24 @@ impl Matter {
             }
             Nets::Sam { enc, dec, .. } => {
                 let (mean, std) = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]);
-                let all = Rect { x0: 0.0, y0: 0.0, x1: pw, y1: ph };
-                let x = planar_of(pic, &all, SAM, SAM, [0.0; 3], |p| [0, 1, 2].map(|c| (p[c] - mean[c]) / std[c]));
+                let all = Rect {
+                    x0: 0.0,
+                    y0: 0.0,
+                    x1: pw,
+                    y1: ph,
+                };
+                let x = planar_of(pic, &all, SAM, SAM, [0.0; 3], |p| {
+                    [0, 1, 2].map(|c| (p[c] - mean[c]) / std[c])
+                });
                 let e = |e: ort::Error| e.to_string();
                 let x = ort::value::Tensor::from_array(([1usize, 3, SAM, SAM], x)).map_err(e)?;
                 let emb = enc.run(ort::inputs![x]).map_err(e)?;
                 let emb: Vec<(Vec<i64>, Vec<f32>)> = (0..3)
                     .map(|i| {
-                        emb[i].try_extract_tensor::<f32>().map(|(s, v)| (s.to_vec(), v.to_vec())).map_err(e)
+                        emb[i]
+                            .try_extract_tensor::<f32>()
+                            .map(|(s, v)| (s.to_vec(), v.to_vec()))
+                            .map_err(e)
                     })
                     .collect::<Result<_, _>>()?;
                 let (kx, ky) = (SAM as f32 / pw, SAM as f32 / ph);
@@ -501,7 +586,12 @@ impl Matter {
                     let shape: Vec<usize> = s.iter().map(|d| *d as usize).collect();
                     ort::value::Tensor::from_array((shape, v.clone())).map_err(e)
                 };
-                let all = Rect { x0: 0.0, y0: 0.0, x1: pw, y1: ph };
+                let all = Rect {
+                    x0: 0.0,
+                    y0: 0.0,
+                    x1: pw,
+                    y1: ph,
+                };
                 // Each person given by their box (no point: one that is not one, label −1).
                 for r in &people {
                     let out = dec
@@ -515,11 +605,17 @@ impl Matter {
                         ])
                         .map_err(e)?;
                     let (_, iou) = out["iou_scores"].try_extract_tensor::<f32>().map_err(e)?;
-                    let (shape, masks) = out["pred_masks"].try_extract_tensor::<f32>().map_err(e)?;
+                    let (shape, masks) =
+                        out["pred_masks"].try_extract_tensor::<f32>().map_err(e)?;
                     let (k, mh, mw) = (shape[2] as usize, shape[3] as usize, shape[4] as usize);
-                    let best = (0..k).max_by(|a, b| iou[*a].total_cmp(&iou[*b])).unwrap_or(0);
+                    let best = (0..k)
+                        .max_by(|a, b| iou[*a].total_cmp(&iou[*b]))
+                        .unwrap_or(0);
                     let at = best * mh * mw;
-                    let a: Vec<f32> = masks[at..at + mh * mw].iter().map(|l| 1.0 / (1.0 + (-4.0 * l).exp())).collect();
+                    let a: Vec<f32> = masks[at..at + mh * mw]
+                        .iter()
+                        .map(|l| 1.0 / (1.0 + (-4.0 * l).exp()))
+                        .collect();
                     paste(&mut m, (w, h), (pw, ph), (&a, mw, mh), &all);
                 }
             }
@@ -535,7 +631,10 @@ impl Matter {
             t.sort_by(f64::total_cmp);
             if t[t.len() / 2] > self.period * 0.8 && self.step + 1 < SIZES.len() {
                 self.step += 1;
-                tracing::info!("people: MODNet at {} (slower than the camera)", SIZES[self.step]);
+                tracing::info!(
+                    "people: MODNet at {} (slower than the camera)",
+                    SIZES[self.step]
+                );
             }
         }
         Ok((m, w, h))
@@ -582,19 +681,39 @@ mod tests {
         let p = yolox_people(&out, 0.5);
         assert_eq!(p.len(), 1);
         let r = p[0].rect;
-        assert!((r.x0 - (168.0 - 32.0) * 2.0).abs() < 1e-3 && (r.y1 - (328.0 + 64.0) * 2.0).abs() < 1e-3, "{r:?}");
+        assert!(
+            (r.x0 - (168.0 - 32.0) * 2.0).abs() < 1e-3
+                && (r.y1 - (328.0 + 64.0) * 2.0).abs() < 1e-3,
+            "{r:?}"
+        );
     }
 
     #[test]
     fn overlapping_boxes_are_one_person() {
-        let b = |x: f32, s: f32| Det { rect: Rect { x0: x, y0: 0.0, x1: x + 100.0, y1: 200.0 }, score: s };
+        let b = |x: f32, s: f32| Det {
+            rect: Rect {
+                x0: x,
+                y0: 0.0,
+                x1: x + 100.0,
+                y1: 200.0,
+            },
+            score: s,
+        };
         let kept = nms(vec![b(0.0, 0.8), b(5.0, 0.9), b(300.0, 0.5)]);
         assert_eq!(kept, vec![b(5.0, 0.9), b(300.0, 0.5)]);
     }
 
     #[test]
     fn people_keep_their_number_as_they_move() {
-        let d = |x: f32| Det { rect: Rect { x0: x, y0: 100.0, x1: x + 80.0, y1: 300.0 }, score: 0.9 };
+        let d = |x: f32| Det {
+            rect: Rect {
+                x0: x,
+                y0: 100.0,
+                x1: x + 80.0,
+                y1: 300.0,
+            },
+            score: 0.9,
+        };
         let mut t = Tracker::default();
         t.update(&[d(100.0), d(600.0)], 0.0);
         let ids: Vec<u32> = t.tracks.iter().map(|k| k.id).collect();
@@ -628,28 +747,59 @@ mod tests {
 
     #[test]
     fn a_crop_is_around_the_person_and_inside_the_picture() {
-        let r = Rect { x0: 10.0, y0: 500.0, x1: 110.0, y1: 800.0 };
+        let r = Rect {
+            x0: 10.0,
+            y0: 500.0,
+            x1: 110.0,
+            y1: 800.0,
+        };
         let c = crop_of(&r, 1920.0, 1080.0, 320.0 / 384.0);
-        assert!(c.x0 >= 0.0 && c.y0 >= 0.0 && c.x1 <= 1920.0 && c.y1 <= 1080.0, "{c:?}");
-        assert!(c.x0 <= r.x0 && c.x1 >= r.x1 && c.y0 <= r.y0 && c.y1 >= r.y1, "{c:?}");
+        assert!(
+            c.x0 >= 0.0 && c.y0 >= 0.0 && c.x1 <= 1920.0 && c.y1 <= 1080.0,
+            "{c:?}"
+        );
+        assert!(
+            c.x0 <= r.x0 && c.x1 >= r.x1 && c.y0 <= r.y0 && c.y1 >= r.y1,
+            "{c:?}"
+        );
         assert!((c.w() / c.h() - 320.0 / 384.0).abs() < 1e-3);
     }
 
     #[test]
     fn what_is_outside_the_people_is_dropped() {
-        let g = gate(&[Rect { x0: 400.0, y0: 200.0, x1: 600.0, y1: 800.0 }], 1920.0, 1080.0, 960, 540);
+        let g = gate(
+            &[Rect {
+                x0: 400.0,
+                y0: 200.0,
+                x1: 600.0,
+                y1: 800.0,
+            }],
+            1920.0,
+            1080.0,
+            960,
+            540,
+        );
         let at = |x: usize, y: usize| g[y * 960 + x];
         assert_eq!(at(250, 250), 1.0);
         assert_eq!(at(700, 250), 0.0);
         assert_eq!(at(250, 10), 0.0);
         // A soft edge just outside.
-        assert!((0.0..1.0).contains(&at(200 - 20, 250)) && at(200 - 20, 250) > 0.0, "{}", at(180, 250));
+        assert!(
+            (0.0..1.0).contains(&at(200 - 20, 250)) && at(200 - 20, 250) > 0.0,
+            "{}",
+            at(180, 250)
+        );
     }
 
     #[test]
     fn a_crop_s_mask_lands_where_it_was_taken() {
         let mut m = vec![0f32; 96 * 54];
-        let r = Rect { x0: 960.0, y0: 540.0, x1: 1440.0, y1: 1080.0 };
+        let r = Rect {
+            x0: 960.0,
+            y0: 540.0,
+            x1: 1440.0,
+            y1: 1080.0,
+        };
         paste(&mut m, (96, 54), (1920.0, 1080.0), (&[1.0; 16], 4, 4), &r);
         assert_eq!(m[30 * 96 + 50], 1.0);
         assert_eq!(m[20 * 96 + 50], 0.0);
@@ -678,9 +828,20 @@ mod tests {
             let files = std::fs::read_dir(&d)
                 .unwrap()
                 .flatten()
-                .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path().display().to_string()))
+                .map(|e| {
+                    (
+                        e.file_name().to_string_lossy().into_owned(),
+                        e.path().display().to_string(),
+                    )
+                })
                 .collect();
-            let c = Choice { model: model.into(), dir: d.display().to_string(), files, ready: true, ..Choice::default() };
+            let c = Choice {
+                model: model.into(),
+                dir: d.display().to_string(),
+                files,
+                ready: true,
+                ..Choice::default()
+            };
             let mut m = Matter::load(&c, &Place::default(), None).unwrap();
             m.warm().unwrap();
             for f in ["zidane.jpg", "bus.jpg"] {
@@ -694,9 +855,19 @@ mod tests {
                 let ms = t0.elapsed().as_secs_f64() * 1000.0;
                 let people = m.tracker.tracks.len();
                 let cover = a.iter().filter(|v| **v > 0.5).count() as f64 / a.len() as f64;
-                println!("{model} {f}: {people} people, {:.0} % of the picture, {ms:.0} ms ({} × {h})", cover * 100.0, w);
-                let img = image::GrayImage::from_raw(w as u32, h as u32, a.iter().map(|v| (v * 255.0) as u8).collect()).unwrap();
-                img.save(std::env::temp_dir().join(format!("{model}-{f}.png"))).unwrap();
+                println!(
+                    "{model} {f}: {people} people, {:.0} % of the picture, {ms:.0} ms ({} × {h})",
+                    cover * 100.0,
+                    w
+                );
+                let img = image::GrayImage::from_raw(
+                    w as u32,
+                    h as u32,
+                    a.iter().map(|v| (v * 255.0) as u8).collect(),
+                )
+                .unwrap();
+                img.save(std::env::temp_dir().join(format!("{model}-{f}.png")))
+                    .unwrap();
                 assert!(people >= 2 && cover > 0.05, "{model} {f}");
             }
         }

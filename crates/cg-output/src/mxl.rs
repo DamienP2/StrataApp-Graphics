@@ -104,14 +104,23 @@ impl Fields {
         let stride = strata_mxl::v210_stride(size.0);
         let lines = if interlaced { size.1 / 2 } else { size.1 } as usize;
         let buffers = || (vec![0; stride * lines], vec![0; stride * lines]);
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4);
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get() / 2)
+            .clamp(1, 4);
         Fields {
             width: size.0 as usize,
             stride,
             interlaced,
             filter: interlaced && filter,
             last: [None, None],
-            v210: [buffers(), if interlaced { buffers() } else { Default::default() }],
+            v210: [
+                buffers(),
+                if interlaced {
+                    buffers()
+                } else {
+                    Default::default()
+                },
+            ],
             lines: Default::default(),
             making: Vec::new(),
             latest: None,
@@ -137,12 +146,30 @@ impl Fields {
             // the ones this field's v210 was made from.
             crate::colorspace::field_lines_filtered(&frame.data, row, slot, &mut self.making);
             let old = same_size.then_some(self.lines[slot].as_slice());
-            crate::colorspace::grain_v210_fill_key(&self.making, old, row, (0, 1), fill, key, self.stride, self.threads);
+            crate::colorspace::grain_v210_fill_key(
+                &self.making,
+                old,
+                row,
+                (0, 1),
+                fill,
+                key,
+                self.stride,
+                self.threads,
+            );
             std::mem::swap(&mut self.making, &mut self.lines[slot]);
         } else {
             let old = old.filter(|_| same_size).map(|o| o.data.as_slice());
             let rows = if self.interlaced { (slot, 2) } else { (0, 1) };
-            crate::colorspace::grain_v210_fill_key(&frame.data, old, row, rows, fill, key, self.stride, self.threads);
+            crate::colorspace::grain_v210_fill_key(
+                &frame.data,
+                old,
+                row,
+                rows,
+                fill,
+                key,
+                self.stride,
+                self.threads,
+            );
         }
         self.last[slot] = Some(frame.clone());
         (&self.v210[slot].0, &self.v210[slot].1)
@@ -255,7 +282,10 @@ impl MxlOutput {
     /// way behind now); never one before the last written, nor ahead of now.
     fn index_of(&mut self, at: SystemTime) -> Option<u64> {
         const NS: i128 = 1_000_000_000;
-        let ns = |t: SystemTime| t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128);
+        let ns = |t: SystemTime| {
+            t.duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as i128)
+        };
         let drift = self.fill.tai_ticks(NS as u32) as i128 - ns(SystemTime::now());
         if self.drift.is_none_or(|d| (d - drift).abs() > DRIFT_NS) {
             self.drift = Some(drift);
@@ -337,7 +367,11 @@ impl OutputSink for MxlOutput {
             }
         }
         // Interlaced, the grains are the fields: even the top one, odd the bottom.
-        let field = if self.interlaced { (index % 2) as usize } else { 0 };
+        let field = if self.interlaced {
+            (index % 2) as usize
+        } else {
+            0
+        };
         let second = field == 1;
         let (fill, key) = self.fields.convert(frame, field);
         self.fill
@@ -364,7 +398,11 @@ mod tests {
         let f = Flows::of("graphics/main/main");
         assert_eq!(
             (f.fill.as_str(), f.key.as_str(), f.audio.as_str()),
-            ("graphics/main/main", "graphics/main/main/key", "graphics/main/main/audio")
+            (
+                "graphics/main/main",
+                "graphics/main/main/key",
+                "graphics/main/main/audio"
+            )
         );
     }
 
@@ -375,7 +413,10 @@ mod tests {
         // On time, late (written two grains on), and just before its instant.
         assert_eq!(grain_of(at(100), (50, 1), 100, Some(99)), Some(100));
         assert_eq!(grain_of(at(101), (50, 1), 103, Some(100)), Some(101));
-        assert_eq!(grain_of(at(102) - 5_000, (50, 1), 103, Some(101)), Some(102));
+        assert_eq!(
+            grain_of(at(102) - 5_000, (50, 1), 103, Some(101)),
+            Some(102)
+        );
         // A tick skipped leaves its grain empty.
         assert_eq!(grain_of(at(104), (50, 1), 104, Some(102)), Some(104));
         // 59.94: the ticks of the grid fall on consecutive grains.
@@ -487,7 +528,10 @@ mod tests {
         crate::colorspace::field_lines_filtered(&hairline.data, 96 * 4, 0, &mut out);
         assert_eq!(out.len(), 96 * 4 * 8);
         // Top field lines 6 and 8 (the 4th and 5th of the field) see line 7 at a quarter.
-        assert_eq!((out[3 * 96 * 4], out[4 * 96 * 4], out[2 * 96 * 4]), (64, 64, 0));
+        assert_eq!(
+            (out[3 * 96 * 4], out[4 * 96 * 4], out[2 * 96 * 4]),
+            (64, 64, 0)
+        );
         crate::colorspace::field_lines_filtered(&hairline.data, 96 * 4, 1, &mut out);
         assert_eq!(out[3 * 96 * 4], 128);
         // Kept from frame to frame: the rows that did not change are not converted again.

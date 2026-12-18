@@ -32,8 +32,9 @@ fn last() -> std::sync::MutexGuard<'static, Option<Given>> {
 }
 
 fn fnv(s: &str) -> u32 {
-    s.bytes()
-        .fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+    s.bytes().fold(0x811c9dc5u32, |h, b| {
+        (h ^ b as u32).wrapping_mul(0x0100_0193)
+    })
 }
 
 /// The inputs as the Core gives them. True when something changed.
@@ -53,7 +54,8 @@ pub fn follow(cfg: &mut ServerConfig, g: &Given) -> bool {
     let mut seen = HashSet::new();
     cfg.inputs.retain(|i| {
         i.kind != InputKind::Core
-            || (g.sources.iter().any(|(k, _)| *k == i.core_source) && seen.insert(i.core_source.clone()))
+            || (g.sources.iter().any(|(k, _)| *k == i.core_source)
+                && seen.insert(i.core_source.clone()))
     });
     for (key, label) in &g.sources {
         if let Some(i) = cfg
@@ -68,8 +70,8 @@ pub fn follow(cfg: &mut ServerConfig, g: &Given) -> bool {
         while cfg.inputs.iter().any(|i| i.id == id) {
             id.push('x');
         }
-        let mut i: InputConfig =
-            serde_json::from_value(serde_json::json!({ "name": label })).expect("an input with defaults");
+        let mut i: InputConfig = serde_json::from_value(serde_json::json!({ "name": label }))
+            .expect("an input with defaults");
         i.id = id;
         i.kind = InputKind::Core;
         i.core_source = key.clone();
@@ -150,7 +152,9 @@ async fn update(s: &Shared, g: &Given) {
     }
     match crate::reconfig::plan(&before, &cfg) {
         crate::reconfig::Plan::Restart => s.restart.notify_one(),
-        crate::reconfig::Plan::InPlace { inputs, channels } => crate::reconfig::apply(s, &cfg, inputs, &channels),
+        crate::reconfig::Plan::InPlace { inputs, channels } => {
+            crate::reconfig::apply(s, &cfg, inputs, &channels)
+        }
     }
     s.changed("config");
     tracing::info!("video inputs: {} source(s) of the Core", g.sources.len());
@@ -161,12 +165,19 @@ mod tests {
     use super::*;
 
     fn given(keys: &[&str], chosen: bool) -> Given {
-        Given { sources: keys.iter().map(|k| (k.to_string(), k.to_uppercase())).collect(), chosen }
+        Given {
+            sources: keys
+                .iter()
+                .map(|k| (k.to_string(), k.to_uppercase()))
+                .collect(),
+            chosen,
+        }
     }
 
     #[test]
     fn inputs_follow_the_sources_of_the_core() {
-        let mut cfg: ServerConfig = serde_json::from_value(serde_json::json!({ "name": "t", "channels": [] })).unwrap();
+        let mut cfg: ServerConfig =
+            serde_json::from_value(serde_json::json!({ "name": "t", "channels": [] })).unwrap();
         assert!(follow(&mut cfg, &given(&["sdi/a/1", "ndi-in/b"], true)));
         assert_eq!(cfg.inputs.len(), 2);
         let id = cfg.inputs[0].id.clone();
@@ -184,20 +195,35 @@ mod tests {
 
     #[test]
     fn the_picture_of_a_tracked_camera_is_read() {
-        let mut cfg: ServerConfig = serde_json::from_value(serde_json::json!({ "name": "t", "channels": [] })).unwrap();
+        let mut cfg: ServerConfig =
+            serde_json::from_value(serde_json::json!({ "name": "t", "channels": [] })).unwrap();
         follow(&mut cfg, &given(&["sdi/a/1", "ndi-in/b"], false));
         let image = cfg.inputs[0].id.clone();
         let mut cam: InputConfig =
-            serde_json::from_value(serde_json::json!({ "name": "Cam", "kind": "tracking" })).unwrap();
+            serde_json::from_value(serde_json::json!({ "name": "Cam", "kind": "tracking" }))
+                .unwrap();
         cam.id = "input-1".into();
         cam.image = image.clone();
         cfg.inputs.push(cam);
         assert!(follow(&mut cfg, &given(&["sdi/a/1", "ndi-in/b"], false)));
-        let on: Vec<&str> = cfg.inputs.iter().filter(|i| i.kind == InputKind::Core && i.enabled).map(|i| i.id.as_str()).collect();
+        let on: Vec<&str> = cfg
+            .inputs
+            .iter()
+            .filter(|i| i.kind == InputKind::Core && i.enabled)
+            .map(|i| i.id.as_str())
+            .collect();
         assert_eq!(on, [image.as_str()]);
         // The camera switched off: its picture is no longer read.
-        cfg.inputs.iter_mut().find(|i| i.id == "input-1").unwrap().enabled = false;
+        cfg.inputs
+            .iter_mut()
+            .find(|i| i.id == "input-1")
+            .unwrap()
+            .enabled = false;
         assert!(follow(&mut cfg, &given(&["sdi/a/1", "ndi-in/b"], false)));
-        assert!(cfg.inputs.iter().filter(|i| i.kind == InputKind::Core).all(|i| !i.enabled));
+        assert!(cfg
+            .inputs
+            .iter()
+            .filter(|i| i.kind == InputKind::Core)
+            .all(|i| !i.enabled));
     }
 }

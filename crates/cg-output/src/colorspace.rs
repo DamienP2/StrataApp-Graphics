@@ -225,17 +225,18 @@ pub fn field_lines_filtered(rgba: &[u8], row: usize, field: usize, out: &mut Vec
     let rows = rgba.len() / row;
     let line = |y: usize| &rgba[y * row..(y + 1) * row];
     for y in (field..rows).step_by(2) {
-        let (a, b, c) = (line(y.saturating_sub(1)), line(y), line((y + 1).min(rows - 1)));
+        let (a, b, c) = (
+            line(y.saturating_sub(1)),
+            line(y),
+            line((y + 1).min(rows - 1)),
+        );
         if a == b && b == c {
             out.extend_from_slice(b);
             continue;
         }
-        out.extend(
-            a.iter()
-                .zip(b)
-                .zip(c)
-                .map(|((&a, &b), &c)| ((u16::from(a) + 2 * u16::from(b) + u16::from(c) + 2) >> 2) as u8),
-        );
+        out.extend(a.iter().zip(b).zip(c).map(|((&a, &b), &c)| {
+            ((u16::from(a) + 2 * u16::from(b) + u16::from(c) + 2) >> 2) as u8
+        }));
     }
 }
 
@@ -551,13 +552,26 @@ mod tests {
 
     #[test]
     fn fill_and_key_at_once_match_the_line_packer() {
-        for (w, h, rows) in [(1920usize, 9usize, (0usize, 1usize)), (722, 7, (1, 2)), (1280, 12, (0, 2))] {
+        for (w, h, rows) in [
+            (1920usize, 9usize, (0usize, 1usize)),
+            (722, 7, (1, 2)),
+            (1280, 12, (0, 2)),
+        ] {
             let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * 37 % 253) as u8).collect();
             let stride = w.div_ceil(48) * 128;
             let lines = (h - rows.0).div_ceil(rows.1);
             for threads in [1, 3] {
                 let (mut fill, mut key) = (vec![7; stride * lines], vec![7; stride * lines]);
-                grain_v210_fill_key(&rgba, None, w * 4, rows, &mut fill, &mut key, stride, threads);
+                grain_v210_fill_key(
+                    &rgba,
+                    None,
+                    w * 4,
+                    rows,
+                    &mut fill,
+                    &mut key,
+                    stride,
+                    threads,
+                );
                 let (mut f, mut k) = (vec![0; stride], vec![0; stride]);
                 for i in 0..lines {
                     let y = rows.0 + i * rows.1;
@@ -579,7 +593,16 @@ mod tests {
         let mut new = old.clone();
         new[w * 4 * 2] = 255;
         let (mut fill, mut key) = (vec![9; stride * h], vec![9; stride * h]);
-        grain_v210_fill_key(&new, Some(&old), w * 4, (0, 1), &mut fill, &mut key, stride, 2);
+        grain_v210_fill_key(
+            &new,
+            Some(&old),
+            w * 4,
+            (0, 1),
+            &mut fill,
+            &mut key,
+            stride,
+            2,
+        );
         assert!(fill[..stride * 2].iter().all(|&b| b == 9));
         assert!(fill[stride * 2..stride * 3].iter().any(|&b| b != 9));
         assert!(fill[stride * 3..].iter().all(|&b| b == 9));
@@ -598,7 +621,16 @@ mod tests {
             let run = |threads: usize| {
                 let (mut fill, mut key) = (vec![0; stride * h], vec![0; stride * h]);
                 grain_v210_fill_key(&old, None, w * 4, (0, 1), &mut fill, &mut key, stride, 1);
-                grain_v210_fill_key(&new, Some(&old), w * 4, (0, 1), &mut fill, &mut key, stride, threads);
+                grain_v210_fill_key(
+                    &new,
+                    Some(&old),
+                    w * 4,
+                    (0, 1),
+                    &mut fill,
+                    &mut key,
+                    stride,
+                    threads,
+                );
                 (fill, key)
             };
             assert!(run(4) == run(1), "{changed} rows changed");

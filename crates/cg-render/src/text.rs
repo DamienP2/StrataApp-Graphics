@@ -139,10 +139,14 @@ pub fn fonts_changed() {
 /// The font files read, by face (file and index, or name for the bundled
 /// ones): every renderer draws with the same font in memory, so the glyph
 /// outlines read by one ([`outline`]) serve the others.
-static FACES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, FontArc>>> = std::sync::OnceLock::new();
+static FACES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, FontArc>>> =
+    std::sync::OnceLock::new();
 
 fn lock_faces() -> std::sync::MutexGuard<'static, HashMap<String, FontArc>> {
-    FACES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+    FACES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 pub(crate) fn font_generation() -> u64 {
@@ -583,7 +587,9 @@ pub(crate) fn outline(font: &FontArc, g: ab_glyph::GlyphId) -> Option<Arc<[Outli
             .entry(g)
             .or_insert_with(|| {
                 // Never waited for (`pool::lock_briefly`): read from the font here then.
-                let Some(mut all) = crate::pool::lock_briefly(ALL_OUTLINES.get_or_init(Default::default)) else {
+                let Some(mut all) =
+                    crate::pool::lock_briefly(ALL_OUTLINES.get_or_init(Default::default))
+                else {
                     return font.outline(g).map(|o| o.curves.into());
                 };
                 let (_, shared) = all

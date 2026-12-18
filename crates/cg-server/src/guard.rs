@@ -136,9 +136,14 @@ pub fn public_read(req: &mut axum::http::Request<axum::body::Body>) {
     let seg: Vec<&str> = path.split('/').collect();
     let allowed = req.method() == axum::http::Method::GET
         && !rest.contains("..")
-        && (matches!(path.as_str(), "/ws" | "/api/inputs" | "/api/fonts" | "/api/qr" | "/api/web/proxy")
-            || path.starts_with("/api/fonts/file/")
-            || matches!(seg.as_slice(), ["", "api", "inputs", _, "snapshot.jpg" | "live.mjpeg"])
+        && (matches!(
+            path.as_str(),
+            "/ws" | "/api/inputs" | "/api/fonts" | "/api/qr" | "/api/web/proxy"
+        ) || path.starts_with("/api/fonts/file/")
+            || matches!(
+                seg.as_slice(),
+                ["", "api", "inputs", _, "snapshot.jpg" | "live.mjpeg"]
+            )
             || matches!(seg.as_slice(), ["", "api", "channels", _, "slate.png"]));
     if !allowed {
         return;
@@ -177,9 +182,14 @@ pub fn plugin_read(req: &mut axum::http::Request<axum::body::Body>) -> bool {
     let seg: Vec<&str> = path.split('/').collect();
     let allowed = req.method() == axum::http::Method::GET
         && !rest.contains("..")
-        && (matches!(path.as_str(), "/api/mos/info" | "/api/projects" | "/api/fonts" | "/api/inputs" | "/api/qr")
-            || matches!(seg.as_slice(), ["", "api", "projects", _])
-            || matches!(seg.as_slice(), ["", "api", "projects", _, "templates", _, "thumbnail.png"])
+        && (matches!(
+            path.as_str(),
+            "/api/mos/info" | "/api/projects" | "/api/fonts" | "/api/inputs" | "/api/qr"
+        ) || matches!(seg.as_slice(), ["", "api", "projects", _])
+            || matches!(
+                seg.as_slice(),
+                ["", "api", "projects", _, "templates", _, "thumbnail.png"]
+            )
             || matches!(seg.as_slice(), ["", "api", "inputs", _, "snapshot.jpg"]));
     if !allowed {
         return false;
@@ -292,12 +302,31 @@ mod tests {
         let r = req("GET", "/output/_/ws?channel=news");
         assert_eq!(r.uri().to_string(), "/ws?channel=news");
         assert!(r.headers().get("x-strata-user-id").is_none());
-        assert_eq!(req("GET", "/output/_/api/inputs/cam/live.mjpeg").uri().path(), "/api/inputs/cam/live.mjpeg");
-        assert_eq!(req("GET", "/output/_/api/channels/a/slate.png").uri().path(), "/api/channels/a/slate.png");
+        assert_eq!(
+            req("GET", "/output/_/api/inputs/cam/live.mjpeg")
+                .uri()
+                .path(),
+            "/api/inputs/cam/live.mjpeg"
+        );
+        assert_eq!(
+            req("GET", "/output/_/api/channels/a/slate.png")
+                .uri()
+                .path(),
+            "/api/channels/a/slate.png"
+        );
         // Anything else stays where it is (the page, then a 404).
-        assert_eq!(req("POST", "/output/_/api/qr").uri().path(), "/output/_/api/qr");
-        assert_eq!(req("GET", "/output/_/api/projects").uri().path(), "/output/_/api/projects");
-        assert_eq!(req("GET", "/output/_/api/inputs/cam/cut").uri().path(), "/output/_/api/inputs/cam/cut");
+        assert_eq!(
+            req("POST", "/output/_/api/qr").uri().path(),
+            "/output/_/api/qr"
+        );
+        assert_eq!(
+            req("GET", "/output/_/api/projects").uri().path(),
+            "/output/_/api/projects"
+        );
+        assert_eq!(
+            req("GET", "/output/_/api/inputs/cam/cut").uri().path(),
+            "/output/_/api/inputs/cam/cut"
+        );
     }
 
     #[test]
@@ -320,10 +349,22 @@ mod tests {
         assert!(r.headers().get("x-strata-user-id").is_none());
         assert!(r.headers().get("cookie").is_none());
         assert_eq!(r.headers()["authorization"], "Bearer pcg_abc");
-        assert_eq!(req("GET", "/mos/_/api/projects").1.uri().path(), "/api/projects");
-        assert_eq!(req("GET", "/mos/_/api/projects/demo").1.uri().path(), "/api/projects/demo");
-        let (_, r) = req("GET", "/mos/_/api/projects/demo/templates/lt/thumbnail.png?w=480&key=pcg_abc");
-        assert_eq!(r.uri().to_string(), "/api/projects/demo/templates/lt/thumbnail.png?w=480&key=pcg_abc");
+        assert_eq!(
+            req("GET", "/mos/_/api/projects").1.uri().path(),
+            "/api/projects"
+        );
+        assert_eq!(
+            req("GET", "/mos/_/api/projects/demo").1.uri().path(),
+            "/api/projects/demo"
+        );
+        let (_, r) = req(
+            "GET",
+            "/mos/_/api/projects/demo/templates/lt/thumbnail.png?w=480&key=pcg_abc",
+        );
+        assert_eq!(
+            r.uri().to_string(),
+            "/api/projects/demo/templates/lt/thumbnail.png?w=480&key=pcg_abc"
+        );
         // Anything else stays where it is (then refused).
         for (m, p) in [
             ("PUT", "/mos/_/api/projects/demo"),
@@ -345,9 +386,18 @@ mod tests {
             }
             api_key_of(&b.body(axum::body::Body::empty()).unwrap())
         };
-        assert_eq!(with("/mos/_/api/projects", Some("Bearer pcg_1")).as_deref(), Some("pcg_1"));
-        assert_eq!(with("/mos/_/api/projects?key=pcg_2", None).as_deref(), Some("pcg_2"));
-        assert_eq!(with("/mos/_/api/projects", Some("Bearer core-session")), None);
+        assert_eq!(
+            with("/mos/_/api/projects", Some("Bearer pcg_1")).as_deref(),
+            Some("pcg_1")
+        );
+        assert_eq!(
+            with("/mos/_/api/projects?key=pcg_2", None).as_deref(),
+            Some("pcg_2")
+        );
+        assert_eq!(
+            with("/mos/_/api/projects", Some("Bearer core-session")),
+            None
+        );
         assert_eq!(with("/mos/_/api/projects", None), None);
     }
 

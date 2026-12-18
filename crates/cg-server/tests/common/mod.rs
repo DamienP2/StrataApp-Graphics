@@ -497,7 +497,11 @@ impl Client {
                 .header("X-Strata-Station-Name", percent_encode(name))
                 .header(
                     "X-Strata-Station-Rooms",
-                    rooms.split(',').map(percent_encode).collect::<Vec<_>>().join(","),
+                    rooms
+                        .split(',')
+                        .map(percent_encode)
+                        .collect::<Vec<_>>()
+                        .join(","),
                 );
         }
         let c: Vec<String> = jar
@@ -715,7 +719,8 @@ pub const STATION: &str = "test_station";
 /// channel (as the Core and its Control rooms page do): its id and what makes a browser it.
 #[track_caller]
 pub fn declare_station(admin: &Client, name: &str) -> (String, String) {
-    let channels: Vec<String> = admin.get_json("/api/channels")
+    let channels: Vec<String> = admin
+        .get_json("/api/channels")
         .as_array()
         .expect("channels")
         .iter()

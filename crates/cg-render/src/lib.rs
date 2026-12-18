@@ -441,7 +441,10 @@ struct Shown {
 /// (`Roll::snap`) at the speed nearest theirs where it is shown: the rows
 /// then move by whole pixels, as sharp on every frame
 /// (`cg_core::lists::snapped_speed`). As it is when nothing says where.
-fn snapped(t: std::borrow::Cow<'_, Template>, shown: Option<Shown>) -> std::borrow::Cow<'_, Template> {
+fn snapped(
+    t: std::borrow::Cow<'_, Template>,
+    shown: Option<Shown>,
+) -> std::borrow::Cow<'_, Template> {
     let Some(sh) = shown else {
         return t;
     };
@@ -454,7 +457,11 @@ fn snapped(t: std::borrow::Cow<'_, Template>, shown: Option<Shown>) -> std::borr
     let whole = |m: &cg_core::Motion| {
         m.snap && m.kind == cg_core::MotionKind::Crawl && m.period > 0.0 && m.distance > 0.0
     };
-    if !t.layers.iter().any(|l| l.motion.as_ref().is_some_and(|m| whole(m) && period(m) != m.period)) {
+    if !t.layers.iter().any(|l| {
+        l.motion
+            .as_ref()
+            .is_some_and(|m| whole(m) && period(m) != m.period)
+    }) {
         return t;
     }
     let mut t = t.into_owned();
@@ -1051,7 +1058,11 @@ impl Renderer {
         .pre_scale(scale, scale);
         self.root_scale = scale;
         // Where it is shown, when the picture's rate is known (a channel's).
-        let shown = self.rate.map(|(rate, interlaced)| Shown { rate, scale: scale as f64, interlaced });
+        let shown = self.rate.map(|(rate, interlaced)| Shown {
+            rate,
+            scale: scale as f64,
+            interlaced,
+        });
         let fps = project.frame_rate.as_f64().max(1.0);
         let now = shown_ms.round() as i64;
         let portrait = dh > dw;
@@ -1311,10 +1322,17 @@ impl Renderer {
                     )
                 })
                 // Fixed to the set: its zone goes with it.
-                .map(|r| build_mask(pm, None, r, match ctx.place {
-                    Some((Some(p), _)) => root.pre_concat(p),
-                    _ => root,
-                }));
+                .map(|r| {
+                    build_mask(
+                        pm,
+                        None,
+                        r,
+                        match ctx.place {
+                            Some((Some(p), _)) => root.pre_concat(p),
+                            _ => root,
+                        },
+                    )
+                });
             let alpha = on_air[i].alpha;
             if moved(&on_air[i]) {
                 // The graphic going in a « Fade » zone (or fading, sliding the
@@ -2002,7 +2020,10 @@ impl Renderer {
     ) -> (cache::Motion, Option<cache::Motion>) {
         use cache::Motion;
         // It (or a group it is in) repeats a movement: drawn again on each frame.
-        if ctx.place.is_some_and(|(_, moving)| moving) || ctx.people.is_some() || loops(ctx.template, r.layer) {
+        if ctx.place.is_some_and(|(_, moving)| moving)
+            || ctx.people.is_some()
+            || loops(ctx.template, r.layer)
+        {
             return (Motion::Moving, None);
         }
         // Rows going by (a crawl, pages): placed anew on each frame; for its
@@ -2154,7 +2175,9 @@ impl Renderer {
         }
         let mut k = sprite::Key::new();
         let (def, named) = self.sprites.def(r.layer, ctx.data_key);
-        k.add(&ctx.template.id).add(&ctx.template.revision).add(&def);
+        k.add(&ctx.template.id)
+            .add(&ctx.template.revision)
+            .add(&def);
         of_graphic(&mut k, ctx, r.layer, &named);
         for (p, v) in &r.values {
             if !PLACE.contains(p) {
@@ -3495,7 +3518,10 @@ static DECODED: std::sync::OnceLock<std::sync::Mutex<Decoded>> = std::sync::Once
 static DECODING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn lock_decoded() -> std::sync::MutexGuard<'static, Decoded> {
-    DECODED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+    DECODED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// The picture `src` of `assets_dir`, decoded (now, if no renderer met it yet).
@@ -3658,9 +3684,18 @@ fn load_svg(path: &Path) -> Option<Pixmap> {
 /// its tracking not cut by the operator), in the `w` × `h` picture it is
 /// laid out in (none: nowhere, its camera looks away); whether its camera
 /// moves it. None: where it was designed.
-fn placed(t: &Template, item: &cg_core::PlayoutItem, state: &ChannelState, w: f64, h: f64) -> Option<(Option<Transform>, bool)> {
+fn placed(
+    t: &Template,
+    item: &cg_core::PlayoutItem,
+    state: &ChannelState,
+    w: f64,
+    h: f64,
+) -> Option<(Option<Transform>, bool)> {
     let track = &t.track;
-    let cam = track.camera.as_ref().filter(|_| track.tracking && !item.off.no_tracking)?;
+    let cam = track
+        .camera
+        .as_ref()
+        .filter(|_| track.tracking && !item.off.no_tracking)?;
     let seen = state.cameras.get(cam);
     let moving = seen.is_some() && track.pose.anchor.is_some();
     let tf = track
@@ -3689,7 +3724,10 @@ fn loops(t: &Template, layer: &cg_core::Layer) -> bool {
 /// A movement that only carries the layer along its axis (a list's rows
 /// going by: a crawl, pages): its picture stays the same.
 fn slide(m: &cg_core::Motion) -> bool {
-    matches!(m.kind, cg_core::MotionKind::Crawl | cg_core::MotionKind::Step)
+    matches!(
+        m.kind,
+        cg_core::MotionKind::Crawl | cg_core::MotionKind::Step
+    )
 }
 
 /// The layer or one of its parents goes by in a crawl or pages
@@ -3793,7 +3831,11 @@ fn geometry_moving(ctx: &Ctx, layer: &cg_core::Layer) -> bool {
                         != cg_core::anim::sample_track(k, frame + 1.0)
             })
         });
-        if moves || l.motion.as_ref().is_some_and(|m| slide(m) && slide_moves(ctx, l, m)) {
+        if moves
+            || l.motion
+                .as_ref()
+                .is_some_and(|m| slide(m) && slide_moves(ctx, l, m))
+        {
             return true;
         }
         at = l

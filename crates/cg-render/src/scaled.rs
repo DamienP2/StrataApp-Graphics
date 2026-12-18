@@ -672,7 +672,8 @@ pub(crate) fn cross_fade(new: &mut Pixmap, old: &Pixmap, k: f32) {
     let kn = 255 - ko;
     let (nq, nr) = new.data_mut().as_chunks_mut::<16>();
     let (oq, or) = old.data().as_chunks::<16>();
-    let mix = |n: &mut u8, o: u8| *n = (mul255(*n as u32, kn) + mul255(o as u32, ko)).min(255) as u8;
+    let mix =
+        |n: &mut u8, o: u8| *n = (mul255(*n as u32, kn) + mul255(o as u32, ko)).min(255) as u8;
     for (n, o) in nq.iter_mut().zip(oq) {
         if u128::from_ne_bytes(*n) == 0 && u128::from_ne_bytes(*o) == 0 {
             continue;
@@ -1101,9 +1102,18 @@ mod tests {
             let mut ours = frame();
             composite_region(&mut ours, &src, region, opacity, Some(&m));
             let mut theirs = frame();
-            let paint = tiny_skia::PixmapPaint { opacity, ..Default::default() };
+            let paint = tiny_skia::PixmapPaint {
+                opacity,
+                ..Default::default()
+            };
             theirs.draw_pixmap(0, 0, src.as_ref(), &paint, Transform::identity(), Some(&m));
-            let worst = ours.data().iter().zip(theirs.data()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            let worst = ours
+                .data()
+                .iter()
+                .zip(theirs.data())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
             assert!(worst <= 1, "{worst} levels apart at {opacity}");
         }
         // Outside the strip: untouched.

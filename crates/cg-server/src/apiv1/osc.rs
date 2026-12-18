@@ -321,9 +321,18 @@ mod tests {
 
     #[test]
     fn apiv1_osc_encode_round_trip() {
-        let args = vec![Arg::Str("Bandeau".into()), Arg::Int(3), Arg::Bool(false), Arg::Double(0.5), Arg::Blob(vec![1, 2, 3])];
+        let args = vec![
+            Arg::Str("Bandeau".into()),
+            Arg::Int(3),
+            Arg::Bool(false),
+            Arg::Double(0.5),
+            Arg::Blob(vec![1, 2, 3]),
+        ];
         let m = parse(&encode("/strata/state/main/onair", &args)).unwrap();
-        assert_eq!((m[0].addr.as_str(), &m[0].args), ("/strata/state/main/onair", &args));
+        assert_eq!(
+            (m[0].addr.as_str(), &m[0].args),
+            ("/strata/state/main/onair", &args)
+        );
     }
 
     #[test]

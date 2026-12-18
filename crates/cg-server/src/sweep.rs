@@ -284,7 +284,13 @@ impl Job {
             tilt: at.map(|p| (p.tilt * 10.0).round() / 10.0),
             zoom: at.map(|p| p.zoom),
         };
-        tracing::info!(what, pan = line.pan, tilt = line.tilt, zoom = line.zoom, "sweep");
+        tracing::info!(
+            what,
+            pan = line.pan,
+            tilt = line.tilt,
+            zoom = line.zoom,
+            "sweep"
+        );
         let mut s = lock(&self.status);
         s.log.push(line);
         if s.log.len() > LOG {
@@ -334,7 +340,12 @@ fn spread(lo: f64, hi: f64, w: f64) -> Vec<f64> {
 /// `center` with pictures `angle` wide and high, within `lim`: rows from
 /// the top, each the other way from the one before (the shortest moves),
 /// further apart in pan where the camera looks up or down.
-pub fn grid(center: (f64, f64), half: (f64, f64), angle: (f64, f64), lim: &Limits) -> Vec<(f64, f64)> {
+pub fn grid(
+    center: (f64, f64),
+    half: (f64, f64),
+    angle: (f64, f64),
+    lim: &Limits,
+) -> Vec<(f64, f64)> {
     let inside = |c: f64, h: f64, (lo, hi): (f64, f64)| ((c - h).max(lo), (c + h).min(hi));
     let (t0, t1) = inside(center.1, half.1, lim.tilt);
     let (p0, p1) = inside(center.0, half.0, lim.pan);
@@ -367,9 +378,17 @@ pub fn zoom_for(focal: f64, known: &[(u16, f64)]) -> u16 {
         [(z, f)] => z + (want - f) / default,
         _ => {
             // The two around it (or the two at that end).
-            let i = k.iter().position(|(_, f)| *f >= want).unwrap_or(k.len() - 1).clamp(1, k.len() - 1);
+            let i = k
+                .iter()
+                .position(|(_, f)| *f >= want)
+                .unwrap_or(k.len() - 1)
+                .clamp(1, k.len() - 1);
             let ((za, fa), (zb, fb)) = (k[i - 1], k[i]);
-            let slope = if (fb - fa).abs() > 1e-6 && zb > za { (fb - fa) / (zb - za) } else { default };
+            let slope = if (fb - fa).abs() > 1e-6 && zb > za {
+                (fb - fa) / (zb - za)
+            } else {
+                default
+            };
             za + (want - fa) / slope
         }
     };
@@ -379,7 +398,10 @@ pub fn zoom_for(focal: f64, known: &[(u16, f64)]) -> u16 {
 /// Which channels are on air for the sweep: one with a graphic following
 /// `camera` in its layers (taken, held or going out; by channel, the
 /// cameras its graphics follow).
-pub fn busy<'a>(channels: impl IntoIterator<Item = &'a std::collections::BTreeSet<String>>, camera: &str) -> bool {
+pub fn busy<'a>(
+    channels: impl IntoIterator<Item = &'a std::collections::BTreeSet<String>>,
+    camera: &str,
+) -> bool {
     channels.into_iter().any(|c| c.contains(camera))
 }
 
@@ -436,13 +458,18 @@ impl Sweep<'_> {
         if far > 0.0 {
             self.head.go(to.pan, to.tilt)?;
         }
-        let until = Instant::now() + Duration::from_secs_f64(3.0 + far / self.t.speed) + Duration::from_secs(if to.zoom != from.zoom { 8 } else { 0 });
+        let until = Instant::now()
+            + Duration::from_secs_f64(3.0 + far / self.t.speed)
+            + Duration::from_secs(if to.zoom != from.zoom { 8 } else { 0 });
         let mut was: Option<Ptz> = None;
         loop {
             std::thread::sleep(self.t.poll);
             self.check()?;
             let p = self.head.position()?;
-            let there = |p: &Ptz| apart((p.pan, p.tilt), (to.pan, to.tilt)) <= THERE && (i32::from(p.zoom) - i32::from(to.zoom)).abs() <= ZOOM_THERE;
+            let there = |p: &Ptz| {
+                apart((p.pan, p.tilt), (to.pan, to.tilt)) <= THERE
+                    && (i32::from(p.zoom) - i32::from(to.zoom)).abs() <= ZOOM_THERE
+            };
             if there(&p) && was.as_ref().is_some_and(there) {
                 break;
             }
@@ -469,9 +496,15 @@ impl Sweep<'_> {
                 seen.push((at, s));
             }
             let first = seen.first().map(|f| f.0);
-            seen.retain(|(t, _)| at.saturating_duration_since(*t) <= self.t.still_for + self.t.poll);
-            let moved = seen.iter().any(|(_, x)| apart((x.pan, x.tilt), (s.pan, s.tilt)) > self.t.still || (x.focal - s.focal).abs() > s.focal.abs() * 0.005);
-            if !moved && first.is_some_and(|f| at.saturating_duration_since(f) >= self.t.still_for) {
+            seen.retain(|(t, _)| {
+                at.saturating_duration_since(*t) <= self.t.still_for + self.t.poll
+            });
+            let moved = seen.iter().any(|(_, x)| {
+                apart((x.pan, x.tilt), (s.pan, s.tilt)) > self.t.still
+                    || (x.focal - s.focal).abs() > s.focal.abs() * 0.005
+            });
+            if !moved && first.is_some_and(|f| at.saturating_duration_since(f) >= self.t.still_for)
+            {
                 return Ok(s);
             }
             if moved {
@@ -502,8 +535,12 @@ impl Sweep<'_> {
     /// One direction: reached, a view taken.
     fn look(&mut self, to: Ptz, before: &CameraSample) -> Result<CameraSample, Fail> {
         let s = self.reach(to, before)?;
-        let kept = self.eyes.snap(self.t.picture).map_err(|_| Fail::NoPicture)?;
-        self.job.log(if kept { "View kept" } else { "Already covered" }, Some(to));
+        let kept = self
+            .eyes
+            .snap(self.t.picture)
+            .map_err(|_| Fail::NoPicture)?;
+        self.job
+            .log(if kept { "View kept" } else { "Already covered" }, Some(to));
         self.job.set(|st| {
             st.done += 1;
             st.kept += usize::from(kept);
@@ -525,7 +562,12 @@ impl Sweep<'_> {
         let sensor = s.sensor;
         let plan = |f: f64| grid(center, half, view(f, sensor), &lim);
         let mut known = vec![(0u16, wide)];
-        let estimate = |from: usize| ratios[from..].iter().map(|r| plan(wide * r).len()).sum::<usize>();
+        let estimate = |from: usize| {
+            ratios[from..]
+                .iter()
+                .map(|r| plan(wide * r).len())
+                .sum::<usize>()
+        };
         self.job.set(|st| st.total = estimate(0));
         let mut focal = wide;
         for (k, r) in ratios.iter().enumerate() {
@@ -536,7 +578,14 @@ impl Sweep<'_> {
                     break;
                 }
                 let first = plan(wide * r)[0];
-                s = self.reach(Ptz { pan: first.0, tilt: first.1, zoom }, &s)?;
+                s = self.reach(
+                    Ptz {
+                        pan: first.0,
+                        tilt: first.1,
+                        zoom,
+                    },
+                    &s,
+                )?;
                 // A lens that does not zoom: no tighter views.
                 if s.focal < focal * ZOOMED {
                     self.job.log("Fixed zoom", Some(self.sent));
@@ -548,7 +597,8 @@ impl Sweep<'_> {
             self.job.log("Zoom", Some(self.sent));
             let spots = plan(focal);
             let done = self.job.status().done;
-            self.job.set(|st| st.total = done + spots.len() + estimate(k + 1));
+            self.job
+                .set(|st| st.total = done + spots.len() + estimate(k + 1));
             for (pan, tilt) in spots {
                 s = self.look(Ptz { pan, tilt, zoom }, &s)?;
             }
@@ -589,7 +639,10 @@ pub fn run(head: &mut dyn Head, eyes: &dyn Eyes, ask: &Ask, t: Timing, job: &Job
         sw.head.go(start.pan, start.tilt)?;
         let far = apart((now.pan, now.tilt), (start.pan, start.tilt));
         let until = Instant::now() + Duration::from_secs_f64(11.0 + far / sw.t.speed);
-        let there = |p: &Ptz| apart((p.pan, p.tilt), (start.pan, start.tilt)) <= THERE && (i32::from(p.zoom) - i32::from(start.zoom)).abs() <= ZOOM_THERE;
+        let there = |p: &Ptz| {
+            apart((p.pan, p.tilt), (start.pan, start.tilt)) <= THERE
+                && (i32::from(p.zoom) - i32::from(start.zoom)).abs() <= ZOOM_THERE
+        };
         let mut was = false;
         loop {
             std::thread::sleep(sw.t.poll);
@@ -611,7 +664,16 @@ pub fn run(head: &mut dyn Head, eyes: &dyn Eyes, ask: &Ask, t: Timing, job: &Job
         (Err(e), _) => Some(e),
     };
     let stopped = matches!(result, Err(Fail::Stopped));
-    job.log(if error.is_some() { "Failed" } else if stopped { "Stopped" } else { "Done" }, None);
+    job.log(
+        if error.is_some() {
+            "Failed"
+        } else if stopped {
+            "Stopped"
+        } else {
+            "Done"
+        },
+        None,
+    );
     job.set(|s| {
         s.error = error.map(Fail::text);
         s.phase = match (error, stopped) {
@@ -719,22 +781,40 @@ pub struct Body {
 /// or `{"act": "stop"}`: the empty set swept by the head (how it goes:
 /// `GET /api/inputs/<id>/plate`, `sweep`). 404: no such camera, or its
 /// people are not found; 409: a sweep runs already.
-pub async fn sweep(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(body): Json<Body>) -> Response {
+pub async fn sweep(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<Body>,
+) -> Response {
     if !me.is_admin() {
         return StatusCode::FORBIDDEN.into_response();
     }
     if let Act::Stop = body.act {
-        return if s.sweeps.stop(&id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }.into_response();
+        return if s.sweeps.stop(&id) {
+            StatusCode::NO_CONTENT
+        } else {
+            StatusCode::NOT_FOUND
+        }
+        .into_response();
     }
     let cfg = s.config.load();
-    let Some(input) = cfg.inputs.iter().find(|i| i.id == id && i.kind == InputKind::Tracking) else {
+    let Some(input) = cfg
+        .inputs
+        .iter()
+        .find(|i| i.id == id && i.kind == InputKind::Tracking)
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
     if !s.people.has(&id) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let v: Visca = input.visca.clone();
-    let address = if v.address.trim().is_empty() { input.from.clone() } else { v.address.trim().to_string() };
+    let address = if v.address.trim().is_empty() {
+        input.from.clone()
+    } else {
+        v.address.trim().to_string()
+    };
     let ask = Ask {
         pan: body.pan.unwrap_or(v.pan),
         tilt: body.tilt.unwrap_or(v.tilt),
@@ -753,36 +833,43 @@ pub async fn sweep(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPat
         people: s.people.clone(),
     };
     let t = Timing::default();
-    let spawned = std::thread::Builder::new().name(format!("cg-sweep-{id}")).spawn(move || {
-        // Refused before anything is driven.
-        let why = if !v.on || !v.model.drivable() {
-            Some(Fail::Off)
-        } else if address.is_empty() {
-            Some(Fail::NoAddress)
-        } else if eyes.on_air() {
-            Some(Fail::OnAir)
-        } else if eyes.sample().is_none_or(|(at, _)| at.elapsed() > t.lost) {
-            Some(Fail::NoTracking)
-        } else {
-            None
-        };
-        if let Some(why) = why {
-            return job.refuse(why);
-        }
-        // The manual sweep stops: views are taken still only.
-        eyes.people.plate(&eyes.id, crate::people::PlateAct::Stop);
-        let port = if v.port == 0 { visca::PORT } else { v.port };
-        match visca::Client::connect(&address, port, v.model) {
-            Ok(mut head) => {
-                tracing::info!(camera = eyes.id, head = head.model.name(), address, "sweep of the empty set");
-                run(&mut head, &eyes, &ask, t, &job);
+    let spawned = std::thread::Builder::new()
+        .name(format!("cg-sweep-{id}"))
+        .spawn(move || {
+            // Refused before anything is driven.
+            let why = if !v.on || !v.model.drivable() {
+                Some(Fail::Off)
+            } else if address.is_empty() {
+                Some(Fail::NoAddress)
+            } else if eyes.on_air() {
+                Some(Fail::OnAir)
+            } else if eyes.sample().is_none_or(|(at, _)| at.elapsed() > t.lost) {
+                Some(Fail::NoTracking)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                return job.refuse(why);
             }
-            Err(e) => {
-                tracing::warn!(camera = eyes.id, address, "VISCA: {e}");
-                job.refuse(e.into());
+            // The manual sweep stops: views are taken still only.
+            eyes.people.plate(&eyes.id, crate::people::PlateAct::Stop);
+            let port = if v.port == 0 { visca::PORT } else { v.port };
+            match visca::Client::connect(&address, port, v.model) {
+                Ok(mut head) => {
+                    tracing::info!(
+                        camera = eyes.id,
+                        head = head.model.name(),
+                        address,
+                        "sweep of the empty set"
+                    );
+                    run(&mut head, &eyes, &ask, t, &job);
+                }
+                Err(e) => {
+                    tracing::warn!(camera = eyes.id, address, "VISCA: {e}");
+                    job.refuse(e.into());
+                }
             }
-        }
-    });
+        });
     if spawned.is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
@@ -832,7 +919,14 @@ mod tests {
         for p in (0..=90).map(|i| -35.0 + i as f64) {
             for t in (0..=30).map(|i| -15.0 + i as f64) {
                 // Wider in pan where it looks up or down.
-                assert!(g.iter().any(|(gp, gt)| (p - gp).abs() * gt.to_radians().cos() <= a.0 / 2.0 + 1e-9 && (t - gt).abs() <= a.1 / 2.0 + 1e-9), "{p} {t}");
+                assert!(
+                    g.iter()
+                        .any(
+                            |(gp, gt)| (p - gp).abs() * gt.to_radians().cos() <= a.0 / 2.0 + 1e-9
+                                && (t - gt).abs() <= a.1 / 2.0 + 1e-9
+                        ),
+                    "{p} {t}"
+                );
             }
         }
         // The edges: within the head's limits.
@@ -843,9 +937,33 @@ mod tests {
 
     #[test]
     fn the_zooms_are_found_from_the_focal_lengths() {
-        assert_eq!(Ask { pan: 45.0, tilt: 15.0, zoom: 1.0 }.ratios(), vec![1.0]);
-        assert_eq!(Ask { pan: 45.0, tilt: 15.0, zoom: 2.0 }.ratios(), vec![1.0, 2.0]);
-        assert_eq!(Ask { pan: 45.0, tilt: 15.0, zoom: 4.0 }.ratios(), vec![1.0, 2.0, 4.0]);
+        assert_eq!(
+            Ask {
+                pan: 45.0,
+                tilt: 15.0,
+                zoom: 1.0
+            }
+            .ratios(),
+            vec![1.0]
+        );
+        assert_eq!(
+            Ask {
+                pan: 45.0,
+                tilt: 15.0,
+                zoom: 2.0
+            }
+            .ratios(),
+            vec![1.0, 2.0]
+        );
+        assert_eq!(
+            Ask {
+                pan: 45.0,
+                tilt: 15.0,
+                zoom: 4.0
+            }
+            .ratios(),
+            vec![1.0, 2.0, 4.0]
+        );
         // 20 times over the range when only the widest is known.
         let z = zoom_for(9.3 * 20.0, &[(0, 9.3)]);
         assert_eq!(z, ZOOM_TELE);
@@ -860,7 +978,11 @@ mod tests {
 
     #[test]
     fn a_camera_on_air_is_not_swept() {
-        let set = |c: &[&str]| c.iter().map(|x| x.to_string()).collect::<std::collections::BTreeSet<_>>();
+        let set = |c: &[&str]| {
+            c.iter()
+                .map(|x| x.to_string())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
         let ch = [set(&[]), set(&["cam-2", "cam-4"]), set(&[])];
         assert!(!busy(&ch, "cam-1"));
         assert!(busy(&ch, "cam-2") && busy(&ch, "cam-4"));
@@ -889,7 +1011,11 @@ mod tests {
 
     fn rig(model: Model) -> Rig {
         let head = Fake::start(model, 10.0, 0.0, 0.0);
-        let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let tracking = Tracking::default();
         tracking.apply(
             &[InputConfig {
@@ -903,8 +1029,17 @@ mod tests {
             }],
             None,
         );
-        let (freeze, silent, stop) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-        let (h, fz, si, st) = (head.head.clone(), freeze.clone(), silent.clone(), stop.clone());
+        let (freeze, silent, stop) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (h, fz, si, st) = (
+            head.head.clone(),
+            freeze.clone(),
+            silent.clone(),
+            stop.clone(),
+        );
         std::thread::spawn(move || {
             let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
             let mut last = None;
@@ -923,7 +1058,11 @@ mod tests {
                         focus: 0,
                     }
                 };
-                let d = if fz.load(Ordering::Relaxed) { *last.get_or_insert(now) } else { now };
+                let d = if fz.load(Ordering::Relaxed) {
+                    *last.get_or_insert(now)
+                } else {
+                    now
+                };
                 last = Some(d);
                 if !si.load(Ordering::Relaxed) {
                     let _ = tx.send_to(&freed::encode(&d), ("127.0.0.1", port));
@@ -1032,14 +1171,22 @@ mod tests {
         assert!(st.error.is_none());
         // Three zooms, each wider grid than the one before.
         let zooms = r.head.head().zooms.clone();
-        assert!(zooms.contains(&0) && zooms.iter().any(|z| *z > 0x1000), "{zooms:?}");
+        assert!(
+            zooms.contains(&0) && zooms.iter().any(|z| *z > 0x1000),
+            "{zooms:?}"
+        );
         assert_eq!(st.done, st.total);
         assert!(st.done >= 6, "{}", st.done);
         assert_eq!(r.snaps.load(Ordering::Relaxed), st.done);
         assert_eq!(st.kept, st.done - st.done / 3);
         // Within ±30° pan and ±10° tilt around where it was (and the views' half).
         let moves = r.head.head().moves.clone();
-        assert!(moves.iter().all(|(p, t)| (p - 10.0).abs() <= 30.0 && t.abs() <= 10.0), "{moves:?}");
+        assert!(
+            moves
+                .iter()
+                .all(|(p, t)| (p - 10.0).abs() <= 30.0 && t.abs() <= 10.0),
+            "{moves:?}"
+        );
         assert!(back(&r));
         assert_eq!(st.log.first().map(|l| l.what), Some("Start"));
         assert_eq!(st.log.last().map(|l| l.what), Some("Done"));
@@ -1088,7 +1235,12 @@ mod tests {
             }
             r.freeze.store(true, Ordering::Relaxed);
         });
-        assert_eq!((st.phase, st.error), (Phase::Failed, Some("Tracking froze")), "{:?}", st.log);
+        assert_eq!(
+            (st.phase, st.error),
+            (Phase::Failed, Some("Tracking froze")),
+            "{:?}",
+            st.log
+        );
         assert!(back(&r));
     }
 
@@ -1101,7 +1253,12 @@ mod tests {
             }
             r.silent.store(true, Ordering::Relaxed);
         });
-        assert_eq!((st.phase, st.error), (Phase::Failed, Some("No tracking")), "{:?}", st.log);
+        assert_eq!(
+            (st.phase, st.error),
+            (Phase::Failed, Some("No tracking")),
+            "{:?}",
+            st.log
+        );
         assert!(back(&r));
     }
 
@@ -1110,7 +1267,12 @@ mod tests {
         let mut r = rig(Model::Am7);
         r.nudge_at = 2;
         let st = sweep_with(&r, quick(), |_, _| {});
-        assert_eq!((st.phase, st.error), (Phase::Failed, Some("The head was moved")), "{:?}", st.log);
+        assert_eq!(
+            (st.phase, st.error),
+            (Phase::Failed, Some("The head was moved")),
+            "{:?}",
+            st.log
+        );
         assert_eq!(st.done, 2);
         assert!(back(&r));
     }
@@ -1124,16 +1286,39 @@ mod tests {
             }
             r.head.head().refuse = true;
         });
-        assert_eq!((st.phase, st.error), (Phase::Failed, Some("The head refused")), "{:?}", st.log);
+        assert_eq!(
+            (st.phase, st.error),
+            (Phase::Failed, Some("The head refused")),
+            "{:?}",
+            st.log
+        );
         // It could not come back either: said.
-        assert!(st.log.iter().filter(|l| l.what == "The head refused").count() >= 2);
+        assert!(
+            st.log
+                .iter()
+                .filter(|l| l.what == "The head refused")
+                .count()
+                >= 2
+        );
     }
 
     #[test]
     fn too_long_stops_it() {
         let r = rig(Model::Am7);
-        let st = sweep_with(&r, Timing { most: Duration::from_millis(300), ..quick() }, |_, _| {});
-        assert_eq!((st.phase, st.error), (Phase::Failed, Some("Too long")), "{:?}", st.log);
+        let st = sweep_with(
+            &r,
+            Timing {
+                most: Duration::from_millis(300),
+                ..quick()
+            },
+            |_, _| {},
+        );
+        assert_eq!(
+            (st.phase, st.error),
+            (Phase::Failed, Some("Too long")),
+            "{:?}",
+            st.log
+        );
         assert!(back(&r));
     }
 }

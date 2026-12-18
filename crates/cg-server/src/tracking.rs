@@ -362,7 +362,12 @@ impl Cam {
     }
 
     /// A sample received: kept, stamped evenly, sent to the clients.
-    fn take(&self, mut s: CameraSample, rate: Option<f64>, shown: &tokio::sync::watch::Sender<Shown>) {
+    fn take(
+        &self,
+        mut s: CameraSample,
+        rate: Option<f64>,
+        shown: &tokio::sync::watch::Sender<Shown>,
+    ) {
         // The input's settings: a sensor mode the camera does not say, the
         // optical centre when it does not send it.
         let (sensor, pupil) = {
@@ -508,7 +513,9 @@ impl Inner {
     /// A thread listens on `port`.
     fn needs(&self, port: u16) -> bool {
         (self.discovering() && DISCOVER_PORTS.contains(&port))
-            || lock(&self.running).values().any(|r| port_of(&r.config) == port)
+            || lock(&self.running)
+                .values()
+                .any(|r| port_of(&r.config) == port)
     }
 
     /// The OpenTrackIO groups joined on `port`: the cameras' (multicast),
@@ -517,7 +524,12 @@ impl Inner {
         let mut out: BTreeSet<u8> = lock(&self.running)
             .values()
             .map(|r| &r.config)
-            .filter(|c| c.protocol == Protocol::OpenTrackIO && c.multicast && c.source > 0 && port_of(c) == port)
+            .filter(|c| {
+                c.protocol == Protocol::OpenTrackIO
+                    && c.multicast
+                    && c.source > 0
+                    && port_of(c) == port
+            })
             .map(|c| c.source)
             .collect();
         if port == PORT && self.discovering() {
@@ -541,7 +553,13 @@ impl Inner {
     }
 
     /// The cameras the packet of `from` is for.
-    fn cams_for(&self, protocol: Protocol, port: u16, from: Ipv4Addr, source: Option<u8>) -> Vec<Arc<Cam>> {
+    fn cams_for(
+        &self,
+        protocol: Protocol,
+        port: u16,
+        from: Ipv4Addr,
+        source: Option<u8>,
+    ) -> Vec<Arc<Cam>> {
         lock(&self.running)
             .values()
             .filter(|r| {
@@ -568,7 +586,11 @@ impl Inner {
         });
         let gap = (now - h.last).as_secs_f64();
         if (0.004..0.25).contains(&gap) {
-            h.period = if h.period > 0.0 { h.period * 0.9 + gap * 0.1 } else { gap };
+            h.period = if h.period > 0.0 {
+                h.period * 0.9 + gap * 0.1
+            } else {
+                gap
+            };
         }
         h.last = now;
         // Its name comes with the static block, from time to time.
@@ -578,7 +600,13 @@ impl Inner {
     }
 
     /// A packet received on `port` from `from`.
-    fn packet(&self, port: u16, from: SocketAddr, p: &[u8], parts: &mut HashMap<SocketAddr, Segments>) {
+    fn packet(
+        &self,
+        port: u16,
+        from: SocketAddr,
+        p: &[u8],
+        parts: &mut HashMap<SocketAddr, Segments>,
+    ) {
         let IpAddr::V4(ip) = from.ip() else {
             return;
         };
@@ -615,7 +643,10 @@ impl Inner {
             .get("sourceNumber")
             .and_then(Json::as_u64)
             .and_then(|n| u8::try_from(n).ok());
-        self.hear((Protocol::OpenTrackIO, ip, port, source.unwrap_or(0)), name_of(&v));
+        self.hear(
+            (Protocol::OpenTrackIO, ip, port, source.unwrap_or(0)),
+            name_of(&v),
+        );
         for cam in self.cams_for(Protocol::OpenTrackIO, port, ip, source) {
             cam.take_otrk(&v, &self.shown);
         }
@@ -696,18 +727,23 @@ impl Tracking {
             let mut running = lock(&self.inner.running);
             let mut frozen = lock(&self.inner.frozen);
             let now = Instant::now();
-            running.retain(|id, r| match configs.iter().find(|c| &c.id == id && same_reception(c, &r.config)) {
-                Some(c) => {
-                    // Its delays and optics from now on, its samples kept.
-                    r.config = (*c).clone();
-                    *lock(&r.cam.config) = (*c).clone();
-                    true
-                }
-                None => {
-                    if let Some(s) = r.cam.at(now) {
-                        frozen.insert(id.clone(), s);
+            running.retain(|id, r| {
+                match configs
+                    .iter()
+                    .find(|c| &c.id == id && same_reception(c, &r.config))
+                {
+                    Some(c) => {
+                        // Its delays and optics from now on, its samples kept.
+                        r.config = (*c).clone();
+                        *lock(&r.cam.config) = (*c).clone();
+                        true
                     }
-                    false
+                    None => {
+                        if let Some(s) = r.cam.at(now) {
+                            frozen.insert(id.clone(), s);
+                        }
+                        false
+                    }
                 }
             });
             frozen.retain(|id, _| set.contains(id.as_str()));
@@ -731,7 +767,10 @@ impl Tracking {
     fn listen(&self) {
         let iface = *lock(&self.inner.iface);
         let mut listeners = lock(&self.inner.listeners);
-        let mut ports: BTreeSet<u16> = lock(&self.inner.running).values().map(|r| port_of(&r.config)).collect();
+        let mut ports: BTreeSet<u16> = lock(&self.inner.running)
+            .values()
+            .map(|r| port_of(&r.config))
+            .collect();
         if self.inner.discovering() {
             ports.extend(DISCOVER_PORTS);
         }
@@ -769,7 +808,14 @@ impl Tracking {
         let mut out: Vec<Found> = heard
             .iter()
             .map(|((protocol, ip, port, source), h)| Found {
-                id: format!("{}:{ip}:{port}:{source}", if *protocol == Protocol::FreeD { "freed" } else { "otrk" }),
+                id: format!(
+                    "{}:{ip}:{port}:{source}",
+                    if *protocol == Protocol::FreeD {
+                        "freed"
+                    } else {
+                        "otrk"
+                    }
+                ),
                 protocol: *protocol,
                 address: ip.to_string(),
                 port: *port,
@@ -779,7 +825,9 @@ impl Tracking {
                 live: h.last.elapsed() < Duration::from_secs(2),
             })
             .collect();
-        out.sort_by(|a, b| (a.protocol as u8, &a.address, a.source).cmp(&(b.protocol as u8, &b.address, b.source)));
+        out.sort_by(|a, b| {
+            (a.protocol as u8, &a.address, a.source).cmp(&(b.protocol as u8, &b.address, b.source))
+        });
         out
     }
 
@@ -836,7 +884,9 @@ impl Tracking {
         for id in ids {
             let seen = running.get(id).and_then(|r| {
                 r.cam.lead.fetch_max(lead, Ordering::Relaxed);
-                r.cam.frame.store(frame.as_micros() as u64, Ordering::Relaxed);
+                r.cam
+                    .frame
+                    .store(frame.as_micros() as u64, Ordering::Relaxed);
                 r.cam.at(at)
             });
             if let Some(s) = seen.or_else(|| frozen.get(id).copied()) {
@@ -1208,7 +1258,10 @@ fn name_of(v: &Json) -> Option<String> {
             .filter(|s| !s.is_empty())
     };
     let pair = |who: &str| {
-        let both: Vec<&str> = [text(&[who, "make"]), text(&[who, "model"])].into_iter().flatten().collect();
+        let both: Vec<&str> = [text(&[who, "make"]), text(&[who, "model"])]
+            .into_iter()
+            .flatten()
+            .collect();
         (!both.is_empty()).then(|| both.join(" "))
     };
     text(&["camera", "label"])
@@ -1556,7 +1609,10 @@ mod tests {
             ..serde_json::from_str(r#"{"name":"BRC"}"#).unwrap()
         };
         // Camera 1 from this machine; camera 1 from elsewhere (not this one's).
-        t.apply(&[input("am7", 1, "127.0.0.1"), input("away", 1, "10.9.9.9")], None);
+        t.apply(
+            &[input("am7", 1, "127.0.0.1"), input("away", 1, "10.9.9.9")],
+            None,
+        );
         let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
         let d = |camera: u8, pan: f64| freed::D1 {
             camera,
@@ -1570,8 +1626,10 @@ mod tests {
             focus: 0,
         };
         for _ in 0..100 {
-            tx.send_to(&freed::encode(&d(2, 50.0)), ("127.0.0.1", port)).unwrap();
-            tx.send_to(&freed::encode(&d(1, 20.0)), ("127.0.0.1", port)).unwrap();
+            tx.send_to(&freed::encode(&d(2, 50.0)), ("127.0.0.1", port))
+                .unwrap();
+            tx.send_to(&freed::encode(&d(1, 20.0)), ("127.0.0.1", port))
+                .unwrap();
             std::thread::sleep(Duration::from_millis(20));
             if t.sample("am7").is_some() {
                 break;
@@ -1583,7 +1641,10 @@ mod tests {
         assert!((s.focal - crate::inputs::Zoom::default().wide_mm).abs() < 1e-9);
         assert!(t.sample("away").is_none());
         let st = t.status();
-        assert_eq!(st.iter().find(|x| x.id == "am7").and_then(|x| x.raw_zoom), Some(0));
+        assert_eq!(
+            st.iter().find(|x| x.id == "am7").and_then(|x| x.raw_zoom),
+            Some(0)
+        );
         t.apply(&[], None);
     }
 
@@ -1619,19 +1680,33 @@ mod tests {
         });
         let mut found = Vec::new();
         for _ in 0..100 {
-            tx.send_to(&packet(1, named.as_bytes()), ("127.0.0.1", port)).unwrap();
+            tx.send_to(&packet(1, named.as_bytes()), ("127.0.0.1", port))
+                .unwrap();
             tx.send_to(&freed2, ("127.0.0.1", port)).unwrap();
             std::thread::sleep(Duration::from_millis(20));
-            found = t.discover().into_iter().filter(|f| f.port == port).collect();
+            found = t
+                .discover()
+                .into_iter()
+                .filter(|f| f.port == port)
+                .collect();
             if found.len() == 2 && found.iter().all(|f| f.hz.is_some()) {
                 break;
             }
         }
         assert_eq!(found.len(), 2, "{found:?}");
-        let o = found.iter().find(|f| f.protocol == Protocol::OpenTrackIO).unwrap();
-        assert_eq!((o.address.as_str(), o.source, o.name.as_deref()), ("127.0.0.1", 1, Some("Plateau A")));
+        let o = found
+            .iter()
+            .find(|f| f.protocol == Protocol::OpenTrackIO)
+            .unwrap();
+        assert_eq!(
+            (o.address.as_str(), o.source, o.name.as_deref()),
+            ("127.0.0.1", 1, Some("Plateau A"))
+        );
         assert!(o.live);
-        let f = found.iter().find(|f| f.protocol == Protocol::FreeD).unwrap();
+        let f = found
+            .iter()
+            .find(|f| f.protocol == Protocol::FreeD)
+            .unwrap();
         assert_eq!((f.source, f.name.as_deref()), (2, None));
         assert_eq!(f.id, format!("freed:127.0.0.1:{port}:2"));
         t.apply(&[], None);
@@ -1643,9 +1718,13 @@ mod tests {
         assert_eq!(name_of(&v).as_deref(), Some("Sony ILME-FR7"));
         let v = serde_json::json!({"static": {"camera": {"label": " A ", "make": "Sony"}}});
         assert_eq!(name_of(&v).as_deref(), Some("A"));
-        let v = serde_json::json!({"static": {"tracker": {"make": "Mo-Sys", "model": "StarTracker"}}});
+        let v =
+            serde_json::json!({"static": {"tracker": {"make": "Mo-Sys", "model": "StarTracker"}}});
         assert_eq!(name_of(&v).as_deref(), Some("Mo-Sys StarTracker"));
-        assert_eq!(name_of(&serde_json::json!({"static": {"camera": {"make": ""}}})), None);
+        assert_eq!(
+            name_of(&serde_json::json!({"static": {"camera": {"make": ""}}})),
+            None
+        );
         assert_eq!(name_of(&serde_json::json!({"sourceNumber": 1})), None);
     }
 
@@ -1687,7 +1766,10 @@ mod tests {
         let mut kept = lock(&cam.samples);
         kept.clear();
         for (i, p) in pans.iter().enumerate() {
-            kept.push_back((now - Duration::from_millis(20 * (pans.len() - 1 - i) as u64), pan(*p)));
+            kept.push_back((
+                now - Duration::from_millis(20 * (pans.len() - 1 - i) as u64),
+                pan(*p),
+            ));
         }
     }
 
@@ -1729,7 +1811,11 @@ mod tests {
         c.delay = 0;
         t.apply(std::slice::from_ref(&c), None);
         give(&t, "fr7", &[10.0, 12.0]);
-        let shown = |t: &Tracking| t.for_project(&p, SystemTime::now(), frame).get("fr7").map(|s| s.pan);
+        let shown = |t: &Tracking| {
+            t.for_project(&p, SystemTime::now(), frame)
+                .get("fr7")
+                .map(|s| s.pan)
+        };
         let seen = shown(&t).unwrap();
         // Where it is now (on from its last sample for the time the test took).
         assert!((seen - 12.0).abs() < 0.5, "{seen}");

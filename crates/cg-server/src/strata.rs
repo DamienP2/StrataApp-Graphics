@@ -145,7 +145,9 @@ async fn storage_room(State(s): State<Shared>, CurrentUser(_): CurrentUser) -> J
     let used = tokio::task::spawn_blocking(move || crate::space::usage(&dir).total())
         .await
         .unwrap_or(0);
-    Json(json!({ "limit": limit, "used": used, "maxFile": crate::space::max_file(&s.config.load()) }))
+    Json(
+        json!({ "limit": limit, "used": used, "maxFile": crate::space::max_file(&s.config.load()) }),
+    )
 }
 
 /// Rights or groups changed in the Core: open pages reconnect with what
@@ -240,13 +242,20 @@ async fn set_input(
     // Its picture wired, its live input runs (and the one left, if no longer used, stops).
     crate::access::apply_known(&mut cfg);
     commit(&s, &before, cfg).await?;
-    tracing::info!("camera {id}: picture {key:?} (set in the Core by {})", me.username);
+    tracing::info!(
+        "camera {id}: picture {key:?} (set in the Core by {})",
+        me.username
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Saves the settings changed outside the pages and applies them (in place,
 /// or by a restart), as the pages' own saves do.
-async fn commit(s: &Shared, before: &ServerConfig, mut cfg: ServerConfig) -> ApiResult<ServerConfig> {
+async fn commit(
+    s: &Shared,
+    before: &ServerConfig,
+    mut cfg: ServerConfig,
+) -> ApiResult<ServerConfig> {
     cfg.normalize();
     cfg.validate()
         .map_err(|e| bad(json!({ "error": e }).to_string()))?;
@@ -289,7 +298,11 @@ fn doc(
         .map(|(id, name)| json!({ "value": id, "label": name, "group": "Graphics", "kind": "graphics" }))
         .collect();
     let mut targets = vec![json!({ "value": "", "label": w(fr, "Automatic", "Automatique") })];
-    targets.extend(projects.iter().map(|(id, name)| json!({ "value": id, "label": name })));
+    targets.extend(
+        projects
+            .iter()
+            .map(|(id, name)| json!({ "value": id, "label": name })),
+    );
     let mut d = json!({ "sections": [
         {
             "id": "sorties",

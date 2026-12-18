@@ -62,7 +62,10 @@ impl Layout {
             bar_h: px(32.0),
             bar_w: px(24.0),
             track: (0, w),
-            step: [(STEP * k).round().max(1.0), ((FRACTION - 0.5) * k).round().max(1.0) + 0.5],
+            step: [
+                (STEP * k).round().max(1.0),
+                ((FRACTION - 0.5) * k).round().max(1.0) + 0.5,
+            ],
             bit_y: px(96.0),
             bit,
             bits_x: w.saturating_sub((BITS * (bit + px(4.0))) + px(16.0)),
@@ -140,7 +143,13 @@ pub fn over(frame: &Frame, n: u64) -> Frame {
         for (r, bits) in shape.iter().enumerate() {
             for col in 0..3u32 {
                 if bits & (4 >> col) != 0 {
-                    rect((left + col * l.dot) as f32, dy + r as u32 * l.dot, l.dot as f32, l.dot, [255, 255, 255]);
+                    rect(
+                        (left + col * l.dot) as f32,
+                        dy + r as u32 * l.dot,
+                        l.dot as f32,
+                        l.dot,
+                        [255, 255, 255],
+                    );
                 }
             }
         }
@@ -191,7 +200,10 @@ mod tests {
             let blank = Frame::blank(w, h);
             let l = Layout::of(w, h);
             let step = l.step[0] as u32;
-            assert_eq!(l.step[0], step as f32, "a whole number of pixels at {h} lines");
+            assert_eq!(
+                l.step[0], step as f32,
+                "a whole number of pixels at {h} lines"
+            );
             assert_eq!(l.step[1].fract(), 0.5);
             let frames: Vec<Frame> = (1000..1012).map(|n| over(&blank, n)).collect();
             for (i, f) in frames.iter().enumerate() {
@@ -199,11 +211,20 @@ mod tests {
             }
             let at: Vec<u32> = frames.iter().map(|f| bar_left(f, &l).unwrap()).collect();
             assert!(at.windows(2).all(|p| p[1] == p[0] + step), "{at:?}");
-            assert_eq!(step, [8, 5, 16][[1080, 720, 2160].iter().position(|x| *x == h).unwrap()]);
+            assert_eq!(
+                step,
+                [8, 5, 16][[1080, 720, 2160].iter().position(|x| *x == h).unwrap()]
+            );
             // The band is opaque (it is keyed whole); the rest is the frame.
             let f = &frames[0];
-            assert!(f.data[..(l.band_h * w * 4) as usize].as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-            assert!(f.data[(l.band_h * w * 4) as usize..].iter().all(|b| *b == 0));
+            assert!(f.data[..(l.band_h * w * 4) as usize]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[3] == 255));
+            assert!(f.data[(l.band_h * w * 4) as usize..]
+                .iter()
+                .all(|b| *b == 0));
         }
     }
 
@@ -221,7 +242,10 @@ mod tests {
         // The other one moves by half pixels.
         assert_eq!(l.bar_x(1, 1), 2.5);
         assert_eq!(l.bar_x(1, 2), 5.0);
-        let (a, b) = (over(&Frame::blank(1920, 1080), 1), over(&Frame::blank(1920, 1080), 2));
+        let (a, b) = (
+            over(&Frame::blank(1920, 1080), 1),
+            over(&Frame::blank(1920, 1080), 2),
+        );
         let edge = |f: &Frame, x: u32| f.data[(((l.bar_y[1] + 2) * 1920 + x) * 4) as usize];
         // At 2.5: its first pixel half covered; at 5.0: whole.
         assert!((120..=135).contains(&edge(&a, 2)) && edge(&a, 3) == 255);

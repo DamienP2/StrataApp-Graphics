@@ -177,7 +177,11 @@ pub fn vars(status: &Value) -> Vec<Var> {
         let on_air: Vec<String> = zones
             .iter()
             .filter(|z| z["onAir"].as_bool() == Some(true))
-            .filter_map(|z| z["item"]["name"].as_str().or(z["template"]["name"].as_str()))
+            .filter_map(|z| {
+                z["item"]["name"]
+                    .as_str()
+                    .or(z["template"]["name"].as_str())
+            })
             .map(str::to_string)
             .collect();
         let mut put = |decl: &'static str, suffix: &str, value: String| {
@@ -192,11 +196,20 @@ pub fn vars(status: &Value) -> Vec<Var> {
         put("{channel}_project", "project", text(&c["project"]["name"]));
         put("{channel}_next", "next", text(&c["next"]["name"]));
         put("{channel}_onair", "onair", on_air.join(", "));
-        put("{channel}_live", "live", if on_air.is_empty() { "0" } else { "1" }.into());
+        put(
+            "{channel}_live",
+            "live",
+            if on_air.is_empty() { "0" } else { "1" }.into(),
+        );
         put(
             "{channel}_ok",
             "ok",
-            if c["health"]["ok"].as_bool() == Some(false) { "0" } else { "1" }.into(),
+            if c["health"]["ok"].as_bool() == Some(false) {
+                "0"
+            } else {
+                "1"
+            }
+            .into(),
         );
         for z in zones {
             let zid = word(z["id"].as_str().unwrap_or_default());
@@ -205,11 +218,18 @@ pub fn vars(status: &Value) -> Vec<Var> {
                 .or(z["template"]["name"].as_str())
                 .filter(|_| z["onAir"].as_bool() == Some(true))
                 .unwrap_or_default();
-            put("{channel}_{zone}_onair", &format!("{zid}/onair"), item.into());
+            put(
+                "{channel}_{zone}_onair",
+                &format!("{zid}/onair"),
+                item.into(),
+            );
             put(
                 "{channel}_{zone}_countdown",
                 &format!("{zid}/countdown"),
-                z["countdown"]["seconds"].as_u64().map(|n| n.to_string()).unwrap_or_default(),
+                z["countdown"]["seconds"]
+                    .as_u64()
+                    .map(|n| n.to_string())
+                    .unwrap_or_default(),
             );
         }
     }
@@ -228,8 +248,12 @@ pub async fn state(s: &Shared) -> Value {
     } else {
         known
     };
-    let mut channels: Vec<(String, String)> =
-        s.channel_infos().await.into_iter().map(|c| (c.id, c.name)).collect();
+    let mut channels: Vec<(String, String)> = s
+        .channel_infos()
+        .await
+        .into_iter()
+        .map(|c| (c.id, c.name))
+        .collect();
     channels.sort_by(|a, b| a.1.cmp(&b.1));
     json!({
         "clients": super::clients(),
@@ -356,7 +380,11 @@ pub fn client_ip(headers: &axum::http::HeaderMap) -> Option<IpAddr> {
         .filter_map(|v| v.trim().parse::<IpAddr>().ok())
         .map(|ip| ip.to_canonical())
         .collect();
-    list.iter().rev().find(|ip| !ip.is_loopback()).or(list.last()).copied()
+    list.iter()
+        .rev()
+        .find(|ip| !ip.is_loopback())
+        .or(list.last())
+        .copied()
 }
 
 #[cfg(test)]
@@ -372,7 +400,10 @@ mod tests {
         let c = parse(&rt).unwrap();
         let own = ControlConfig::default();
         let osc = pick(Some(&c), &own, "osc").unwrap();
-        assert_eq!((osc.port, osc.allow.as_slice()), (8000, &["10.0.0.0/24".to_string()][..]));
+        assert_eq!(
+            (osc.port, osc.allow.as_slice()),
+            (8000, &["10.0.0.0/24".to_string()][..])
+        );
         assert!(pick(Some(&c), &own, "tcp").is_none());
         assert!(same_key(&c.key, "sk_abc") && !same_key(&c.key, "sk_abd") && !same_key(&c.key, ""));
         assert!(!same_key("", ""));
@@ -384,7 +415,10 @@ mod tests {
         assert!(pick(Some(&off), &own, "osc").is_none() && target_of(&off).is_none());
         // An older Core: Graphics' own settings.
         assert!(parse(&json!({ "app": "graphics" })).is_none());
-        let own = ControlConfig { tcp_enabled: true, ..ControlConfig::default() };
+        let own = ControlConfig {
+            tcp_enabled: true,
+            ..ControlConfig::default()
+        };
         assert_eq!(pick(None, &own, "tcp").unwrap().port, 9001);
         assert!(pick(None, &own, "osc").is_none());
     }
@@ -406,7 +440,14 @@ mod tests {
         assert_eq!(get("main_lower_countdown").as_deref(), Some("4"));
         assert_eq!(get("main_bug_onair").as_deref(), Some(""));
         let o = v.iter().find(|x| x.id == "main_lower_onair").unwrap();
-        assert_eq!((o.osc.as_str(), o.decl, o.scope.as_str()), ("/strata/state/main/lower/onair", "{channel}_{zone}_onair", "Principal"));
+        assert_eq!(
+            (o.osc.as_str(), o.decl, o.scope.as_str()),
+            (
+                "/strata/state/main/lower/onair",
+                "{channel}_{zone}_onair",
+                "Principal"
+            )
+        );
         let mut h = axum::http::HeaderMap::new();
         h.insert("x-forwarded-for", "10.0.0.5, 127.0.0.1".parse().unwrap());
         assert_eq!(client_ip(&h), Some("10.0.0.5".parse().unwrap()));

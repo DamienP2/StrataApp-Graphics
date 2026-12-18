@@ -372,7 +372,11 @@ impl Ring {
     }
 
     fn get(&self, first: u64) -> Option<Arc<Pixmap>> {
-        self.frames.iter().rev().find(|f| f.0 == first).map(|f| f.1.clone())
+        self.frames
+            .iter()
+            .rev()
+            .find(|f| f.0 == first)
+            .map(|f| f.1.clone())
     }
 
     /// The picture starting at grain `first`, as a reader of the flow sees it.
@@ -437,7 +441,8 @@ fn widget_back(buffer: u32) -> u64 {
 }
 
 fn utc_ns(t: std::time::SystemTime) -> i128 {
-    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128)
+    t.duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as i128)
 }
 
 /// One running input.
@@ -665,7 +670,12 @@ impl cg_render::LiveInputs for Inputs {
     /// ([`widget_back`]), by its grain in MXL — the next one at each frame
     /// of the channel, whenever and by whichever thread the frame is drawn.
     fn picture_at(&self, id: &str, at_ms: f64) -> Option<Arc<Pixmap>> {
-        let live = self.live.read().unwrap_or_else(|p| p.into_inner()).get(id)?.clone();
+        let live = self
+            .live
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(id)?
+            .clone();
         let r = live.ring.lock().unwrap_or_else(|p| p.into_inner());
         r.at((at_ms * 1e6) as i128, widget_back(live.config.buffer))
     }
@@ -686,7 +696,12 @@ impl Inputs {
         at: std::time::SystemTime,
         held: Duration,
     ) -> Option<Arc<Pixmap>> {
-        let live = self.live.read().unwrap_or_else(|p| p.into_inner()).get(id)?.clone();
+        let live = self
+            .live
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(id)?
+            .clone();
         let mut r = live.ring.lock().unwrap_or_else(|p| p.into_inner());
         // Kept as far back as it is held.
         let period = r.rate.1.max(1) as f64 * r.step.max(1) as f64 / r.rate.0.max(1) as f64;
@@ -758,7 +773,12 @@ pub async fn list(
     if me.is_some() {
         let lib = s.library.read().await;
         for p in lib.list() {
-            let cams: std::collections::BTreeSet<&str> = p.templates.iter().chain(p.drafts.iter()).filter_map(|t| t.track.camera()).collect();
+            let cams: std::collections::BTreeSet<&str> = p
+                .templates
+                .iter()
+                .chain(p.drafts.iter())
+                .filter_map(|t| t.track.camera())
+                .collect();
             for c in cams {
                 used.entry(c.to_string()).or_default().push(p.name.clone());
             }
@@ -781,7 +801,11 @@ pub async fn list(
             .map(|c| InputInfo {
                 name: c.name.clone(),
                 kind: c.kind,
-                image: if c.kind == InputKind::Tracking { c.image.clone() } else { String::new() },
+                image: if c.kind == InputKind::Tracking {
+                    c.image.clone()
+                } else {
+                    String::new()
+                },
                 status: InputStatus {
                     used_by: used.get(&c.id).cloned().unwrap_or_default(),
                     cut: (c.kind == InputKind::Tracking).then_some(c.cut.method),
@@ -855,10 +879,12 @@ pub async fn snapshot(
         return none(Some(n));
     }
     let width = q.w.unwrap_or(480).clamp(64, 1920);
-    let jpeg = tokio::task::spawn_blocking(move || crate::rt::lowered(15, || cg_render::jpeg(&pic, width, 75)))
-        .await
-        .ok()
-        .flatten();
+    let jpeg = tokio::task::spawn_blocking(move || {
+        crate::rt::lowered(15, || cg_render::jpeg(&pic, width, 75))
+    })
+    .await
+    .ok()
+    .flatten();
     let Some(jpeg) = jpeg else {
         return none(None);
     };
@@ -907,12 +933,12 @@ pub async fn mjpeg(
                     // The newest picture: a preview is not delayed by the smoothing.
                     let pic = hub.latest(&id).map(|(_, p)| p);
                     let jpeg = match pic {
-                        Some(p) => {
-                            tokio::task::spawn_blocking(move || crate::rt::lowered(15, || cg_render::jpeg(&p, width, 78)))
-                                .await
-                                .ok()
-                                .flatten()
-                        }
+                        Some(p) => tokio::task::spawn_blocking(move || {
+                            crate::rt::lowered(15, || cg_render::jpeg(&p, width, 78))
+                        })
+                        .await
+                        .ok()
+                        .flatten(),
                         None => None,
                     };
                     let Some(jpeg) = jpeg else {
@@ -1012,15 +1038,17 @@ fn run_core(l: &Live) {
             continue;
         };
         let video = reader.video;
-        let period = Duration::from_secs_f64(
-            video.rate.1.max(1) as f64 / video.rate.0.max(1) as f64,
-        );
+        let period =
+            Duration::from_secs_f64(video.rate.1.max(1) as f64 / video.rate.0.max(1) as f64);
         let wait = (period / 4).max(Duration::from_millis(2));
         // Each picture once, in turn, by the grain it starts at (its two
         // fields together, interlaced): never "the newest" at whatever
         // moment this thread wakes.
         let step = 1 + u64::from(video.interlaced);
-        let Some(first) = reader.head().and_then(|head| next_to_read(next, head, step)) else {
+        let Some(first) = reader
+            .head()
+            .and_then(|head| next_to_read(next, head, step))
+        else {
             std::thread::sleep(wait);
             continue;
         };
@@ -1219,7 +1247,9 @@ mod tests {
         hub.live.write().unwrap().insert("in-1".into(), l.clone());
         let at = |g: u64| std::time::UNIX_EPOCH + Duration::from_nanos(utc_of(g) as u64);
         let mut sync = strata_mxl::FrameSync::new();
-        assert!(hub.synced("in-1", &mut sync, at(1000), Duration::ZERO).is_none());
+        assert!(hub
+            .synced("in-1", &mut sync, at(1000), Duration::ZERO)
+            .is_none());
         // The source writes grain g a little after its instant; the
         // channel asks at each of its frames.
         let mut got = Vec::new();
@@ -1228,7 +1258,10 @@ mod tests {
             if g != 1012 {
                 l.put(pic(g as u32), g, (50, 1), 1, DRIFT);
             }
-            got.push(hub.synced("in-1", &mut sync, at(g), Duration::ZERO).map(|p| u64::from(p.width())));
+            got.push(
+                hub.synced("in-1", &mut sync, at(g), Duration::ZERO)
+                    .map(|p| u64::from(p.width())),
+            );
         }
         let shown: Vec<u64> = got.iter().flatten().copied().collect();
         // In turn, never back; three behind once running.
@@ -1244,7 +1277,10 @@ mod tests {
         let mut got = Vec::new();
         for g in 1030..1050u64 {
             l.put(pic(g as u32), g, (50, 1), 1, DRIFT);
-            got.push(hub.synced("in-1", &mut sync, at(g), held).map(|p| u64::from(p.width())));
+            got.push(
+                hub.synced("in-1", &mut sync, at(g), held)
+                    .map(|p| u64::from(p.width())),
+            );
         }
         assert_eq!(got[15], Some(1045 - 3 - 4));
         assert_eq!(l.ring.lock().unwrap().back, 4);
@@ -1268,11 +1304,22 @@ mod tests {
                 // Whole once its bottom field is written.
                 l.put(pic(g as u32 - 1), g - 1, (50, 1), 2, DRIFT);
             }
-            got.push(hub.synced("in-1", &mut sync, at(g), Duration::ZERO).map(|p| u64::from(p.width())));
+            got.push(
+                hub.synced("in-1", &mut sync, at(g), Duration::ZERO)
+                    .map(|p| u64::from(p.width())),
+            );
         }
         // From a frame boundary on: pairs of the same picture, in turn.
-        let pairs: Vec<(u64, u64)> = got[20..].chunks(2).map(|c| (c[0].unwrap(), c[1].unwrap())).collect();
-        assert!(pairs.iter().all(|(top, bottom)| top == bottom && top % 2 == 0), "{pairs:?}");
+        let pairs: Vec<(u64, u64)> = got[20..]
+            .chunks(2)
+            .map(|c| (c[0].unwrap(), c[1].unwrap()))
+            .collect();
+        assert!(
+            pairs
+                .iter()
+                .all(|(top, bottom)| top == bottom && top % 2 == 0),
+            "{pairs:?}"
+        );
         assert!(pairs.windows(2).all(|w| w[1].0 == w[0].0 + 2), "{pairs:?}");
         // A source of another flow rate, or made again: its old pictures are forgotten.
         l.put(pic(7), 500, (50, 1), 2, DRIFT);

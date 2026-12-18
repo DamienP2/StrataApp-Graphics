@@ -13,8 +13,10 @@ mod config;
 mod core;
 mod datarules;
 mod datasources;
+mod dests;
 mod engine;
 mod examples;
+mod freed;
 mod guard;
 mod iconlib;
 mod import;
@@ -26,7 +28,6 @@ mod logicflows;
 mod media;
 mod mos;
 mod paths;
-mod freed;
 mod people;
 mod people_ai;
 mod people_matte;
@@ -36,8 +37,8 @@ mod people_net;
 mod people_plate;
 mod perf;
 mod prefs;
-mod ptz;
 mod premiere;
+mod ptz;
 mod reconfig;
 mod render;
 mod rt;
@@ -48,10 +49,9 @@ mod sonycgi;
 mod sound;
 mod space;
 mod state;
-mod dests;
+mod stations;
 mod strata;
 mod sweep;
-mod stations;
 mod thumbs;
 mod timecode;
 mod tpllib;
@@ -84,7 +84,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Strata Graphics, a plugin of Strata Core: the Core starts it and gives it
 /// its port, its data folder and the address of the Core (`STRATA_*`).
 #[derive(Parser, Debug, Clone)]
-#[command(name = "strata-graphics", version, about = "Strata Graphics — character generator plugin of Strata Core")]
+#[command(
+    name = "strata-graphics",
+    version,
+    about = "Strata Graphics — character generator plugin of Strata Core"
+)]
 pub struct RunArgs {
     /// Address to listen on [default: STRATA_APP_BIND:STRATA_APP_PORT, else 127.0.0.1:8103].
     #[arg(long)]
@@ -267,9 +271,7 @@ pub async fn serve(
             schedule: schedule::Schedule::load(&data_dir),
         });
         shared.inputs.apply(&shared.config.load().inputs);
-        shared
-            .tracking
-            .apply(&shared.config.load().inputs, None);
+        shared.tracking.apply(&shared.config.load().inputs, None);
         shared.people.apply(
             &shared.config.load().inputs,
             &shared.inputs,

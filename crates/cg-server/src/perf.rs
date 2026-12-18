@@ -45,7 +45,10 @@ pub const RENDER_MS: [u64; 7] = [1, 2, 5, 10, 20, 40, 80];
 /// Where a render time falls among [`RENDER_MS`].
 fn bucket(took: Duration) -> usize {
     let us = took.as_micros() as u64;
-    RENDER_MS.iter().position(|ms| us <= ms * 1000).unwrap_or(RENDER_MS.len())
+    RENDER_MS
+        .iter()
+        .position(|ms| us <= ms * 1000)
+        .unwrap_or(RENDER_MS.len())
 }
 
 /// One picture of a channel (main or rendition) rendered for its outputs.
@@ -334,8 +337,14 @@ impl Perf {
                 .filter_map(|o| o.late.percentiles())
                 .max_by_key(|p| p.1);
             let known = |v: i64| (v != i64::MIN).then_some(v);
-            c.write_offset = outs.iter().filter_map(|o| known(o.offset.load(Ordering::Relaxed))).max();
-            c.write_offset_max = outs.iter().filter_map(|o| known(o.offset_max.load(Ordering::Relaxed))).max();
+            c.write_offset = outs
+                .iter()
+                .filter_map(|o| known(o.offset.load(Ordering::Relaxed)))
+                .max();
+            c.write_offset_max = outs
+                .iter()
+                .filter_map(|o| known(o.offset_max.load(Ordering::Relaxed)))
+                .max();
         }
         if let Some(k) = lock(&self.clocks).get(channel) {
             c.late_max_us = k.late_max_us.load(Ordering::Relaxed);

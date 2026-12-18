@@ -103,7 +103,8 @@ pub fn usage(dir: &Path) -> Usage {
     }
     let mut u = Usage::default();
     walk(dir, &mut u);
-    *MEASURE.lock().unwrap_or_else(|e| e.into_inner()) = Some((dir.to_path_buf(), Instant::now(), u));
+    *MEASURE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((dir.to_path_buf(), Instant::now(), u));
     u
 }
 
@@ -119,7 +120,11 @@ fn size_text(n: u64, fr: bool) -> String {
     } else {
         (n as f64 / (1024.0 * 1024.0), if fr { "Mo" } else { "MB" })
     };
-    let s = if v < 10.0 { format!("{v:.1}") } else { format!("{v:.0}") };
+    let s = if v < 10.0 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.0}")
+    };
     let s = if fr { s.replace('.', ",") } else { s };
     format!("{s} {unit}")
 }
@@ -127,7 +132,14 @@ fn size_text(n: u64, fr: bool) -> String {
 /// Whether `incoming` more bytes fit in the space (`used` already there),
 /// and a file of `file` bytes under the largest allowed (`max_file`, bytes;
 /// 0: any): the message to show, else.
-pub fn room_for(file: u64, incoming: u64, used: u64, limit: u64, max_file: u64, fr: bool) -> Result<(), (StatusCode, String)> {
+pub fn room_for(
+    file: u64,
+    incoming: u64,
+    used: u64,
+    limit: u64,
+    max_file: u64,
+    fr: bool,
+) -> Result<(), (StatusCode, String)> {
     if max_file > 0 && file > max_file {
         let max = size_text(max_file, fr);
         return Err((
@@ -135,7 +147,9 @@ pub fn room_for(file: u64, incoming: u64, used: u64, limit: u64, max_file: u64, 
             if fr {
                 format!("Fichier trop gros\u{a0}: {max} au plus (réglage de l’espace Médias dans Strata Core).")
             } else {
-                format!("File too large: {max} at most (setting of the Media space in Strata Core).")
+                format!(
+                    "File too large: {max} at most (setting of the Media space in Strata Core)."
+                )
             },
         ));
     }
@@ -164,14 +178,28 @@ pub async fn used(s: &crate::state::Shared) -> u64 {
         return 0;
     }
     let dir = s.assets_dir();
-    tokio::task::spawn_blocking(move || usage(&dir).total()).await.unwrap_or(0)
+    tokio::task::spawn_blocking(move || usage(&dir).total())
+        .await
+        .unwrap_or(0)
 }
 
 /// Checks a file of `file` bytes, and `incoming` bytes in all, against the
 /// space of `s`.
-pub async fn check(s: &crate::state::Shared, file: u64, incoming: u64, fr: bool) -> Result<(), (StatusCode, String)> {
+pub async fn check(
+    s: &crate::state::Shared,
+    file: u64,
+    incoming: u64,
+    fr: bool,
+) -> Result<(), (StatusCode, String)> {
     let used = used(s).await;
-    room_for(file, incoming, used, limit(), max_file(&s.config.load()), fr)
+    room_for(
+        file,
+        incoming,
+        used,
+        limit(),
+        max_file(&s.config.load()),
+        fr,
+    )
 }
 
 /// The person reads French (the Core's language by default).
@@ -181,7 +209,12 @@ pub fn french(me: &crate::auth::User) -> bool {
 
 /// The size of a request's body, when it says it.
 pub fn length(h: &HeaderMap) -> Option<u64> {
-    h.get(axum::http::header::CONTENT_LENGTH)?.to_str().ok()?.trim().parse().ok()
+    h.get(axum::http::header::CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// The detail of the space for the Core (`usage` of the space): bytes by
@@ -286,10 +319,21 @@ fn move_one(src: &Path, dst: &Path, is_dir: bool) -> std::io::Result<()> {
     if std::fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    let tmp = dst.with_file_name(format!(".{}.moving", dst.file_name().unwrap_or_default().to_string_lossy()));
-    let copied = if is_dir { copy_dir(src, &tmp) } else { std::fs::copy(src, &tmp).map(|_| ()) };
+    let tmp = dst.with_file_name(format!(
+        ".{}.moving",
+        dst.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let copied = if is_dir {
+        copy_dir(src, &tmp)
+    } else {
+        std::fs::copy(src, &tmp).map(|_| ())
+    };
     if let Err(e) = copied.and_then(|_| std::fs::rename(&tmp, dst)) {
-        let _ = if is_dir { std::fs::remove_dir_all(&tmp) } else { std::fs::remove_file(&tmp) };
+        let _ = if is_dir {
+            std::fs::remove_dir_all(&tmp)
+        } else {
+            std::fs::remove_file(&tmp)
+        };
         return Err(e);
     }
     if is_dir {
@@ -350,13 +394,19 @@ mod tests {
         std::fs::write(to.join("same.png"), b"new").unwrap();
         migrate(&data, &to);
         assert_eq!(std::fs::read(to.join("logo.png")).unwrap(), b"old logo");
-        assert_eq!(std::fs::read(to.join("projects/p1/a.mp4")).unwrap(), b"video");
+        assert_eq!(
+            std::fs::read(to.join("projects/p1/a.mp4")).unwrap(),
+            b"video"
+        );
         assert_eq!(std::fs::read(to.join("fonts/f.ttf")).unwrap(), b"font");
         // Never replaced: the old one stays in the old place.
         assert_eq!(std::fs::read(to.join("same.png")).unwrap(), b"new");
         assert_eq!(std::fs::read(old.join("same.png")).unwrap(), b"old");
         assert!(!old.join("logo.png").exists() && !old.join("projects").exists());
-        assert_eq!(std::fs::read_to_string(note(&data)).unwrap(), to.display().to_string());
+        assert_eq!(
+            std::fs::read_to_string(note(&data)).unwrap(),
+            to.display().to_string()
+        );
         // The space moved to another folder: its media follow (the newest win).
         let next = data.join("next");
         migrate(&data, &next);
@@ -382,7 +432,13 @@ mod tests {
 
     #[test]
     fn parts_in_the_person_s_language() {
-        let u = Usage { images: 1, videos: 0, sounds: 0, fonts: 2, projects: 3 };
+        let u = Usage {
+            images: 1,
+            videos: 0,
+            sounds: 0,
+            fonts: 2,
+            projects: 3,
+        };
         assert_eq!(
             parts(&u, true)["parts"],
             json!([{"name": "Images", "bytes": 1}, {"name": "Polices", "bytes": 2}, {"name": "Projets", "bytes": 3}])

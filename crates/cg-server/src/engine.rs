@@ -54,10 +54,7 @@ fn key_of(o: &impl serde::Serialize) -> String {
 /// The flows of a picture in MXL (`graphics/<channel>/<picture>`): what
 /// the destinations of the Core are sent.
 pub fn flows_of(channel: &str, picture: &str) -> Flows {
-    Flows::of(&format!(
-        "{}/{channel}/{picture}",
-        crate::core::app_id()
-    ))
+    Flows::of(&format!("{}/{channel}/{picture}", crate::core::app_id()))
 }
 
 /// The id of a picture's MXL writer among its outputs.
@@ -110,16 +107,30 @@ fn open_outputs(
     match opened {
         Ok(sink) => {
             for o in &outputs.core {
-                status.set(&cfg.id, &o.id, o.enabled, if o.enabled { "Running" } else { "Off" });
+                status.set(
+                    &cfg.id,
+                    &o.id,
+                    o.enabled,
+                    if o.enabled { "Running" } else { "Off" },
+                );
             }
             vec![Opened {
                 id: MXL.into(),
-                key: key_of(&(size, cfg.frame_rate, cfg.interlaced, field_filter(cfg, picture))),
+                key: key_of(&(
+                    size,
+                    cfg.frame_rate,
+                    cfg.interlaced,
+                    field_filter(cfg, picture),
+                )),
                 sink: Box::new(sink),
             }]
         }
         Err(e) => {
-            tracing::error!(channel = cfg.name, picture, "cannot write the picture in MXL: {e}");
+            tracing::error!(
+                channel = cfg.name,
+                picture,
+                "cannot write the picture in MXL: {e}"
+            );
             for o in &outputs.core {
                 status.set_detailed(&cfg.id, &o.id, false, short(&e), e.to_string());
             }
@@ -554,7 +565,13 @@ impl Picture {
 /// Sends, at tick `now` (the instant `at`), the frames of the line that are
 /// due and rendered by every picture, each into its grain; then, while
 /// nothing moves, gives back the slips. Whether nothing moves.
-fn dispatch(line: &mut Line, pictures: &mut [Picture], now: u64, at: SystemTime, period: Duration) -> bool {
+fn dispatch(
+    line: &mut Line,
+    pictures: &mut [Picture],
+    now: u64,
+    at: SystemTime,
+    period: Duration,
+) -> bool {
     loop {
         if line.waiting() == 0 || line.free_grain(now).is_none() {
             break;
@@ -700,7 +717,12 @@ impl Mixer {
                 }
             })
             .expect("spawn mixer thread");
-        Self { frames, held, watch, thread }
+        Self {
+            frames,
+            held,
+            watch,
+            thread,
+        }
     }
 
     /// Hands over a frame to go out; false when the keying is that far
@@ -775,7 +797,11 @@ fn render_loop(
         };
         stats.rendered(t.elapsed());
         // The test pattern over it, with the frame's number in the line.
-        let frame = if stats.test() { Arc::new(cg_render::pattern::over(&frame, tick)) } else { frame };
+        let frame = if stats.test() {
+            Arc::new(cg_render::pattern::over(&frame, tick))
+        } else {
+            frame
+        };
         let mut d = lock(&done);
         d.insert(tick, frame);
         // Never more than the line holds (nothing sends them while stopping).
@@ -815,7 +841,9 @@ fn build_picture(
         .map_or((cfg.width, cfg.height), |p| (p.1, p.2));
     let rendition = cfg.renditions.iter().find(|r| r.id == id);
     let bus = rendition.map_or(0, |r| r.bus);
-    let stats = state.perf.picture(&cfg.id, id, cfg.frame_rate.frame_duration());
+    let stats = state
+        .perf
+        .picture(&cfg.id, id, cfg.frame_rate.frame_duration());
     let outputs = opened
         .into_iter()
         .map(|o| {
@@ -838,7 +866,13 @@ fn build_picture(
     // whole pixels a frame follow it.
     let rate = (cfg.frame_rate.as_f64(), cfg.interlaced);
     let lead_ms = cfg.frame_rate.frame_duration().as_secs_f64() * 1000.0 * ahead as f64;
-    crate::warm::register(&cfg.id, id, sprites.clone(), OutputFormat { width, height }, rate);
+    crate::warm::register(
+        &cfg.id,
+        id,
+        sprites.clone(),
+        OutputFormat { width, height },
+        rate,
+    );
     let watches: Vec<Arc<crate::rt::Watch>> = (0..ahead).map(|_| Default::default()).collect();
     let renders = (0..ahead)
         .map(|k| {
@@ -864,7 +898,9 @@ fn build_picture(
                         r.set_live(live);
                         // Its render threads share what widgets remember.
                         r.set_scope(scope);
-                        render_loop(r, out, tz, slate, rx, done, stats, cache, idle, depth, watch)
+                        render_loop(
+                            r, out, tz, slate, rx, done, stats, cache, idle, depth, watch,
+                        )
                     }
                 })
                 .expect("spawn render thread")
@@ -877,7 +913,13 @@ fn build_picture(
             let name = format!("cg-mix-{}-{id}", cfg.id);
             (
                 Vec::new(),
-                Some(Mixer::start(name, source, state.inputs.clone(), outputs, stats.clone())),
+                Some(Mixer::start(
+                    name,
+                    source,
+                    state.inputs.clone(),
+                    outputs,
+                    stats.clone(),
+                )),
             )
         }
         _ => (outputs, None),
@@ -922,7 +964,12 @@ fn outputs_of(
 ) -> Vec<(String, String, bool)> {
     vec![(
         MXL.to_string(),
-        key_of(&(size, cfg.frame_rate, cfg.interlaced, field_filter(cfg, picture))),
+        key_of(&(
+            size,
+            cfg.frame_rate,
+            cfg.interlaced,
+            field_filter(cfg, picture),
+        )),
         o.core.iter().any(|x| x.enabled),
     )]
 }
@@ -991,7 +1038,13 @@ fn reconfigure(
                 let opened = if ids.is_empty() {
                     Vec::new()
                 } else {
-                    open_outputs(&cfg, &picture, &settings, (width, height), &state.output_status)
+                    open_outputs(
+                        &cfg,
+                        &picture,
+                        &settings,
+                        (width, height),
+                        &state.output_status,
+                    )
                 };
                 let _ = tx.send(Opening {
                     picture,
@@ -1204,16 +1257,24 @@ fn clock(
             let (project, snapshot) = rt.block_on(advance(state, ch, &mut saved_at, &mut behind));
             // Another project (or this one saved): its pictures decoded and
             // its graphics drawn ahead of their take, off this thread.
-            if let Some(p) = project.as_ref().filter(|p| !warmed.as_ref().is_some_and(|w| Arc::ptr_eq(w, p))) {
+            if let Some(p) = project
+                .as_ref()
+                .filter(|p| !warmed.as_ref().is_some_and(|w| Arc::ptr_eq(w, p)))
+            {
                 crate::warm::project(state, &ch.config.load().id, p);
                 warmed = Some(p.clone());
             }
             // Its picture under the graphics keyed here: delayed as at the
             // mixer (the operator's switches never change it).
-            let held = keyed_frames(&state.config.load().inputs, ch.config.load().background.as_deref(), project.as_deref());
+            let held = keyed_frames(
+                &state.config.load().inputs,
+                ch.config.load().background.as_deref(),
+                project.as_deref(),
+            );
             for p in &pictures {
                 if let Some(m) = &p.mixer {
-                    m.held.store((period * held).as_micros() as u64, Ordering::Relaxed);
+                    m.held
+                        .store((period * held).as_micros() as u64, Ordering::Relaxed);
                 }
             }
             // When it is shown: the instant of its grain.
@@ -1235,11 +1296,18 @@ fn clock(
             // A live input shown by a graphic on air is, like a camera,
             // not known further ahead: its picture is the one of the
             // frame's instant, `render_ahead` frames from now.
-            if let Some(p) = project.as_ref().filter(|p| !live.as_ref().is_some_and(|(of, _)| Arc::ptr_eq(of, p))) {
+            if let Some(p) = project
+                .as_ref()
+                .filter(|p| !live.as_ref().is_some_and(|(of, _)| Arc::ptr_eq(of, p)))
+            {
                 live = Some((p.clone(), live_templates(p)));
             }
             let shows_live = live.as_ref().is_some_and(|(_, ids)| {
-                !ids.is_empty() && snapshot.layers.values().any(|it| ids.contains(&it.template_id))
+                !ids.is_empty()
+                    && snapshot
+                        .layers
+                        .values()
+                        .any(|it| ids.contains(&it.template_id))
             });
             follows = !cameras.is_empty() || !people.is_empty() || shows_live;
             for p in &mut pictures {
@@ -1273,15 +1341,29 @@ fn live_templates(p: &Project) -> std::collections::BTreeSet<String> {
 
 /// Video frames camera `id` is delayed at the mixer, as set (`InputConfig::mixer`).
 fn mixer_frames(inputs: &[crate::inputs::InputConfig], id: &str) -> u32 {
-    inputs.iter().find(|i| i.id == id).and_then(|i| i.mixer).unwrap_or(0)
+    inputs
+        .iter()
+        .find(|i| i.id == id)
+        .and_then(|i| i.mixer)
+        .unwrap_or(0)
 }
 
 /// Video frames the live source keyed under the graphics (`background`)
 /// is delayed: as at the mixer for the tracked camera whose picture it is,
 /// else as the project's camera.
-fn keyed_frames(inputs: &[crate::inputs::InputConfig], background: Option<&str>, project: Option<&cg_core::Project>) -> u32 {
-    let tracked = || inputs.iter().filter(|i| i.kind == crate::inputs::InputKind::Tracking);
-    if let Some(c) = background.and_then(|b| tracked().find(|i| !i.image.is_empty() && i.image == b)) {
+fn keyed_frames(
+    inputs: &[crate::inputs::InputConfig],
+    background: Option<&str>,
+    project: Option<&cg_core::Project>,
+) -> u32 {
+    let tracked = || {
+        inputs
+            .iter()
+            .filter(|i| i.kind == crate::inputs::InputKind::Tracking)
+    };
+    if let Some(c) =
+        background.and_then(|b| tracked().find(|i| !i.image.is_empty() && i.image == b))
+    {
         return c.mixer.unwrap_or(0);
     }
     project
@@ -1646,7 +1728,10 @@ mod tests {
     /// The delay of a camera at the mixer, as set; none without one.
     #[test]
     fn the_keyed_picture_is_delayed_as_at_the_mixer() {
-        let inputs: Vec<crate::inputs::InputConfig> = vec![serde_json::from_value(serde_json::json!({"id": "fr7", "name": "FR7", "kind": "tracking", "mixer": 5})).unwrap()];
+        let inputs: Vec<crate::inputs::InputConfig> = vec![serde_json::from_value(
+            serde_json::json!({"id": "fr7", "name": "FR7", "kind": "tracking", "mixer": 5}),
+        )
+        .unwrap()];
         assert_eq!(mixer_frames(&inputs, "fr7"), 5);
         assert_eq!(mixer_frames(&inputs, "am7"), 0);
     }
@@ -1778,11 +1863,18 @@ mod tests {
     fn the_line_keeps_its_depth() {
         let (out, steps, line) = run_line(50, 2, 5, |_| false, |_, asked| asked + 1);
         // One frame a grain, in turn, from the first tick a frame was ready.
-        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1), "{out:?}");
+        assert!(
+            out.windows(2)
+                .all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1),
+            "{out:?}"
+        );
         assert_eq!(line.waiting(), 5);
         assert_eq!(line.debt, 0);
         // One step of the state a tick once the line is full.
-        assert!(steps.windows(2).skip(1).all(|w| w[1] == w[0] + 1), "{steps:?}");
+        assert!(
+            steps.windows(2).skip(1).all(|w| w[1] == w[0] + 1),
+            "{steps:?}"
+        );
         // Asked for at tick n, out at n + 5 (frame 20 was asked at tick 17:
         // the first five at tick 1, then one a tick).
         assert!(out.contains(&(20, 22)), "{out:?}");
@@ -1793,12 +1885,32 @@ mod tests {
     #[test]
     fn a_long_frame_empties_the_line_without_a_miss() {
         // Frame 30 takes 5 ticks (100 ms at 50 frames a second), the others one.
-        let (out, _, line) = run_line(80, 2, 5, |_| false, |seq, asked| asked + if seq == 30 { 5 } else { 1 });
-        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1), "{out:?}");
+        let (out, _, line) = run_line(
+            80,
+            2,
+            5,
+            |_| false,
+            |seq, asked| asked + if seq == 30 { 5 } else { 1 },
+        );
+        assert!(
+            out.windows(2)
+                .all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1),
+            "{out:?}"
+        );
         assert_eq!(line.debt, 0);
         // Seven ticks: its own grain still, written late (`LATE`).
-        let (out, _, line) = run_line(80, 2, 5, |_| false, |seq, asked| asked + if seq == 30 { 7 } else { 1 });
-        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1), "{out:?}");
+        let (out, _, line) = run_line(
+            80,
+            2,
+            5,
+            |_| false,
+            |seq, asked| asked + if seq == 30 { 7 } else { 1 },
+        );
+        assert!(
+            out.windows(2)
+                .all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1),
+            "{out:?}"
+        );
         assert_eq!(line.debt, 0);
     }
 
@@ -1807,11 +1919,21 @@ mod tests {
     /// moves never steps twice at once — and the line fills up again.
     #[test]
     fn a_late_frame_slips_and_none_is_passed() {
-        let (out, steps, line) = run_line(100, 2, 5, |_| false, |seq, asked| asked + if seq == 30 { 10 } else { 1 });
+        let (out, steps, line) = run_line(
+            100,
+            2,
+            5,
+            |_| false,
+            |seq, asked| asked + if seq == 30 { 10 } else { 1 },
+        );
         // Every frame, in turn.
         assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1), "{out:?}");
         // One a grain, but for the three grains frame 30 left empty.
-        let gaps: Vec<(u64, u64)> = out.windows(2).filter(|w| w[1].1 != w[0].1 + 1).map(|w| (w[1].0, w[1].1 - w[0].1 - 1)).collect();
+        let gaps: Vec<(u64, u64)> = out
+            .windows(2)
+            .filter(|w| w[1].1 != w[0].1 + 1)
+            .map(|w| (w[1].0, w[1].1 - w[0].1 - 1))
+            .collect();
         assert_eq!(gaps, vec![(30, 3)]);
         assert_eq!(line.debt, 3);
         // The state waited for the picture (no step while the line was
@@ -1825,12 +1947,22 @@ mod tests {
     #[test]
     fn rendering_too_slow_plays_every_frame() {
         let free = std::cell::Cell::new(0u64);
-        let (out, _, _) = run_line(200, 2, 5, |_| false, |_, asked| {
-            let done = free.get().max(asked) + 2;
-            free.set(done);
-            done
-        });
-        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 > w[0].1), "{out:?}");
+        let (out, _, _) = run_line(
+            200,
+            2,
+            5,
+            |_| false,
+            |_, asked| {
+                let done = free.get().max(asked) + 2;
+                free.set(done);
+                done
+            },
+        );
+        assert!(
+            out.windows(2)
+                .all(|w| w[1].0 == w[0].0 + 1 && w[1].1 > w[0].1),
+            "{out:?}"
+        );
         assert!(out.len() >= 90, "{}", out.len());
     }
 
@@ -1843,7 +1975,11 @@ mod tests {
         // Frames 40 to 99 move.
         let moves = |k: u64| (40..100).contains(&k);
         let (out, steps, line) = run_line(200, 2, 5, |k| !moves(k), |_, asked| asked + 1);
-        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1), "{out:?}");
+        assert!(
+            out.windows(2)
+                .all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1),
+            "{out:?}"
+        );
         assert_eq!(line.waiting(), 2);
         // The state made as many steps as the clock ticks, the frames ahead aside.
         assert_eq!(*steps.last().unwrap(), 200 + 2 - 1);
@@ -1853,7 +1989,13 @@ mod tests {
         // for too (a take is not delayed), the line growing behind it.
         assert!(out.contains(&(40, 42)), "{out:?}");
         // With a slip (frame 60, twelve ticks): given back once still.
-        let (out, steps, line) = run_line(200, 2, 5, |k| !moves(k), |seq, asked| asked + if seq == 60 { 12 } else { 1 });
+        let (out, steps, line) = run_line(
+            200,
+            2,
+            5,
+            |k| !moves(k),
+            |seq, asked| asked + if seq == 60 { 12 } else { 1 },
+        );
         assert!(out.windows(2).all(|w| w[1].1 > w[0].1), "{out:?}");
         assert_eq!(line.debt, 0);
         assert_eq!(*steps.last().unwrap(), 200 + 2 - 1);
@@ -1933,7 +2075,13 @@ mod tests {
             let (seq, _) = line.ask(1);
             pics[0].request((seq, None, ChannelState::default(), 0.0));
         }
-        let ready: [(u64, &[u64]); 5] = [(2, &[1, 2]), (5, &[3]), (6, &[5, 6, 7, 8]), (11, &[4]), (12, &[])];
+        let ready: [(u64, &[u64]); 5] = [
+            (2, &[1, 2]),
+            (5, &[3]),
+            (6, &[5, 6, 7, 8]),
+            (11, &[4]),
+            (12, &[]),
+        ];
         for tick in 2..=16 {
             for (t, frames) in ready {
                 if t == tick {
@@ -1957,7 +2105,19 @@ mod tests {
         // 1 and 2 at their ticks; 3 in its grain (4), written at tick 5;
         // 4, ready at tick 11, in the oldest grain still writable (9: the
         // grains 5 to 8 kept the picture of 3), then 5 to 8 a grain each.
-        assert_eq!(grains, vec![(1, 2), (2, 3), (3, 4), (4, 9), (5, 10), (6, 11), (7, 12), (8, 13)]);
+        assert_eq!(
+            grains,
+            vec![
+                (1, 2),
+                (2, 3),
+                (3, 4),
+                (4, 9),
+                (5, 10),
+                (6, 11),
+                (7, 12),
+                (8, 13)
+            ]
+        );
         assert_eq!(line.debt, 4);
         assert_eq!(perf.counts("c").slipped, 4);
     }
@@ -1992,11 +2152,20 @@ mod tests {
         s.load_project(&id, Some(pid)).await.unwrap();
         let cfg = ch.config.load_full();
         let got = Arc::new(Mutex::new(Vec::new()));
-        let opened = vec![Opened { id: "o".into(), key: String::new(), sink: Box::new(Record(got.clone())) }];
+        let opened = vec![Opened {
+            id: "o".into(),
+            key: String::new(),
+            sink: Box::new(Record(got.clone())),
+        }];
         let pictures = vec![build_picture(&s, &cfg, "main", &cfg.outputs, opened)];
         let stop = Arc::new(AtomicBool::new(false));
         let clock_thread = std::thread::spawn({
-            let (s, ch, stop, rt) = (s.clone(), ch.clone(), stop.clone(), tokio::runtime::Handle::current());
+            let (s, ch, stop, rt) = (
+                s.clone(),
+                ch.clone(),
+                stop.clone(),
+                tokio::runtime::Handle::current(),
+            );
             move || {
                 let stats = s.perf.clock(&ch.config.load().id);
                 clock(&rt, &s, &ch, pictures, &stop, &stats)
@@ -2008,7 +2177,10 @@ mod tests {
         ch.state
             .write()
             .await
-            .apply(&ch.loaded.get().unwrap(), cg_core::Command::take("lower-third", "lower-third"))
+            .apply(
+                &ch.loaded.get().unwrap(),
+                cg_core::Command::take("lower-third", "lower-third"),
+            )
             .ok();
         tokio::time::sleep(Duration::from_millis(900)).await;
         stop.store(true, Ordering::Relaxed);
@@ -2018,12 +2190,18 @@ mod tests {
         // Each at the instant of a grain, later than the one before.
         let grains: Vec<u128> = got
             .iter()
-            .map(|(_, t)| t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() + 37_000_000_000)
+            .map(|(_, t)| {
+                t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() + 37_000_000_000
+            })
             .inspect(|ns| assert_eq!(ns % period.as_nanos(), 0))
             .map(|ns| ns / period.as_nanos())
             .collect();
         assert!(grains.windows(2).all(|w| w[1] > w[0]), "{grains:?}");
-        assert!(still >= 5 && got.len() >= still + 10, "{still} then {}", got.len());
+        assert!(
+            still >= 5 && got.len() >= still + 10,
+            "{still} then {}",
+            got.len()
+        );
         // The grains left empty are the slips counted, nothing else.
         let empty: u128 = grains.windows(2).map(|w| w[1] - w[0] - 1).sum();
         let counts = s.perf.counts(&id);
@@ -2031,7 +2209,13 @@ mod tests {
         assert_eq!(counts.passed, 0);
         // Still, the same picture again and again (once the first frames,
         // drawn by the render threads at the same time, are out); taken, new ones.
-        let pictures = |r: std::ops::Range<usize>| got[r].iter().map(|g| g.0).collect::<std::collections::BTreeSet<_>>().len();
+        let pictures = |r: std::ops::Range<usize>| {
+            got[r]
+                .iter()
+                .map(|g| g.0)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        };
         assert_eq!(pictures(still - 3..still), 1);
         assert!(pictures(0..still) <= 4);
         assert!(pictures(still..got.len()) > 5);
@@ -2055,13 +2239,16 @@ mod tests {
                 // Patterned frames only: the band is opaque.
                 if f.data[3] == 255 {
                     let y = l.bar_y[0] + l.bar_h / 2;
-                    let x = (0..f.width).find(|x| f.data[((y * f.width + x) * 4) as usize] > 200).unwrap_or(u32::MAX);
+                    let x = (0..f.width)
+                        .find(|x| f.data[((y * f.width + x) * 4) as usize] > 200)
+                        .unwrap_or(u32::MAX);
                     lock(&self.0).push((cg_render::pattern::read_number(f), x, at));
                 }
                 Ok(())
             }
         }
-        let dir = std::env::temp_dir().join(format!("engine-pattern-{}", uuid::Uuid::new_v4().simple()));
+        let dir =
+            std::env::temp_dir().join(format!("engine-pattern-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let s = crate::state::test_state(&dir, |c| {
             c.channels[0].width = 480;
@@ -2074,21 +2261,44 @@ mod tests {
         s.load_project(&id, Some(pid)).await.unwrap();
         let cfg = ch.config.load_full();
         let got = Arc::new(Mutex::new(Vec::new()));
-        let opened = vec![Opened { id: "o".into(), key: String::new(), sink: Box::new(Record(got.clone())) }];
+        let opened = vec![Opened {
+            id: "o".into(),
+            key: String::new(),
+            sink: Box::new(Record(got.clone())),
+        }];
         let pictures = vec![build_picture(&s, &cfg, "main", &cfg.outputs, opened)];
         assert!(s.perf.set_test(&id, true));
         let stop = Arc::new(AtomicBool::new(false));
         let clock_thread = std::thread::spawn({
-            let (s, ch, stop, rt) = (s.clone(), ch.clone(), stop.clone(), tokio::runtime::Handle::current());
+            let (s, ch, stop, rt) = (
+                s.clone(),
+                ch.clone(),
+                stop.clone(),
+                tokio::runtime::Handle::current(),
+            );
             move || {
                 let stats = s.perf.clock(&ch.config.load().id);
                 clock(&rt, &s, &ch, pictures, &stop, &stats)
             }
         });
         // A ticker and a graphic taken under it meanwhile.
-        ch.state.write().await.apply(&ch.loaded.get().unwrap(), cg_core::Command::take("ticker", "ticker")).ok();
+        ch.state
+            .write()
+            .await
+            .apply(
+                &ch.loaded.get().unwrap(),
+                cg_core::Command::take("ticker", "ticker"),
+            )
+            .ok();
         tokio::time::sleep(Duration::from_millis(500)).await;
-        ch.state.write().await.apply(&ch.loaded.get().unwrap(), cg_core::Command::take("lower-third", "lower-third")).ok();
+        ch.state
+            .write()
+            .await
+            .apply(
+                &ch.loaded.get().unwrap(),
+                cg_core::Command::take("lower-third", "lower-third"),
+            )
+            .ok();
         tokio::time::sleep(Duration::from_millis(700)).await;
         stop.store(true, Ordering::Relaxed);
         clock_thread.join().unwrap();
@@ -2099,17 +2309,31 @@ mod tests {
         assert!(numbers.windows(2).all(|w| w[1] == w[0] + 1), "{numbers:?}");
         // The bar a step further each frame (round the picture).
         let step = cg_render::pattern::Layout::of(480, 270).step[0] as u32;
-        assert!(got.windows(2).all(|w| w[1].1 == (w[0].1 + step) % 480), "{:?}", got.iter().map(|g| g.1).collect::<Vec<_>>());
+        assert!(
+            got.windows(2).all(|w| w[1].1 == (w[0].1 + step) % 480),
+            "{:?}",
+            got.iter().map(|g| g.1).collect::<Vec<_>>()
+        );
         // Each in a grain of its own, later than the one before; the
         // grains missed are the slips counted.
         let grains: Vec<u128> = got
             .iter()
-            .map(|g| (g.2.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() + 37_000_000_000) / 20_000_000)
+            .map(|g| {
+                (g.2.duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+                    + 37_000_000_000)
+                    / 20_000_000
+            })
             .collect();
         assert!(grains.windows(2).all(|w| w[1] > w[0]), "{grains:?}");
         let empty: u128 = grains.windows(2).map(|w| w[1] - w[0] - 1).sum();
         let counts = s.perf.counts(&id);
-        assert!(empty as u64 <= counts.slipped, "{empty} grains missed, {} slips counted", counts.slipped);
+        assert!(
+            empty as u64 <= counts.slipped,
+            "{empty} grains missed, {} slips counted",
+            counts.slipped
+        );
         assert!(counts.test_pattern && counts.render_hist.iter().sum::<u64>() >= got.len() as u64);
         let _ = std::fs::remove_dir_all(&dir);
     }

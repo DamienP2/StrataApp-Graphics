@@ -324,7 +324,13 @@ impl Fine {
 
     /// How much of a person each point of `src` (1 × 3 × h × w, RGB from 0
     /// to 1) is, `bgr` the empty set the same way.
-    pub fn run(&mut self, src: Vec<f32>, bgr: Vec<f32>, w: usize, h: usize) -> anyhow::Result<Vec<f32>> {
+    pub fn run(
+        &mut self,
+        src: Vec<f32>,
+        bgr: Vec<f32>,
+        w: usize,
+        h: usize,
+    ) -> anyhow::Result<Vec<f32>> {
         let e = |e: ort::Error| anyhow::anyhow!("{e}");
         let t = |x: Vec<f32>| ort::value::Tensor::from_array(([1usize, 3, h, w], x));
         let o = self
@@ -359,7 +365,10 @@ pub fn has_tensorrt() -> bool {
 /// A model of the Core (its file, with its data beside it) where `place`
 /// says: TensorRT in FP16 then CUDA on its card, else the processor. The
 /// runtime used.
-pub fn ai_session(file: &std::path::Path, place: &Place) -> Result<(ort::session::Session, String), String> {
+pub fn ai_session(
+    file: &std::path::Path,
+    place: &Place,
+) -> Result<(ort::session::Session, String), String> {
     runtime()?;
     use ort::ep;
     let build = |eps: Vec<ep::ExecutionProviderDispatch>| {
@@ -377,7 +386,12 @@ pub fn ai_session(file: &std::path::Path, place: &Place) -> Result<(ort::session
             .map_err(|e| e.to_string())?;
         return Ok((s, "CPU".into()));
     };
-    let cuda = || ep::CUDA::default().with_device_id(card).build().error_on_failure();
+    let cuda = || {
+        ep::CUDA::default()
+            .with_device_id(card)
+            .build()
+            .error_on_failure()
+    };
     let mut why = String::new();
     if let Some(cache) = place.tensorrt.as_ref().filter(|_| has_tensorrt()) {
         let _ = std::fs::create_dir_all(cache);
@@ -451,8 +465,16 @@ mod tests {
             .map(|p| p.0[0] as f32 / 255.0)
             .collect();
         let iou = |a: &[f32]| {
-            let i = a.iter().zip(&gt).filter(|(a, g)| **a > 0.5 && **g > 0.5).count();
-            let u = a.iter().zip(&gt).filter(|(a, g)| **a > 0.5 || **g > 0.5).count();
+            let i = a
+                .iter()
+                .zip(&gt)
+                .filter(|(a, g)| **a > 0.5 && **g > 0.5)
+                .count();
+            let u = a
+                .iter()
+                .zip(&gt)
+                .filter(|(a, g)| **a > 0.5 || **g > 0.5)
+                .count();
             i as f64 / u as f64
         };
         let mut plate = Fine::new(&dir.join("bgmv2_mobilenetv2_hd.onnx")).unwrap();
@@ -463,7 +485,10 @@ mod tests {
     #[test]
     fn the_loader_says_why() {
         let e = usable(std::path::Path::new("/nonexistent/libonnxruntime.so")).unwrap_err();
-        assert!(e.starts_with("ONNX Runtime: /nonexistent/libonnxruntime.so: "), "{e}");
+        assert!(
+            e.starts_with("ONNX Runtime: /nonexistent/libonnxruntime.so: "),
+            "{e}"
+        );
         assert!(!e.contains("dlopen failed"), "{e}");
         // A file that is not a library.
         let e = usable(std::path::Path::new("/proc/self/status")).unwrap_err();

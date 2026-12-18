@@ -17,8 +17,9 @@
 //!   [`BUSY_LIMIT`] without one (frames heavier than the machine can draw
 //!   at the channel's rate, a huge picture) is put back at the service's
 //!   priority by the clock ([`Watch`]) until it waits again.
-//!   `STRATA_GRAPHICS_RT_RENDER=0` keeps the render threads at the
-//!   service's priority.
+//!   Off by default: busy render threads in real time take the CPU from
+//!   the senders that are not (MTL in a VM drops the late frames).
+//!   `STRATA_GRAPHICS_RT_RENDER=1` puts them in real time.
 //!   What competes with the frames is ranked below ordinary work
 //!   ([`lower`]): the people found by the AI, the conversion of the live
 //!   inputs, their previews.
@@ -54,10 +55,11 @@ fn priority_of(work: Work, given: Option<i32>, render: bool) -> Option<i32> {
     }
 }
 
-/// Whether the render threads may run in real time (`STRATA_GRAPHICS_RT_RENDER`, on unless "0").
+/// Whether the render threads may run in real time (`STRATA_GRAPHICS_RT_RENDER`, off unless "1"):
+/// busy render threads in real time take the CPU from the senders that are not (MTL in a VM).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn render_rt(v: Option<&str>) -> bool {
-    !matches!(v.map(str::trim), Some("0" | "off" | "false" | "no"))
+    matches!(v.map(str::trim), Some("1" | "on" | "true" | "yes"))
 }
 
 /// Raises the priority of the calling thread (best effort); whether it
@@ -75,13 +77,19 @@ pub fn prioritize(work: Work) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        static SAID: [AtomicBool; 3] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
+        static SAID: [AtomicBool; 3] = [
+            AtomicBool::new(false),
+            AtomicBool::new(false),
+            AtomicBool::new(false),
+        ];
         let given = rt_priority(std::env::var("STRATA_RT_PRIORITY").ok().as_deref());
         let render = render_rt(std::env::var("STRATA_GRAPHICS_RT_RENDER").ok().as_deref());
         let said = &SAID[work as usize];
         let Some(p) = priority_of(work, given, render) else {
             if work == Work::Render && !said.swap(true, Ordering::Relaxed) {
-                tracing::info!("render threads at the service's priority (no real-time priority given)");
+                tracing::info!(
+                    "render threads at the service's priority (no real-time priority given)"
+                );
             }
             return false;
         };
@@ -261,7 +269,10 @@ pub fn background() {
 /// The real-time priority the Core gives (`STRATA_RT_PRIORITY`, 1 to 99).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn rt_priority(v: Option<&str>) -> Option<i32> {
-    v?.trim().parse::<i32>().ok().filter(|p| (1..=99).contains(p))
+    v?.trim()
+        .parse::<i32>()
+        .ok()
+        .filter(|p| (1..=99).contains(p))
 }
 
 #[cfg(test)]
@@ -271,13 +282,33 @@ mod tests {
     #[test]
     fn rendering_runs_just_under_the_pace() {
         use super::{priority_of as p, render_rt, Work::*};
-        assert_eq!((p(Clock, Some(5), true), p(Output, Some(5), true), p(Render, Some(5), true)), (Some(5), Some(5), Some(4)));
+        assert_eq!(
+            (
+                p(Clock, Some(5), true),
+                p(Output, Some(5), true),
+                p(Render, Some(5), true)
+            ),
+            (Some(5), Some(5), Some(4))
+        );
         assert_eq!(p(Render, Some(1), true), Some(1));
         // Without the Core's: the clock alone.
-        assert_eq!((p(Clock, None, true), p(Output, None, true), p(Render, None, true)), (Some(10), None, None));
+        assert_eq!(
+            (
+                p(Clock, None, true),
+                p(Output, None, true),
+                p(Render, None, true)
+            ),
+            (Some(10), None, None)
+        );
         // Rendering kept out of real time.
         assert_eq!(p(Render, Some(5), false), None);
-        assert!(render_rt(None) && render_rt(Some("1")) && !render_rt(Some("0")) && !render_rt(Some(" off ")));
+        assert!(
+            !render_rt(None)
+                && render_rt(Some("1"))
+                && render_rt(Some(" on "))
+                && !render_rt(Some("0"))
+                && !render_rt(Some(" off "))
+        );
     }
 
     /// A render thread in real time at work too long without a wait is

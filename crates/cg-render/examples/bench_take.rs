@@ -35,13 +35,23 @@ fn slips(times: &[f64], threads: usize) -> usize {
     for (k, took) in times.iter().enumerate() {
         // Asked for once the frame `QUEUE` before it is out.
         let asked = if k >= QUEUE { out[k - QUEUE] } else { 0.0 };
-        let i = (0..free.len()).min_by(|a, b| free[*a].total_cmp(&free[*b])).unwrap_or(0);
+        let i = (0..free.len())
+            .min_by(|a, b| free[*a].total_cmp(&free[*b]))
+            .unwrap_or(0);
         let done = free[i].max(asked) + took;
         free[i] = done;
         ready.push(done);
         // Its tick: the one after the frame before it, at the earliest.
-        let due = if k == 0 { QUEUE as f64 * PERIOD_MS } else { out[k - 1] + PERIOD_MS };
-        let at = if done <= due { due } else { (done / PERIOD_MS).ceil() * PERIOD_MS };
+        let due = if k == 0 {
+            QUEUE as f64 * PERIOD_MS
+        } else {
+            out[k - 1] + PERIOD_MS
+        };
+        let at = if done <= due {
+            due
+        } else {
+            (done / PERIOD_MS).ceil() * PERIOD_MS
+        };
         slips += ((at - due) / PERIOD_MS).round() as usize;
         out.push(at);
     }
@@ -50,7 +60,10 @@ fn slips(times: &[f64], threads: usize) -> usize {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let dir = args.get(1).map(String::as_str).unwrap_or("crates/cg-server/examples");
+    let dir = args
+        .get(1)
+        .map(String::as_str)
+        .unwrap_or("crates/cg-server/examples");
     let filter = args.get(2).cloned().unwrap_or_default();
     let nr: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(2).max(1);
     let mut files: Vec<_> = std::fs::read_dir(dir)
@@ -61,14 +74,21 @@ fn main() {
         .filter(|p| p.to_string_lossy().contains(&filter))
         .collect();
     files.sort();
-    let out = OutputFormat { width: 1920, height: 1080 };
+    let out = OutputFormat {
+        width: 1920,
+        height: 1080,
+    };
     for f in files {
         let d: File = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
         let p = Arc::new(d.project);
         let layer_of = |zone: &str| p.zones.iter().find(|z| z.id == zone).map_or(0, |z| z.layer);
         // A continuous roll, and a graphic of a layer under it.
         let Some(ticker) = p.templates.iter().find(|t| {
-            t.layers.iter().any(|l| l.roll.as_ref().is_some_and(|r| r.mode == cg_core::RollMode::Continuous))
+            t.layers.iter().any(|l| {
+                l.roll
+                    .as_ref()
+                    .is_some_and(|r| r.mode == cg_core::RollMode::Continuous)
+            })
         }) else {
             continue;
         };
@@ -99,7 +119,14 @@ fn main() {
                 st.auto_resume(&p);
                 let r = &mut rs[tick % nr];
                 let t = Instant::now();
-                let _f = r.render_channel_cached(&p, st, out, "Europe/Paris", tick as f64 * PERIOD_MS, &cache);
+                let _f = r.render_channel_cached(
+                    &p,
+                    st,
+                    out,
+                    "Europe/Paris",
+                    tick as f64 * PERIOD_MS,
+                    &cache,
+                );
                 v.push(t.elapsed().as_secs_f64() * 1000.0);
                 tick += 1;
             }
@@ -111,8 +138,17 @@ fn main() {
             s.sort_by(|a, b| a.total_cmp(b));
             s[((s.len() - 1) as f64 * q).round() as usize]
         };
-        let first = |v: &[f64]| v.iter().take(8).map(|x| format!("{x:.0}")).collect::<Vec<_>>().join(" ");
-        println!("== {name}: « {} » under « {} », {nr} renderers", under.name, ticker.name);
+        let first = |v: &[f64]| {
+            v.iter()
+                .take(8)
+                .map(|x| format!("{x:.0}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        println!(
+            "== {name}: « {} » under « {} », {nr} renderers",
+            under.name, ticker.name
+        );
         let line = |what: &str, v: &[f64]| {
             println!(
                 "  {what:<34} worst {:>6.1} ms  p50 {:>5.1}  p99 {:>5.1}  first: {}  slips {}",
@@ -130,20 +166,49 @@ fn main() {
         line("graphic taken under it", &run(&mut st, 100));
         if let Some(field) = under.fields.first() {
             let data = [(field.key.clone(), "Mise à jour".to_string())].into();
-            let _ = st.apply(&p, Command::Update { zone: Some(under.zone.clone()), layer: None, data, fade: false });
+            let _ = st.apply(
+                &p,
+                Command::Update {
+                    zone: Some(under.zone.clone()),
+                    layer: None,
+                    data,
+                    fade: false,
+                },
+            );
             line("one of its fields changed", &run(&mut st, 50));
         }
-        let _ = st.apply(&p, Command::TakeOut { zone: Some(under.zone.clone()), layer: None });
+        let _ = st.apply(
+            &p,
+            Command::TakeOut {
+                zone: Some(under.zone.clone()),
+                layer: None,
+            },
+        );
         line("graphic taken out", &run(&mut st, 100));
-        let _ = st.apply(&p, Command::Clear { zone: Some(under.zone.clone()), layer: None });
+        let _ = st.apply(
+            &p,
+            Command::Clear {
+                zone: Some(under.zone.clone()),
+                layer: None,
+            },
+        );
         let _ = run(&mut st, 300);
         let _ = st.apply(&p, Command::take(&under.zone, &under.id));
         line("taken again after 6 s", &run(&mut st, 100));
         // Another graphic, prepared by the operator: drawn ahead of its take
         // by another renderer (the server's `warm`), then taken.
-        let _ = st.apply(&p, Command::Clear { zone: Some(under.zone.clone()), layer: None });
+        let _ = st.apply(
+            &p,
+            Command::Clear {
+                zone: Some(under.zone.clone()),
+                layer: None,
+            },
+        );
         let _ = run(&mut st, 50);
-        let other = under.fields.first().map(|f| (f.key.clone(), "Préparé d'avance".to_string()));
+        let other = under
+            .fields
+            .first()
+            .map(|f| (f.key.clone(), "Préparé d'avance".to_string()));
         let take = Command::Take {
             off: Default::default(),
             zone: Some(under.zone.clone()),
@@ -159,13 +224,20 @@ fn main() {
         for _ in 0..250 {
             alone.tick(1.0);
             let _ = warm.render_channel_at(&p, &alone, out, "Europe/Paris", 0.0);
-            if !alone.layers.values().any(|it| it.phase == cg_core::playout::Phase::Playing) {
+            if !alone
+                .layers
+                .values()
+                .any(|it| it.phase == cg_core::playout::Phase::Playing)
+            {
                 break;
             }
         }
         let ahead = t.elapsed().as_secs_f64() * 1000.0;
         let _ = st.apply(&p, take);
         line("prepared, then taken", &run(&mut st, 100));
-        println!("  (drawn ahead in {ahead:.0} ms, off the render threads; sprites kept: {} MB)", sprites.bytes() >> 20);
+        println!(
+            "  (drawn ahead in {ahead:.0} ms, off the render threads; sprites kept: {} MB)",
+            sprites.bytes() >> 20
+        );
     }
 }

@@ -180,7 +180,9 @@ impl TemplateTrack {
 
     /// Its camera while it uses it (tracking or mask).
     pub fn camera(&self) -> Option<&str> {
-        self.camera.as_deref().filter(|_| self.tracking || self.mask)
+        self.camera
+            .as_deref()
+            .filter(|_| self.tracking || self.mask)
     }
 
     /// Where its picture goes: `(scale, dx, dy)`, a point (x, y) of the

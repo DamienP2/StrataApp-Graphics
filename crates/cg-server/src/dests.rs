@@ -92,16 +92,21 @@ pub fn follow(cfg: &mut ServerConfig, listed: &[Value]) -> bool {
     for ch in &mut cfg.channels {
         let program = ch.id.clone();
         let mut lists: Vec<(String, &mut OutputsConfig)> = vec![("main".into(), &mut ch.outputs)];
-        lists.extend(ch.renditions.iter_mut().map(|r| (r.id.clone(), &mut r.outputs)));
+        lists.extend(
+            ch.renditions
+                .iter_mut()
+                .map(|r| (r.id.clone(), &mut r.outputs)),
+        );
         lists.push((String::new(), &mut ch.unwired));
         for (picture, o) in lists {
             let here = channel_of(&program, &picture);
-            let (keep, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut o.core).into_iter().partition(|x| {
-                match given.get(x.destination.as_str()) {
-                    None => false,
-                    Some((c, ..)) => c.is_empty() || (!picture.is_empty() && *c == here),
-                }
-            });
+            let (keep, gone): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut o.core).into_iter().partition(|x| {
+                    match given.get(x.destination.as_str()) {
+                        None => false,
+                        Some((c, ..)) => c.is_empty() || (!picture.is_empty() && *c == here),
+                    }
+                });
             o.core = keep;
             for x in gone {
                 changed = true;
@@ -115,7 +120,9 @@ pub fn follow(cfg: &mut ServerConfig, listed: &[Value]) -> bool {
         }
         let Some(ch) = cfg.channels.iter_mut().find(|c| {
             *channel == c.id
-                || c.renditions.iter().any(|r| *channel == channel_of(&c.id, &r.id))
+                || c.renditions
+                    .iter()
+                    .any(|r| *channel == channel_of(&c.id, &r.id))
         }) else {
             continue;
         };
@@ -133,7 +140,11 @@ pub fn follow(cfg: &mut ServerConfig, listed: &[Value]) -> bool {
             &mut ch.outputs
         } else {
             let program = ch.id.clone();
-            match ch.renditions.iter_mut().find(|r| *channel == channel_of(&program, &r.id)) {
+            match ch
+                .renditions
+                .iter_mut()
+                .find(|r| *channel == channel_of(&program, &r.id))
+            {
                 Some(r) => &mut r.outputs,
                 None => continue,
             }
@@ -194,7 +205,11 @@ pub fn wanted(state: &Shared) -> BTreeMap<String, Wanted> {
                     o.destination.clone(),
                     Wanted {
                         fill: flows.fill.clone(),
-                        key: if o.key { flows.key.clone() } else { String::new() },
+                        key: if o.key {
+                            flows.key.clone()
+                        } else {
+                            String::new()
+                        },
                     },
                 );
             }
@@ -409,7 +424,10 @@ mod tests {
         assert_eq!(ch.outputs.core[0].destination, "ndi:new");
         assert!(ch.outputs.core[0].key && ch.outputs.core[0].enabled);
         let v = &ch.renditions[0].outputs.core;
-        assert_eq!((v[0].destination.as_str(), v[0].key, v[0].id.as_str()), ("sdi:0/1", false, "core-1"));
+        assert_eq!(
+            (v[0].destination.as_str(), v[0].key, v[0].id.as_str()),
+            ("sdi:0/1", false, "core-1")
+        );
         assert!(c.validate().is_ok());
         assert!(!follow(&mut c, &moved));
         // No longer given: gone.

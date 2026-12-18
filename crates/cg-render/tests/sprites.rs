@@ -8,7 +8,10 @@ use std::sync::Arc;
 use cg_core::{sample, ChannelState, Command};
 use cg_render::{Frame, FrameCache, OutputFormat, Renderer, SharedSprites};
 
-const OUT: OutputFormat = OutputFormat { width: 640, height: 360 };
+const OUT: OutputFormat = OutputFormat {
+    width: 640,
+    height: 360,
+};
 const T0: f64 = 1_800_000_000_000.0;
 
 fn assets() -> std::path::PathBuf {
@@ -75,15 +78,22 @@ impl Played {
             self.st.auto_resume(&self.p);
             let ms = T0 + self.n as f64 * 20.0;
             let i = self.n % self.kept.len();
-            let got = self.kept[i].render_channel_cached(&self.p, &self.st, OUT, "UTC", ms, &self.cache);
-            let want = self.straight.render_channel_at(&self.p, &self.st, OUT, "UTC", ms);
+            let got =
+                self.kept[i].render_channel_cached(&self.p, &self.st, OUT, "UTC", ms, &self.cache);
+            let want = self
+                .straight
+                .render_channel_at(&self.p, &self.st, OUT, "UTC", ms);
             let off = differ(&got, &want);
             if std::env::var_os("SPRITES_TRACE").is_some() {
                 eprintln!("frame {}: {off}", self.n);
             }
             // While a layer moves its sprite is laid at the fraction of its
             // place (its edges differ a little); at rest, the same picture.
-            assert!(off < 1500, "frame {}: {off} pixels are not those of drawing straight", self.n);
+            assert!(
+                off < 1500,
+                "frame {}: {off} pixels are not those of drawing straight",
+                self.n
+            );
             self.off = off;
             self.last = Some(got);
             self.n += 1;
@@ -92,7 +102,11 @@ impl Played {
 
     /// Nothing moves: the last frame is the one of drawing straight.
     fn rest(&self) {
-        assert!(self.off < 5, "at rest, {} pixels are not those of drawing straight", self.off);
+        assert!(
+            self.off < 5,
+            "at rest, {} pixels are not those of drawing straight",
+            self.off
+        );
     }
 
     /// Sprites drawn so far, by all the renderers.
@@ -120,8 +134,14 @@ fn renderers_of_a_picture_draw_each_sprite_once() {
 /// sprites of a ticker alone: none of the ticker is drawn again.
 #[test]
 fn a_graphic_taken_under_a_ticker_leaves_it_alone() {
-    let out = Command::TakeOut { zone: Some("lower-third".into()), layer: None };
-    let clear = Command::Clear { zone: Some("lower-third".into()), layer: None };
+    let out = Command::TakeOut {
+        zone: Some("lower-third".into()),
+        layer: None,
+    };
+    let clear = Command::Clear {
+        zone: Some("lower-third".into()),
+        layer: None,
+    };
     // What the graphic alone has drawn: in, out, cleared.
     let mut alone = Played::new(2);
     alone.apply(Command::take("lower-third", "lower-third"));
@@ -153,7 +173,10 @@ fn a_graphic_taken_again_is_not_drawn_again() {
     let mut p = Played::new(2);
     p.apply(Command::take("lower-third", "lower-third"));
     p.run(60);
-    p.apply(Command::Clear { zone: None, layer: None });
+    p.apply(Command::Clear {
+        zone: None,
+        layer: None,
+    });
     // Eight seconds off air.
     p.run(400);
     let before = p.made();
@@ -173,17 +196,37 @@ fn one_field_changed_draws_only_what_shows_it() {
     let (before, was) = (p.made(), p.last.clone().unwrap());
     let all = before;
     let data = [("title".to_string(), "Another title".to_string())].into();
-    p.apply(Command::Update { zone: Some("lower-third".into()), layer: None, data, fade: false });
+    p.apply(Command::Update {
+        zone: Some("lower-third".into()),
+        layer: None,
+        data,
+        fade: false,
+    });
     p.run(10);
     p.rest();
     let again = p.made() - before;
     assert!(again >= 1, "the new title is drawn");
-    assert!(again <= 2 && again < all, "{again} sprites drawn again of {all}");
-    assert!(differ(&was, p.last.as_ref().unwrap()) > 20, "the title changed on the picture");
+    assert!(
+        again <= 2 && again < all,
+        "{again} sprites drawn again of {all}"
+    );
+    assert!(
+        differ(&was, p.last.as_ref().unwrap()) > 20,
+        "the title changed on the picture"
+    );
     // Back to the first value: its sprite is still there.
     let before = p.made();
-    let data = [("title".to_string(), p.p.template("lower-third").unwrap().default_data()["title"].clone())].into();
-    p.apply(Command::Update { zone: Some("lower-third".into()), layer: None, data, fade: false });
+    let data = [(
+        "title".to_string(),
+        p.p.template("lower-third").unwrap().default_data()["title"].clone(),
+    )]
+    .into();
+    p.apply(Command::Update {
+        zone: Some("lower-third".into()),
+        layer: None,
+        data,
+        fade: false,
+    });
     p.run(10);
     assert_eq!(p.made(), before);
     assert!(differ(&was, p.last.as_ref().unwrap()) < 40);
@@ -199,10 +242,18 @@ fn a_cross_fade_keeps_the_sprites() {
     p.run(60);
     let before = p.made();
     let data = [("name".to_string(), "Someone Else".to_string())].into();
-    p.apply(Command::Update { zone: Some("lower-third".into()), layer: None, data, fade: true });
+    p.apply(Command::Update {
+        zone: Some("lower-third".into()),
+        layer: None,
+        data,
+        fade: true,
+    });
     // The fade and after: each frame checked against drawing straight.
     p.run(40);
     p.rest();
     let again = p.made() - before;
-    assert!((1..=2).contains(&again), "{again} sprites drawn for the fade");
+    assert!(
+        (1..=2).contains(&again),
+        "{again} sprites drawn for the fade"
+    );
 }

@@ -309,12 +309,18 @@ pub fn save_on_air(
 impl ChannelRt {
     /// The tracked cameras the templates of its project follow.
     pub fn cameras(&self) -> BTreeSet<String> {
-        self.loaded.get().map(|p| crate::cameras::of_project(&p)).unwrap_or_default()
+        self.loaded
+            .get()
+            .map(|p| crate::cameras::of_project(&p))
+            .unwrap_or_default()
     }
 
     /// The tracked cameras its graphics on air follow (taken, held or going out).
     pub fn cameras_on_air(&self, st: &ChannelState) -> BTreeSet<String> {
-        self.loaded.get().map(|p| crate::cameras::on_air(&p, st)).unwrap_or_default()
+        self.loaded
+            .get()
+            .map(|p| crate::cameras::on_air(&p, st))
+            .unwrap_or_default()
     }
 
     pub async fn info(&self) -> ChannelInfo {
@@ -933,11 +939,18 @@ impl AppState {
         let inputs = &self.config.load().inputs;
         let label = if airing.is_empty() { &all } else { &airing }
             .iter()
-            .map(|c| inputs.iter().find(|i| &i.id == c).map_or_else(|| c.clone(), |i| i.name.clone()))
+            .map(|c| {
+                inputs
+                    .iter()
+                    .find(|i| &i.id == c)
+                    .map_or_else(|| c.clone(), |i| i.name.clone())
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let detail = match &cmd {
-            Command::Tracking { on, .. } | Command::Mask { on, .. } => if *on { "on" } else { "off" }.into(),
+            Command::Tracking { on, .. } | Command::Mask { on, .. } => {
+                if *on { "on" } else { "off" }.into()
+            }
             _ => String::new(),
         };
         let action = crate::antenna::action_name(&cmd);
@@ -1095,7 +1108,8 @@ impl AppState {
             let tracking = step.action == "tracking";
             let mask = step.action == "mask";
             if tracking || mask {
-                let was: BTreeMap<u32, cg_core::playout::CameraOff> = before.layers.iter().map(|(l, it)| (*l, it.off)).collect();
+                let was: BTreeMap<u32, cg_core::playout::CameraOff> =
+                    before.layers.iter().map(|(l, it)| (*l, it.off)).collect();
                 before.layers = st.layers.clone();
                 before.played = st.played.clone();
                 for (l, it) in before.layers.iter_mut() {
@@ -1109,7 +1123,8 @@ impl AppState {
                 }
             } else {
                 for (l, it) in before.layers.iter_mut() {
-                    if let Some(now) = st.layers.get(l).filter(|n| n.template_id == it.template_id) {
+                    if let Some(now) = st.layers.get(l).filter(|n| n.template_id == it.template_id)
+                    {
                         it.off = now.off;
                     }
                 }
@@ -1397,7 +1412,10 @@ pub fn playlist_buses(
 /// A server with its demo project and channel (its settings as `edit`
 /// makes them), nothing running.
 #[cfg(test)]
-pub(crate) fn test_state(dir: &std::path::Path, edit: impl FnOnce(&mut crate::config::ServerConfig)) -> Shared {
+pub(crate) fn test_state(
+    dir: &std::path::Path,
+    edit: impl FnOnce(&mut crate::config::ServerConfig),
+) -> Shared {
     use crate::state::{AppState, ChannelRt};
     use tokio::sync::RwLock;
     let mut config = crate::config::ServerConfig::load(dir);
@@ -1525,34 +1543,60 @@ mod tests {
         let s = test_state(&dir, |c| {
             for (id, name) in [("cam-1", "Caméra 1"), ("cam-2", "Caméra 2")] {
                 c.inputs.push(
-                    serde_json::from_value(serde_json::json!({"id": id, "name": name, "kind": "tracking", "mixer": 4}))
-                        .unwrap(),
+                    serde_json::from_value(
+                        serde_json::json!({"id": id, "name": name, "kind": "tracking", "mixer": 4}),
+                    )
+                    .unwrap(),
                 );
             }
         });
         let id = s.channels.keys().next().unwrap().clone();
         let pid = s.summaries().await[0].id.clone();
-        let me = Actor { kind: ActorKind::User, id: "u1".into(), name: "Ann".into() };
+        let me = Actor {
+            kind: ActorKind::User,
+            id: "u1".into(),
+            name: "Ann".into(),
+        };
         // No template uses a camera: nothing to drive.
         s.load_project(&id, Some(pid.clone())).await.unwrap();
-        let off = |on: bool| Command::Tracking { on, zone: None, layer: None };
-        let mask = |on: bool| Command::Mask { on, zone: None, layer: None };
+        let off = |on: bool| Command::Tracking {
+            on,
+            zone: None,
+            layer: None,
+        };
+        let mask = |on: bool| Command::Mask {
+            on,
+            zone: None,
+            layer: None,
+        };
         assert!(s.command(&id, off(false), &me).await.is_err());
         // A template with Caméra 1, tracking and mask.
         let mut p = (*s.project(&pid).await.unwrap()).clone();
         let zone = p.zones[0].id.clone();
         let first = p.templates.iter().position(|t| t.zone == zone).unwrap();
-        p.templates[first].track = cg_core::tracking::TemplateTrack { camera: Some("cam-1".into()), tracking: true, mask: true, ..Default::default() };
+        p.templates[first].track = cg_core::tracking::TemplateTrack {
+            camera: Some("cam-1".into()),
+            tracking: true,
+            mask: true,
+            ..Default::default()
+        };
         s.save_project(p.clone()).await.unwrap();
         s.load_project(&id, Some(pid.clone())).await.unwrap();
         let ch = s.channel(&id).unwrap().clone();
-        assert_eq!(ch.cameras().into_iter().collect::<Vec<_>>(), vec!["cam-1".to_string()]);
+        assert_eq!(
+            ch.cameras().into_iter().collect::<Vec<_>>(),
+            vec!["cam-1".to_string()]
+        );
         let mut events = s.events.subscribe();
         let mut asrun = || {
             let mut out = Vec::new();
             while let Ok(e) = events.try_recv() {
                 if let Event::AsRun { entry } = &e.event {
-                    out.push((entry.action.clone(), entry.label.clone(), entry.detail.clone()));
+                    out.push((
+                        entry.action.clone(),
+                        entry.label.clone(),
+                        entry.detail.clone(),
+                    ));
                 }
             }
             out
@@ -1562,7 +1606,12 @@ mod tests {
         let take = Command::take(&zone, &p.templates[first].id);
         s.command(&id, take, &me).await.unwrap();
         let layer = *ch.state.read().await.layers.keys().next().unwrap();
-        assert_eq!(ch.cameras_on_air(&ch.state.read().await.clone()).into_iter().collect::<Vec<_>>(), vec!["cam-1".to_string()]);
+        assert_eq!(
+            ch.cameras_on_air(&ch.state.read().await.clone())
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["cam-1".to_string()]
+        );
         asrun();
 
         // Its tracking cut: on the graphic, nothing else.
@@ -1597,9 +1646,16 @@ mod tests {
         let operator = user("graphics.access,graphics.operate");
         let viewer = user("graphics.access");
         let actor = Actor::user(&operator);
-        assert!(crate::api::authorize_drive(&s, &operator, &actor, true, &id).await.is_ok());
-        assert!(crate::api::authorize_drive(&s, &viewer, &Actor::user(&viewer), true, &id).await.is_err());
+        assert!(
+            crate::api::authorize_drive(&s, &operator, &actor, true, &id)
+                .await
+                .is_ok()
+        );
+        assert!(
+            crate::api::authorize_drive(&s, &viewer, &Actor::user(&viewer), true, &id)
+                .await
+                .is_err()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

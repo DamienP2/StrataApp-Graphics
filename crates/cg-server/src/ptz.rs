@@ -156,9 +156,7 @@ impl From<visca::Error> for Fail {
             visca::Error::Refused(_)
             | visca::Error::Unknown(_)
             | visca::Error::NotDriven
-            | visca::Error::Control(_) => {
-                Self::Command(format!("VISCA: {e}"))
-            }
+            | visca::Error::Control(_) => Self::Command(format!("VISCA: {e}")),
         }
     }
 }
@@ -272,7 +270,10 @@ impl Drive for ViscaHead {
         "visca"
     }
     fn note(&self) -> Option<String> {
-        let visca = [self.c.note(), self.c.mute.then_some("inquiries not answered")];
+        let visca = [
+            self.c.note(),
+            self.c.mute.then_some("inquiries not answered"),
+        ];
         let visca: Vec<&str> = visca.into_iter().flatten().collect();
         let visca = (!visca.is_empty()).then(|| format!("VISCA: {}", visca.join(", ")));
         let all: Vec<String> = [visca, self.note.clone()].into_iter().flatten().collect();
@@ -976,7 +977,10 @@ mod tests {
         let f = fr7("127.0.0.6");
         let mut c = connect(&at("127.0.0.6", f.addr.port(), Model::Auto)).unwrap();
         assert_eq!((c.via(), c.name().as_str()), ("visca", "ILME-FR7"));
-        assert_eq!(c.note().as_deref(), hub.note().map(|n| format!("VISCA: {n}")).as_deref());
+        assert_eq!(
+            c.note().as_deref(),
+            hub.note().map(|n| format!("VISCA: {n}")).as_deref()
+        );
         let p = c.position().unwrap().unwrap();
         assert!((p.0 - 10.0).abs() < 0.01, "{p:?}");
         c.pan_tilt(-1.0, 0.0).unwrap();
@@ -986,7 +990,11 @@ mod tests {
         f.head().mute_inquiries = true;
         let mut c = connect(&at("127.0.0.7", f.addr.port(), Model::Auto)).unwrap();
         assert_eq!(c.via(), "visca");
-        assert!(c.note().unwrap().contains("inquiries not answered"), "{:?}", c.note());
+        assert!(
+            c.note().unwrap().contains("inquiries not answered"),
+            "{:?}",
+            c.note()
+        );
         assert_eq!(c.position().unwrap(), None);
         c.zoom(0.5).unwrap();
         assert_eq!(f.head().drives, vec![visca::zoom_variable(0.5)]);

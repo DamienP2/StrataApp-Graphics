@@ -90,7 +90,10 @@ mod tests {
         assert!(View::from_headers(&h).is_none());
         h.insert("x-strata-station", "st1".parse().unwrap());
         h.insert("x-strata-station-name", "Poste%201".parse().unwrap());
-        h.insert("x-strata-station-rooms", "R%C3%A9gie%20A,Studio".parse().unwrap());
+        h.insert(
+            "x-strata-station-rooms",
+            "R%C3%A9gie%20A,Studio".parse().unwrap(),
+        );
         let v = View::from_headers(&h).unwrap();
         assert_eq!(v.name, "Poste 1");
         assert_eq!(v.rooms, vec!["Régie A".to_string(), "Studio".to_string()]);

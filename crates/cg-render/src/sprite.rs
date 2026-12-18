@@ -156,7 +156,12 @@ impl Sprites {
         let mut k = Key::new();
         k.add(json.as_bytes());
         let made = (k.finish(), Arc::<[String]>::from(named_fields(&json)));
-        let def = Def { of, id: layer.id.as_str().into(), hash: made.0, named: made.1.clone() };
+        let def = Def {
+            of,
+            id: layer.id.as_str().into(),
+            hash: made.0,
+            named: made.1.clone(),
+        };
         self.defs.insert(at, def);
         made
     }
@@ -223,7 +228,13 @@ impl Sprites {
             freed += gone;
             held -= gone;
         }
-        of.push(Sprite { pm: pm.clone(), x, y, key, used: tick });
+        of.push(Sprite {
+            pm: pm.clone(),
+            x,
+            y,
+            key,
+            used: tick,
+        });
         k.bytes = k.bytes + len - freed;
         if k.bytes > MAX_BYTES {
             // The least recently used go until it fits (never this one).
@@ -359,7 +370,10 @@ mod tests {
     /// same layer of another graphic is another sprite.
     #[test]
     fn the_fields_a_definition_names_are_found() {
-        assert_eq!(named_fields(r#"{"text":"{{ name }} — {{title}}","fill":"{{name}}"}"#), ["name", "title"]);
+        assert_eq!(
+            named_fields(r#"{"text":"{{ name }} — {{title}}","fill":"{{name}}"}"#),
+            ["name", "title"]
+        );
         assert!(named_fields(r#"{"text":"no field {{"}"#).is_empty());
     }
 

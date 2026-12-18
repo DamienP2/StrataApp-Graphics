@@ -114,12 +114,20 @@ impl Grid {
     /// Where the point (x, y) of the picture is in the view (between the grid's points).
     fn at(&self, x: usize, y: usize) -> Option<(f32, f32)> {
         let (gx, gy) = (x / STEP, y / STEP);
-        let (fx, fy) = ((x % STEP) as f32 / STEP as f32, (y % STEP) as f32 / STEP as f32);
-        let g = |i: usize, j: usize| self.at[(gy + j).min(self.gh - 1) * self.gw + (gx + i).min(self.gw - 1)];
+        let (fx, fy) = (
+            (x % STEP) as f32 / STEP as f32,
+            (y % STEP) as f32 / STEP as f32,
+        );
+        let g = |i: usize, j: usize| {
+            self.at[(gy + j).min(self.gh - 1) * self.gw + (gx + i).min(self.gw - 1)]
+        };
         let (a, b, c, d) = (g(0, 0)?, g(1, 0)?, g(0, 1)?, g(1, 1)?);
         let top = (a.0 + (b.0 - a.0) * fx, a.1 + (b.1 - a.1) * fx);
         let bottom = (c.0 + (d.0 - c.0) * fx, c.1 + (d.1 - c.1) * fx);
-        Some((top.0 + (bottom.0 - top.0) * fy, top.1 + (bottom.1 - top.1) * fy))
+        Some((
+            top.0 + (bottom.0 - top.0) * fy,
+            top.1 + (bottom.1 - top.1) * fy,
+        ))
     }
 
     fn any_inside(&self) -> bool {
@@ -244,7 +252,11 @@ impl Plate {
     fn seeing(&self, now: &Track, w: usize, h: usize) -> Vec<(&View, Grid, f32)> {
         let f = focal(now);
         // Half the picture's diagonal, in degrees.
-        let half = |f: f64| (0.5 * (1.0 + (h as f64 / w as f64).powi(2)).sqrt() / f).atan().to_degrees();
+        let half = |f: f64| {
+            (0.5 * (1.0 + (h as f64 / w as f64).powi(2)).sqrt() / f)
+                .atan()
+                .to_degrees()
+        };
         self.views
             .iter()
             .filter(|v| f / focal(&v.track) <= SOFTEST)
@@ -253,7 +265,8 @@ impl Plate {
                 let reach = half(f) + half(focal(&v.track)) + 2.0;
                 let pan = (v.track.pan - now.pan + 540.0).rem_euclid(360.0) - 180.0;
                 let tilt = v.track.tilt - now.tilt;
-                tilt.abs() < reach && (pan.abs() * now.tilt.to_radians().cos().abs().max(0.2)) < reach
+                tilt.abs() < reach
+                    && (pan.abs() * now.tilt.to_radians().cos().abs().max(0.2)) < reach
             })
             .filter_map(|v| {
                 let g = grid(now, &v.track, w, h);
@@ -267,19 +280,28 @@ impl Plate {
     /// Where the views were taken, as a grid around them (and around where
     /// the camera looks now, `now`).
     pub fn cover(&self, now: Option<&CameraSample>) -> Cover {
-        let seen: Vec<(Track, (f64, f64))> = self.views.iter().map(|v| (v.track.clone(), half_view(&v.track))).collect();
+        let seen: Vec<(Track, (f64, f64))> = self
+            .views
+            .iter()
+            .map(|v| (v.track.clone(), half_view(&v.track)))
+            .collect();
         let here = now.map(track_of);
-        let mut span = seen.iter().chain(here.as_ref().map(|t| (t.clone(), half_view(t))).iter()).fold(
-            None::<(f64, f64, f64, f64)>,
-            |acc, (t, (hx, hy))| {
+        let mut span = seen
+            .iter()
+            .chain(here.as_ref().map(|t| (t.clone(), half_view(t))).iter())
+            .fold(None::<(f64, f64, f64, f64)>, |acc, (t, (hx, hy))| {
                 let b = (t.pan - hx, t.pan + hx, t.tilt - hy, t.tilt + hy);
-                Some(acc.map_or(b, |a| (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3))))
-            },
-        )
-        .unwrap_or((-40.0, 40.0, -20.0, 10.0));
+                Some(acc.map_or(b, |a| {
+                    (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3))
+                }))
+            })
+            .unwrap_or((-40.0, 40.0, -20.0, 10.0));
         // A little around, on 5° steps; at least 60° across and 20° down.
         let out = |lo: f64, hi: f64, least: f64| {
-            let (mut lo, mut hi) = (((lo - 5.0) / 5.0).floor() * 5.0, ((hi + 5.0) / 5.0).ceil() * 5.0);
+            let (mut lo, mut hi) = (
+                ((lo - 5.0) / 5.0).floor() * 5.0,
+                ((hi + 5.0) / 5.0).ceil() * 5.0,
+            );
             if hi - lo < least {
                 let more = ((least - (hi - lo)) / 10.0).ceil() * 5.0;
                 lo -= more;
@@ -300,11 +322,16 @@ impl Plate {
                 let mut hit = 0;
                 for sy in 0..SUB {
                     for sx in 0..SUB {
-                        let pan = span.1 - (c as f64 + (sx as f64 + 0.5) / SUB as f64) / cols as f64 * (left - right);
-                        let tilt = span.3 - (r as f64 + (sy as f64 + 0.5) / SUB as f64) / rows as f64 * (top - bottom);
+                        let pan = span.1
+                            - (c as f64 + (sx as f64 + 0.5) / SUB as f64) / cols as f64
+                                * (left - right);
+                        let tilt = span.3
+                            - (r as f64 + (sy as f64 + 0.5) / SUB as f64) / rows as f64
+                                * (top - bottom);
                         let saw = seen.iter().any(|(t, (hx, hy))| {
                             let dp = (pan - t.pan + 540.0).rem_euclid(360.0) - 180.0;
-                            (dp * tilt.to_radians().cos()).abs() < *hx && (tilt - t.tilt).abs() < *hy
+                            (dp * tilt.to_radians().cos()).abs() < *hx
+                                && (tilt - t.tilt).abs() < *hy
                         });
                         hit += usize::from(saw);
                     }
@@ -385,7 +412,11 @@ impl Plate {
         let mut known = vec![0f32; w * h];
         let rows = h.div_ceil(4).max(1);
         std::thread::scope(|s| {
-            for (k, (rgb, known)) in rgb.chunks_mut(rows * w).zip(known.chunks_mut(rows * w)).enumerate() {
+            for (k, (rgb, known)) in rgb
+                .chunks_mut(rows * w)
+                .zip(known.chunks_mut(rows * w))
+                .enumerate()
+            {
                 let seeing = &seeing;
                 s.spawn(move || {
                     for (i, (o, kn)) in rgb.iter_mut().zip(known.iter_mut()).enumerate() {
@@ -421,7 +452,12 @@ impl Plate {
 /// The light of the set brought to the picture's: for each colour, the gain
 /// and offset that best take `plate` to `picture` where the set is surely
 /// seen (known, nobody there before), the points that differ most left out.
-pub fn light(picture: &[[f32; 3]], plate: &[[f32; 3]], known: &[f32], people: Option<&[f32]>) -> [(f32, f32); 3] {
+pub fn light(
+    picture: &[[f32; 3]],
+    plate: &[[f32; 3]],
+    known: &[f32],
+    people: Option<&[f32]>,
+) -> [(f32, f32); 3] {
     let pts: Vec<usize> = (0..picture.len())
         .step_by(2)
         .filter(|i| known[*i] > 0.99 && people.is_none_or(|p| p.get(*i).is_some_and(|v| *v < 0.05)))
@@ -487,21 +523,32 @@ mod tests {
         let mut out = Vec::with_capacity(PW * PH);
         for y in 0..PH {
             for x in 0..PW {
-                let (u, v) = ((x as f64 - PW as f64 / 2.0) / f, (y as f64 - PH as f64 / 2.0) / f);
+                let (u, v) = (
+                    (x as f64 - PW as f64 / 2.0) / f,
+                    (y as f64 - PH as f64 / 2.0) / f,
+                );
                 // Tilt (about x), then pan (about z), of [u, 1, -v].
                 let (ly, lz) = (ct - st * -v, st + ct * -v);
                 let (dx, dy, dz) = (cp * u - sp * ly, sp * u + cp * ly, lz);
                 let pan = (-dx).atan2(dy).to_degrees();
                 let tilt = dz.atan2(dx.hypot(dy)).to_degrees();
                 let k = ((pan / 2.0).floor() + (tilt / 2.0).floor()) as i64;
-                out.push(if k % 2 == 0 { [0.8, 0.3, 0.2] } else { [0.1, 0.5, 0.9] });
+                out.push(if k % 2 == 0 {
+                    [0.8, 0.3, 0.2]
+                } else {
+                    [0.1, 0.5, 0.9]
+                });
             }
         }
         out
     }
 
     fn dir() -> PathBuf {
-        std::env::temp_dir().join(format!("cg-plate-{}-{:?}", std::process::id(), std::thread::current().id()))
+        std::env::temp_dir().join(format!(
+            "cg-plate-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ))
     }
 
     #[test]
@@ -555,15 +602,23 @@ mod tests {
 
     #[test]
     fn the_light_of_the_set_follows_the_picture() {
-        let plate: Vec<[f32; 3]> = (0..10_000).map(|i| [(i % 97) as f32 / 97.0, 0.5, (i % 13) as f32 / 13.0]).collect();
-        let mut picture: Vec<[f32; 3]> = plate.iter().map(|p| [p[0] * 1.1 + 0.02, p[1] * 0.9, p[2]]).collect();
+        let plate: Vec<[f32; 3]> = (0..10_000)
+            .map(|i| [(i % 97) as f32 / 97.0, 0.5, (i % 13) as f32 / 13.0])
+            .collect();
+        let mut picture: Vec<[f32; 3]> = plate
+            .iter()
+            .map(|p| [p[0] * 1.1 + 0.02, p[1] * 0.9, p[2]])
+            .collect();
         // Someone in front, where nothing said so.
         for p in &mut picture[..1500] {
             *p = [0.95, 0.1, 0.4];
         }
         let known = vec![1.0; plate.len()];
         let g = light(&picture, &plate, &known, None);
-        assert!((g[0].0 - 1.1).abs() < 0.02 && (g[0].1 - 0.02).abs() < 0.01, "{g:?}");
+        assert!(
+            (g[0].0 - 1.1).abs() < 0.02 && (g[0].1 - 0.02).abs() < 0.01,
+            "{g:?}"
+        );
         assert!((g[2].0 - 1.0).abs() < 0.02, "{g:?}");
     }
 
@@ -581,7 +636,10 @@ mod tests {
             rgb: Vec::new(),
         });
         let c = p.cover(None);
-        assert_eq!((c.left, c.right, c.top, c.bottom), (35.0, -35.0, 25.0, -25.0));
+        assert_eq!(
+            (c.left, c.right, c.top, c.bottom),
+            (35.0, -35.0, 25.0, -25.0)
+        );
         let at = |pan: f64, tilt: f64| {
             let col = ((c.left - pan) / (c.left - c.right) * c.cols as f64) as usize;
             let row = ((c.top - tilt) / (c.top - c.bottom) * c.rows as f64) as usize;

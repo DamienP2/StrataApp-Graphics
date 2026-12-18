@@ -610,7 +610,8 @@ pub(crate) fn draw(d: &mut Draw, st: &State) -> bool {
         let looped = scroll && m.rows.len() > per;
         let off = if looped {
             // (In f64: after a day on air, f32 would place it to half a pixel.)
-            (c.scroll_speed * d.time.age_secs).rem_euclid(m.rows.len() as f64 * f64::from(step)) as f32
+            (c.scroll_speed * d.time.age_secs).rem_euclid(m.rows.len() as f64 * f64::from(step))
+                as f32
         } else {
             0.0
         };

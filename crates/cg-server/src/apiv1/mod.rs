@@ -570,7 +570,11 @@ pub const ACTIONS: &str =
 
 /// `on`, `off`, or the other way (none, `toggle`).
 fn switch(word: Option<String>, verb: &str) -> Result<Option<bool>, String> {
-    match word.as_deref().map(|w| w.trim().to_ascii_lowercase()).as_deref() {
+    match word
+        .as_deref()
+        .map(|w| w.trim().to_ascii_lowercase())
+        .as_deref()
+    {
         None | Some("" | "toggle") => Ok(None),
         Some("on" | "1" | "true") => Ok(Some(true)),
         Some("off" | "0" | "false") => Ok(Some(false)),
@@ -970,17 +974,49 @@ pub async fn run(
         Action::Tracking { on } => {
             let on = match on {
                 Some(on) => on,
-                None => ch.state.read().await.layers.values().all(|it| it.off.no_tracking),
+                None => ch
+                    .state
+                    .read()
+                    .await
+                    .layers
+                    .values()
+                    .all(|it| it.off.no_tracking),
             };
-            send(s, channel, Command::Tracking { on, zone: None, layer: None }, actor).await?;
+            send(
+                s,
+                channel,
+                Command::Tracking {
+                    on,
+                    zone: None,
+                    layer: None,
+                },
+                actor,
+            )
+            .await?;
             Ok(format!("tracking {}", if on { "on" } else { "off" }))
         }
         Action::Cut { on } => {
             let on = match on {
                 Some(on) => on,
-                None => ch.state.read().await.layers.values().all(|it| it.off.no_mask),
+                None => ch
+                    .state
+                    .read()
+                    .await
+                    .layers
+                    .values()
+                    .all(|it| it.off.no_mask),
             };
-            send(s, channel, Command::Mask { on, zone: None, layer: None }, actor).await?;
+            send(
+                s,
+                channel,
+                Command::Mask {
+                    on,
+                    zone: None,
+                    layer: None,
+                },
+                actor,
+            )
+            .await?;
             Ok(format!("mask {}", if on { "on" } else { "off" }))
         }
         Action::Trigger { name } => {
@@ -1456,7 +1492,10 @@ mod tests {
     #[test]
     fn the_channels_camera_from_a_surface() {
         let act = |w: &[&str]| parse_action(&words(w), Extra::default()).map(|(a, _)| a);
-        assert_eq!(act(&["tracking", "off"]), Ok(Action::Tracking { on: Some(false) }));
+        assert_eq!(
+            act(&["tracking", "off"]),
+            Ok(Action::Tracking { on: Some(false) })
+        );
         assert_eq!(act(&["tracking"]), Ok(Action::Tracking { on: None }));
         assert_eq!(act(&["cut", "on"]), Ok(Action::Cut { on: Some(true) }));
         assert_eq!(act(&["cut", "toggle"]), Ok(Action::Cut { on: None }));

@@ -391,7 +391,14 @@ async fn put_project(
     visible_project(&s, &me, &id).await?;
     require(can_upload(&me))?;
     let fr = crate::space::french(&me);
-    let r = store(&s, &project_dir(&s, &id), &project_prefix(&id), &name, (body, &headers, fr)).await?;
+    let r = store(
+        &s,
+        &project_dir(&s, &id),
+        &project_prefix(&id),
+        &name,
+        (body, &headers, fr),
+    )
+    .await?;
     s.changed(format!("media:{id}"));
     Ok(r)
 }

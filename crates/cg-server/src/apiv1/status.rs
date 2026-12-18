@@ -417,9 +417,17 @@ fn health(s: &Shared, channel: &str, st: &ChannelState) -> Health {
         .channel(channel)
         .map(|ch| {
             let on_air = ch.cameras_on_air(st);
-            let cams = if on_air.is_empty() { ch.cameras() } else { on_air };
+            let cams = if on_air.is_empty() {
+                ch.cameras()
+            } else {
+                on_air
+            };
             let mut all = crate::camwatch::all(s);
-            let mut out: Vec<_> = cams.iter().filter_map(|c| all.remove(c)).flatten().collect();
+            let mut out: Vec<_> = cams
+                .iter()
+                .filter_map(|c| all.remove(c))
+                .flatten()
+                .collect();
             out.sort();
             out.dedup();
             out
@@ -523,7 +531,10 @@ pub async fn status(s: &Shared, user: Option<&User>, only: Option<&str>) -> Stat
             (None, Some(core)) => core.proto(which).port,
             (None, None) => own,
         };
-        Listener { enabled: on.is_some(), port }
+        Listener {
+            enabled: on.is_some(),
+            port,
+        }
     };
     Status {
         kind: "status",

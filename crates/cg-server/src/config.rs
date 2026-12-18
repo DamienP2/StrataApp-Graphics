@@ -367,7 +367,6 @@ impl ChannelConfig {
         }
         self.unwired.ensure_ids(&mut taken);
     }
-
 }
 
 /// Newsroom systems (MOS): the device is Strata Core; older settings
@@ -569,7 +568,12 @@ impl ServerConfig {
     pub fn keep_secrets(&mut self, before: &ServerConfig) {
         for i in &mut self.inputs {
             if i.visca.password == crate::inputs::HIDDEN {
-                i.visca.password = before.inputs.iter().find(|b| b.id == i.id).map(|b| b.visca.password.clone()).unwrap_or_default();
+                i.visca.password = before
+                    .inputs
+                    .iter()
+                    .find(|b| b.id == i.id)
+                    .map(|b| b.visca.password.clone())
+                    .unwrap_or_default();
             }
         }
     }
@@ -776,7 +780,8 @@ mod tests {
     /// the pages; sent back hidden, the one saved kept; retyped, replaced.
     #[test]
     fn a_cameras_password_is_kept_and_never_read_back() {
-        let dir = std::env::temp_dir().join(format!("cg-secrets-{}", uuid::Uuid::new_v4().simple()));
+        let dir =
+            std::env::temp_dir().join(format!("cg-secrets-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let c = ServerConfig {
             inputs: vec![serde_json::from_value(serde_json::json!({
@@ -788,7 +793,13 @@ mod tests {
         };
         c.save(&dir).unwrap();
         let saved = ServerConfig::load(&dir);
-        assert_eq!((saved.inputs[0].visca.user.as_str(), saved.inputs[0].visca.password.as_str()), ("admin", "Strata2026"));
+        assert_eq!(
+            (
+                saved.inputs[0].visca.user.as_str(),
+                saved.inputs[0].visca.password.as_str()
+            ),
+            ("admin", "Strata2026")
+        );
         // As the page gets it.
         let mut page = saved.clone();
         page.hide_secrets();
@@ -816,12 +827,18 @@ mod tests {
         assert!(other.inputs[0].visca.password.is_empty());
         // No password: nothing hidden, nothing written.
         let mut none = ServerConfig {
-            inputs: vec![serde_json::from_value(serde_json::json!({"id": "c", "name": "C", "kind": "tracking"})).unwrap()],
+            inputs: vec![serde_json::from_value(
+                serde_json::json!({"id": "c", "name": "C", "kind": "tracking"}),
+            )
+            .unwrap()],
             ..Default::default()
         };
         none.hide_secrets();
         assert!(none.inputs[0].visca.password.is_empty());
-        assert!(serde_json::to_value(&none.inputs[0]).unwrap().get("visca").is_none());
+        assert!(serde_json::to_value(&none.inputs[0])
+            .unwrap()
+            .get("visca")
+            .is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -833,7 +850,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(c.mos.project_id, "news");
-        assert_eq!(serde_json::to_value(&c.mos).unwrap(), serde_json::json!({"projectId": "news"}));
+        assert_eq!(
+            serde_json::to_value(&c.mos).unwrap(),
+            serde_json::json!({"projectId": "news"})
+        );
     }
 
     #[test]
