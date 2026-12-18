@@ -1326,7 +1326,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                           onChange={(v) => editCh((c) => void (c.renderAhead = Number(v)))}
                         />
                       </Field>
-                      {liveCh && <FrameCounts channel={ch.id} />}
+                      {liveCh && <FrameCounts channel={ch.id} admin />}
                     </>
                   )}
 

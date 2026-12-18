@@ -257,6 +257,9 @@ fn output_loop(
         if r.is_ok() {
             stats.out_late(SystemTime::now().duration_since(at).unwrap_or_default());
             stats.set_filled(sink.filled());
+            if let Some(grains) = sink.offset() {
+                stats.set_offset(grains);
+            }
         }
         match r {
             Ok(()) | Err(OutputError::Dropped) => {
@@ -762,6 +765,8 @@ fn render_loop(
                 .clone(),
         };
         stats.rendered(t.elapsed());
+        // The test pattern over it, with the frame's number in the line.
+        let frame = if stats.test() { Arc::new(cg_render::pattern::over(&frame, tick)) } else { frame };
         let mut d = lock(&done);
         d.insert(tick, frame);
         // Never more than the line holds (nothing sends them while stopping).
@@ -2021,6 +2026,82 @@ mod tests {
         assert_eq!(pictures(still - 3..still), 1);
         assert!(pictures(0..still) <= 4);
         assert!(pictures(still..got.len()) > 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The test pattern over a channel's frames: on the output, the number
+    /// goes up by one at each frame — every frame once, in turn — and the
+    /// bar moves by the same step each time, whatever the test machine
+    /// makes of the pace (a grain missed is a slip, counted: the number
+    /// holds, it never jumps).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_test_pattern_counts_every_frame() {
+        struct Record(Arc<Mutex<Vec<(u64, u32, SystemTime)>>>);
+        impl OutputSink for Record {
+            fn name(&self) -> &str {
+                "rec"
+            }
+            fn push(&mut self, f: &Arc<Frame>, at: SystemTime) -> Result<(), OutputError> {
+                let l = cg_render::pattern::Layout::of(f.width, f.height);
+                // Patterned frames only: the band is opaque.
+                if f.data[3] == 255 {
+                    let y = l.bar_y[0] + l.bar_h / 2;
+                    let x = (0..f.width).find(|x| f.data[((y * f.width + x) * 4) as usize] > 200).unwrap_or(u32::MAX);
+                    lock(&self.0).push((cg_render::pattern::read_number(f), x, at));
+                }
+                Ok(())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("engine-pattern-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = crate::state::test_state(&dir, |c| {
+            c.channels[0].width = 480;
+            c.channels[0].height = 270;
+            c.channels[0].frame_rate = cg_core::FrameRate::new(50, 1);
+        });
+        let id = s.channels.keys().next().unwrap().clone();
+        let ch = s.channel(&id).unwrap().clone();
+        let pid = s.summaries().await[0].id.clone();
+        s.load_project(&id, Some(pid)).await.unwrap();
+        let cfg = ch.config.load_full();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let opened = vec![Opened { id: "o".into(), key: String::new(), sink: Box::new(Record(got.clone())) }];
+        let pictures = vec![build_picture(&s, &cfg, "main", &cfg.outputs, opened)];
+        assert!(s.perf.set_test(&id, true));
+        let stop = Arc::new(AtomicBool::new(false));
+        let clock_thread = std::thread::spawn({
+            let (s, ch, stop, rt) = (s.clone(), ch.clone(), stop.clone(), tokio::runtime::Handle::current());
+            move || {
+                let stats = s.perf.clock(&ch.config.load().id);
+                clock(&rt, &s, &ch, pictures, &stop, &stats)
+            }
+        });
+        // A ticker and a graphic taken under it meanwhile.
+        ch.state.write().await.apply(&ch.loaded.get().unwrap(), cg_core::Command::take("ticker", "ticker")).ok();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        ch.state.write().await.apply(&ch.loaded.get().unwrap(), cg_core::Command::take("lower-third", "lower-third")).ok();
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        stop.store(true, Ordering::Relaxed);
+        clock_thread.join().unwrap();
+        let got = lock(&got).clone();
+        assert!(got.len() > 20, "{} frames", got.len());
+        // Every frame once, in turn.
+        let numbers: Vec<u64> = got.iter().map(|g| g.0).collect();
+        assert!(numbers.windows(2).all(|w| w[1] == w[0] + 1), "{numbers:?}");
+        // The bar a step further each frame (round the picture).
+        let step = cg_render::pattern::Layout::of(480, 270).step[0] as u32;
+        assert!(got.windows(2).all(|w| w[1].1 == (w[0].1 + step) % 480), "{:?}", got.iter().map(|g| g.1).collect::<Vec<_>>());
+        // Each in a grain of its own, later than the one before; the
+        // grains missed are the slips counted.
+        let grains: Vec<u128> = got
+            .iter()
+            .map(|g| (g.2.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() + 37_000_000_000) / 20_000_000)
+            .collect();
+        assert!(grains.windows(2).all(|w| w[1] > w[0]), "{grains:?}");
+        let empty: u128 = grains.windows(2).map(|w| w[1] - w[0] - 1).sum();
+        let counts = s.perf.counts(&id);
+        assert!(empty as u64 <= counts.slipped, "{empty} grains missed, {} slips counted", counts.slipped);
+        assert!(counts.test_pattern && counts.render_hist.iter().sum::<u64>() >= got.len() as u64);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -9,6 +9,7 @@
 
 mod cache;
 mod mask;
+pub mod pattern;
 pub mod pool;
 mod pseudo3d;
 mod scaled;

@@ -182,6 +182,8 @@ pub struct MxlOutput {
     pcm: Vec<f32>,
     /// Grains given the previous picture again (`holes`).
     filled: u64,
+    /// Grains between the last frame's own and the grain of now when it was written.
+    offset: Option<i64>,
 }
 
 impl MxlOutput {
@@ -243,6 +245,7 @@ impl MxlOutput {
             audio_end: None,
             pcm: Vec::new(),
             filled: 0,
+            offset: None,
         })
     }
 
@@ -300,6 +303,10 @@ impl OutputSink for MxlOutput {
         self.filled
     }
 
+    fn offset(&self) -> Option<i64> {
+        self.offset
+    }
+
     fn push(&mut self, frame: &Arc<Frame>, at: SystemTime) -> Result<(), OutputError> {
         if frame.width as usize != self.width || frame.height as usize != self.height {
             return Err(OutputError::Message(format!(
@@ -310,6 +317,7 @@ impl OutputSink for MxlOutput {
         let Some(index) = self.index_of(at) else {
             return Err(OutputError::Dropped);
         };
+        self.offset = Some(self.fill.now_index() as i64 - index as i64);
         // Empty grains before it: the last picture again (interlaced: its
         // lines of that field, see `Fields::hold`).
         for g in holes(self.fill.last_index(), index, self.fill.now_index()) {

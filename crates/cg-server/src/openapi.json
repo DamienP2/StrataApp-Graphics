@@ -6864,7 +6864,17 @@
          "repeated": { "type": "integer", "description": "Instants the outputs gave the previous frame again (its own did not come)" },
          "skipped": { "type": "integer", "description": "Frames that never went out: not rendered (the render threads busy) or too late, not taken by an output, ticks the clock skipped" },
          "outLateP50Us": { "type": ["integer", "null"], "description": "How long after the instant of its frame each was written, median, µs" },
-         "outLateP99Us": { "type": ["integer", "null"], "description": "How long after the instant of its frame each was written, 99th percentile, µs" }
+         "outLateP99Us": { "type": ["integer", "null"], "description": "How long after the instant of its frame each was written, 99th percentile, µs" },
+         "slipped": { "type": "integer", "description": "Instants left to the previous picture because the frame was not rendered in time (the frames after it went out in turn, none passed)" },
+         "queue": { "type": "integer", "description": "Frames rendered ahead, waiting to go out, at the last tick" },
+         "renderHistogramMs": { "type": "array", "items": { "type": "integer" }, "description": "The bounds of `renderHistogram`, ms" },
+         "renderHistogram": { "type": "array", "items": { "type": "integer" }, "description": "Frames by render time: up to each of `renderHistogramMs`, then beyond the last" },
+         "writeOffset": { "type": ["integer", "null"], "description": "Instants (grains) after its own the last frame was written in MXL: 0 on time, up to 2 late and still in its place" },
+         "writeOffsetMax": { "type": ["integer", "null"], "description": "The most `writeOffset` has been" },
+         "rtDemoted": { "type": "integer", "description": "Times a render thread in real time was put back at the service's priority (frames heavier than the machine draws at the channel's rate)" },
+         "liveRepeated": { "type": "integer", "description": "The live source under the graphics: its pictures repeated by the frame-sync" },
+         "liveSkipped": { "type": "integer", "description": "The live source under the graphics: its pictures passed by the frame-sync" },
+         "testPattern": { "type": "boolean", "description": "The test pattern is laid over the channel's frames (POST /api/channels/{id}/test-pattern)" }
         }
        },
        "camera": {

@@ -155,6 +155,7 @@ pub fn router() -> Router<Shared> {
         .route("/api/channels/{id}/project", put(load_project))
         .route("/api/channels/{id}/command", post(channel_command))
         .route("/api/channels/{id}/warm", post(channel_warm))
+        .route("/api/channels/{id}/test-pattern", post(channel_test_pattern))
         .route(
             "/api/channels/{id}/undo",
             get(channel_undo_list).post(channel_undo),
@@ -2459,6 +2460,31 @@ async fn channel_warm(
     if let Some(p) = s.channel(&id).and_then(|ch| ch.loaded.get()) {
         crate::warm::take(&s, &id, &p, cmd.command);
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct TestPattern {
+    on: bool,
+}
+
+/// Lays the test pattern over the frames of a channel, or takes it off
+/// (`cg_render::pattern`: a bar moving evenly, the number of each frame):
+/// to check on its outputs that every frame goes out once, in turn. On air
+/// at once, on every output of the channel; off again when the channel's
+/// outputs are opened anew (a restart, other settings). Administrators only.
+async fn channel_test_pattern(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    Path(id): Path<String>,
+    Json(body): Json<TestPattern>,
+) -> ApiResult<StatusCode> {
+    require(me.is_admin())?;
+    s.channel(&id).ok_or_else(|| not_found("channel"))?;
+    if !s.perf.set_test(&id, body.on) && body.on {
+        return Err(bad("this channel sends nothing: no output to show the pattern on".to_string()));
+    }
+    tracing::info!(channel = id, on = body.on, user = me.username, "test pattern");
     Ok(StatusCode::NO_CONTENT)
 }
 

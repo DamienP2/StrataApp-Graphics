@@ -3,7 +3,7 @@
 //! atomics by the engine.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,15 @@ impl Window {
     }
 }
 
+/// The render times are counted by duration: up to each of these, ms, and beyond the last.
+pub const RENDER_MS: [u64; 7] = [1, 2, 5, 10, 20, 40, 80];
+
+/// Where a render time falls among [`RENDER_MS`].
+fn bucket(took: Duration) -> usize {
+    let us = took.as_micros() as u64;
+    RENDER_MS.iter().position(|ms| us <= ms * 1000).unwrap_or(RENDER_MS.len())
+}
+
 /// One picture of a channel (main or rendition) rendered for its outputs.
 pub struct PictureStats {
     /// One frame of the channel.
@@ -49,6 +58,10 @@ pub struct PictureStats {
     /// Frames that took longer than a period to render.
     late: AtomicU64,
     times: Window,
+    /// Frames by render time (`RENDER_MS`), since it started.
+    hist: [AtomicU64; RENDER_MS.len() + 1],
+    /// The test pattern is laid over its frames (`cg_render::pattern`).
+    test: AtomicBool,
     /// Frames that never went out (their render thread never answered).
     passed: AtomicU64,
     /// Grains left to the previous picture: the frame of the line was not
@@ -75,7 +88,12 @@ impl PictureStats {
         if took > self.period {
             self.late.fetch_add(1, Ordering::Relaxed);
         }
+        self.hist[bucket(took)].fetch_add(1, Ordering::Relaxed);
         self.times.push(took);
+    }
+    /// Whether the test pattern is laid over its frames.
+    pub fn test(&self) -> bool {
+        self.test.load(Ordering::Relaxed)
     }
     pub fn passed(&self) {
         self.passed.fetch_add(1, Ordering::Relaxed);
@@ -102,6 +120,8 @@ impl PictureStats {
             dropped: AtomicU64::new(0),
             filled: AtomicU64::new(0),
             late: Window::default(),
+            offset: AtomicI64::new(i64::MIN),
+            offset_max: AtomicI64::new(i64::MIN),
             busy_us: AtomicU64::new(0),
             pid: AtomicU32::new(0),
             work_us: AtomicU64::new(0),
@@ -124,6 +144,10 @@ pub struct SinkStats {
     filled: AtomicU64,
     /// How long after the instant of its frame each was out.
     late: Window,
+    /// Grains after its own the last frame was written in (`i64::MIN`:
+    /// none yet), and the most so far.
+    offset: AtomicI64,
+    offset_max: AtomicI64,
     busy_us: AtomicU64,
     /// Its ffmpeg (0: none).
     pid: AtomicU32,
@@ -148,6 +172,11 @@ impl SinkStats {
     /// Out `late` after the instant of its frame.
     pub fn out_late(&self, late: Duration) {
         self.late.push(late);
+    }
+    /// The frame just written was `grains` after its own instant.
+    pub fn set_offset(&self, grains: i64) {
+        self.offset.store(grains, Ordering::Relaxed);
+        self.offset_max.fetch_max(grains, Ordering::Relaxed);
     }
     /// The instants the output filled with the previous picture so far.
     pub fn set_filled(&self, n: u64) {
@@ -206,6 +235,14 @@ pub struct Counts {
     /// Main picture keyed over a live source: its pictures repeated and passed.
     pub live_repeats: u64,
     pub live_drops: u64,
+    /// Main picture: frames by render time (`RENDER_MS`, then beyond).
+    pub render_hist: [u64; RENDER_MS.len() + 1],
+    /// Main picture's outputs: grains after its own instant the last frame
+    /// was written in, and the most so far.
+    pub write_offset: Option<i64>,
+    pub write_offset_max: Option<i64>,
+    /// The test pattern is over the channel's frames.
+    pub test_pattern: bool,
     pub render_us: Option<(u64, u64)>,
     /// Main picture's outputs: frames written, instants given the
     /// previous picture again, how long after its instant each frame was
@@ -249,6 +286,8 @@ impl Perf {
             render_max_us: AtomicU64::new(0),
             late: AtomicU64::new(0),
             times: Window::default(),
+            hist: Default::default(),
+            test: AtomicBool::new(false),
             passed: AtomicU64::new(0),
             slipped: AtomicU64::new(0),
             queue: AtomicU64::new(0),
@@ -281,6 +320,10 @@ impl Perf {
             c.demoted = p.demoted.load(Ordering::Relaxed);
             c.live_repeats = p.live_repeats.load(Ordering::Relaxed);
             c.live_drops = p.live_drops.load(Ordering::Relaxed);
+            for (n, h) in c.render_hist.iter_mut().zip(&p.hist) {
+                *n = h.load(Ordering::Relaxed);
+            }
+            c.test_pattern = p.test();
             c.render_us = p.times.percentiles();
             let outs = lock(&p.outputs);
             c.sent = outs.iter().map(|o| o.sent.load(Ordering::Relaxed)).sum();
@@ -290,12 +333,27 @@ impl Perf {
                 .iter()
                 .filter_map(|o| o.late.percentiles())
                 .max_by_key(|p| p.1);
+            let known = |v: i64| (v != i64::MIN).then_some(v);
+            c.write_offset = outs.iter().filter_map(|o| known(o.offset.load(Ordering::Relaxed))).max();
+            c.write_offset_max = outs.iter().filter_map(|o| known(o.offset_max.load(Ordering::Relaxed))).max();
         }
         if let Some(k) = lock(&self.clocks).get(channel) {
             c.late_max_us = k.late_max_us.load(Ordering::Relaxed);
             c.skipped = k.skipped.load(Ordering::Relaxed);
         }
         c
+    }
+
+    /// Lays the test pattern over the frames of every picture of `channel`
+    /// (or takes it off); false when the channel renders nothing.
+    pub fn set_test(&self, channel: &str, on: bool) -> bool {
+        let pictures = lock(&self.pictures);
+        let mut found = false;
+        for (_, p) in pictures.iter().filter(|((c, _), _)| c == channel) {
+            p.test.store(on, Ordering::Relaxed);
+            found = true;
+        }
+        found
     }
 
     /// Pictures rendered a second by a channel's picture, measured over a
@@ -316,5 +374,38 @@ impl Perf {
             e.1 = now;
         }
         e.2
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Render times are counted by duration, and the channel's counts say
+    /// what its line and its outputs did.
+    #[test]
+    fn frames_are_counted_by_render_time() {
+        let perf = Perf::default();
+        let p = perf.picture("c", "main", Duration::from_millis(20));
+        for ms in [0.4, 1.0, 1.5, 9.0, 19.0, 21.0, 79.0, 300.0] {
+            p.rendered(Duration::from_secs_f64(ms / 1000.0));
+        }
+        p.slipped(2);
+        p.slipped(0);
+        p.set_queue(5);
+        let o = p.output("mxl");
+        o.set_offset(0);
+        o.set_offset(2);
+        o.set_offset(1);
+        let c = perf.counts("c");
+        // Up to 1, 2, 5, 10, 20, 40, 80 ms, and beyond.
+        assert_eq!(c.render_hist, [2, 1, 0, 1, 1, 1, 1, 1]);
+        assert_eq!((c.rendered, c.rendered_late), (8, 3));
+        assert_eq!((c.slipped, c.queue), (2, 5));
+        assert_eq!((c.write_offset, c.write_offset_max), (Some(1), Some(2)));
+        // The test pattern: on every picture of the channel, none without one.
+        assert!(!c.test_pattern && perf.set_test("c", true) && perf.counts("c").test_pattern);
+        assert!(!perf.set_test("other", true));
+        assert_eq!(perf.counts("other").write_offset, None);
     }
 }

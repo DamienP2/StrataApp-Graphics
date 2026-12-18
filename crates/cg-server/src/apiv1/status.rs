@@ -161,6 +161,26 @@ pub struct Frames {
     /// median and 99th percentile.
     pub out_late_p50_us: Option<u64>,
     pub out_late_p99_us: Option<u64>,
+    /// Instants left to the previous picture because the frame was not
+    /// rendered in time (the frames after it went out in turn, none passed).
+    pub slipped: u64,
+    /// Frames rendered ahead, waiting to go out, at the last tick.
+    pub queue: u64,
+    /// Frames by render time: up to each of `renderHistogramMs`, then beyond.
+    pub render_histogram_ms: Vec<u64>,
+    pub render_histogram: Vec<u64>,
+    /// Instants (grains) after its own the last frame was written in MXL
+    /// (0: on time; up to 2: late, in its place), and the most so far.
+    pub write_offset: Option<i64>,
+    pub write_offset_max: Option<i64>,
+    /// Times a render thread in real time was put back at the service's
+    /// priority (frames heavier than the machine draws at the channel's rate).
+    pub rt_demoted: u64,
+    /// The live source under the graphics: its pictures repeated and passed.
+    pub live_repeated: u64,
+    pub live_skipped: u64,
+    /// The test pattern is laid over the channel's frames.
+    pub test_pattern: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -425,6 +445,16 @@ fn health(s: &Shared, channel: &str, st: &ChannelState) -> Health {
             skipped: c.passed + c.dropped + c.skipped,
             out_late_p50_us: c.out_late_us.map(|p| p.0),
             out_late_p99_us: c.out_late_us.map(|p| p.1),
+            slipped: c.slipped,
+            queue: c.queue,
+            render_histogram_ms: crate::perf::RENDER_MS.to_vec(),
+            render_histogram: c.render_hist.to_vec(),
+            write_offset: c.write_offset,
+            write_offset_max: c.write_offset_max,
+            rt_demoted: c.demoted,
+            live_repeated: c.live_repeats,
+            live_skipped: c.live_drops,
+            test_pattern: c.test_pattern,
         },
         camera,
     }

@@ -55,4 +55,10 @@ pub trait OutputSink: Send {
     fn filled(&self) -> u64 {
         0
     }
+    /// How many of its instants (grains) after its own the last frame was
+    /// written: 0 on time, 1 or 2 late and still in its place; None for
+    /// outputs that do not place their frames.
+    fn offset(&self) -> Option<i64> {
+        None
+    }
 }

@@ -502,5 +502,9 @@ export const operator: Record<string, string> = {
   'Frames sent': 'Images émises',
   'Frames repeated': 'Images répétées',
   'Frames skipped': 'Images sautées',
+  'Frames slipped': 'Images glissées',
+  'Frames ahead': 'Images d’avance',
+  'Write offset': 'Décalage d’écriture',
+  'Test pattern': 'Mire de fluidité',
   'Output delay': 'Retard de sortie',
 };
