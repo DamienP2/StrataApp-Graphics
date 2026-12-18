@@ -970,6 +970,14 @@ export function Outputs({ mode }: { mode: Mode }) {
           }
         />
       </Field>
+      {ch.interlaced && (
+        <Field label={t('Anti-flicker')}>
+          <label className="switch">
+            <input type="checkbox" checked={ch.fieldFilter !== false} onChange={(e) => editCh((c) => void (e.target.checked ? delete c.fieldFilter : (c.fieldFilter = false)))} />
+            <span>{ch.fieldFilter !== false ? t('On') : t('Off')}</span>
+          </label>
+        </Field>
+      )}
     </>
   );
   const warns = (c: ChannelConfig) => Object.values(status[c.id] ?? {}).some((s) => !s.ok);

@@ -302,6 +302,8 @@ export interface ChannelConfig {
   frameRate: FrameRate;
   /** Interlaced SDI (1080i50): the frame rate counts fields; the SDI outputs weave two images into a frame. */
   interlaced?: boolean;
+  /** Interlaced: each field's lines mixed with those around them, against interline twitter (on unless false). */
+  fieldFilter?: boolean;
   /** The live input under the graphics (the source wired after the program). */
   background?: string | null;
   /** Pictures ("main", rendition ids) wired straight to the program: graphics only. */

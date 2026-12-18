@@ -210,6 +210,11 @@ pub struct ChannelConfig {
     /// rendered a field, and the flows of the Core carry them as fields.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interlaced: bool,
+    /// Interlaced: each field's lines are mixed with the lines around them
+    /// (1-2-1), so that a detail one line high does not blink at the frame
+    /// rate (interline twitter). On unless set off.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub field_filter: bool,
     /// Show project currently loaded on the channel.
     #[serde(default)]
     pub project_id: Option<String>,
@@ -257,6 +262,10 @@ pub struct ChannelConfig {
 
 fn default_render_ahead() -> u32 {
     2
+}
+
+fn is_yes(v: &bool) -> bool {
+    *v
 }
 
 /// The design a picture shows while no project is loaded. Not set (older
@@ -323,6 +332,7 @@ impl ChannelConfig {
             height: 1080,
             frame_rate: FrameRate::new(50, 1),
             interlaced: false,
+            field_filter: true,
             background: None,
             graphics_only: Vec::new(),
             source_convert: String::new(),

@@ -387,6 +387,7 @@ export const operator: Record<string, string> = {
   'Other formats': 'Autres formats',
   'Click to remove (the destination stays, not connected)': 'Cliquez pour retirer (la destination reste, non reliée)',
   'Render ahead': 'Avance de rendu',
+  'Anti-flicker': 'Anti-scintillement',
   'Still picture without project': 'Image sans projet',
   'slate|Aurora': 'Aurore',
   'slate|Bento': 'Bento',

@@ -208,6 +208,37 @@ pub fn pack_line_v210_fill_key(rgba: &[u8], fill: &mut [u8], key: &mut [u8]) {
     line_v210_fill_key(rgba, fill, key)
 }
 
+/// The lines of one field of `rgba` (rows `field`, `field` + 2… of `row`
+/// bytes each), each mixed with the row above and the row below
+/// (1-2-1): `out` gets them one after the other.
+///
+/// A field shows every other line: a detail one line high (the edge of a
+/// box, the bars of a letter) is on one field only and blinks at the frame
+/// rate (interline twitter). Mixed this way it is on both, dimmer. The
+/// alpha is mixed with the colours (premultiplied), so the key follows.
+/// Rows alike (a still background, nothing there) are copied.
+pub fn field_lines_filtered(rgba: &[u8], row: usize, field: usize, out: &mut Vec<u8>) {
+    out.clear();
+    if row == 0 {
+        return;
+    }
+    let rows = rgba.len() / row;
+    let line = |y: usize| &rgba[y * row..(y + 1) * row];
+    for y in (field..rows).step_by(2) {
+        let (a, b, c) = (line(y.saturating_sub(1)), line(y), line((y + 1).min(rows - 1)));
+        if a == b && b == c {
+            out.extend_from_slice(b);
+            continue;
+        }
+        out.extend(
+            a.iter()
+                .zip(b)
+                .zip(c)
+                .map(|((&a, &b), &c)| ((u16::from(a) + 2 * u16::from(b) + u16::from(c) + 2) >> 2) as u8),
+        );
+    }
+}
+
 /// The lines of one grain in v210, fill and key, split over `threads`
 /// threads (a 1080 picture in a couple of milliseconds). Line `i` of
 /// `fill`/`key` (`stride` bytes each) is row `first + i * step` of `rgba`

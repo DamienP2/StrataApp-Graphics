@@ -100,6 +100,7 @@ fn open_outputs(
             size,
             (cfg.frame_rate.num, cfg.frame_rate.den),
             cfg.interlaced,
+            cfg.field_filter,
             mixer,
         ),
         None => Err(OutputError::Message(
@@ -113,7 +114,7 @@ fn open_outputs(
             }
             vec![Opened {
                 id: MXL.into(),
-                key: key_of(&(size, cfg.frame_rate, cfg.interlaced)),
+                key: key_of(&(size, cfg.frame_rate, cfg.interlaced, cfg.field_filter)),
                 sink: Box::new(sink),
             }]
         }
@@ -921,7 +922,7 @@ fn outputs_of(
 ) -> Vec<(String, String, bool)> {
     vec![(
         MXL.to_string(),
-        key_of(&(size, cfg.frame_rate, cfg.interlaced)),
+        key_of(&(size, cfg.frame_rate, cfg.interlaced, cfg.field_filter)),
         o.core.iter().any(|x| x.enabled),
     )]
 }
@@ -2009,9 +2010,11 @@ mod tests {
         let counts = s.perf.counts(&id);
         assert_eq!(empty as u64, counts.slipped, "{grains:?}");
         assert_eq!(counts.passed, 0);
-        // Still, the same picture again and again; taken, new ones.
+        // Still, the same picture again and again (once the first frames,
+        // drawn by the render threads at the same time, are out); taken, new ones.
         let pictures = |r: std::ops::Range<usize>| got[r].iter().map(|g| g.0).collect::<std::collections::BTreeSet<_>>().len();
-        assert_eq!(pictures(1..still), 1);
+        assert_eq!(pictures(still - 3..still), 1);
+        assert!(pictures(0..still) <= 4);
         assert!(pictures(still..got.len()) > 5);
         let _ = std::fs::remove_dir_all(&dir);
     }

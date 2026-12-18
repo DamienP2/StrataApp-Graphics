@@ -74,6 +74,92 @@ fn grain_of(t: i128, (num, den): (u64, u64), now: u64, last: Option<u64>) -> Opt
     }
 }
 
+/// The pictures of a channel as the lines its grains carry, in v210 (fill
+/// and key): every line of a picture, or, interlaced, the lines of one
+/// field of it (a grain is a field: even the top one, odd the bottom).
+pub(crate) struct Fields {
+    width: usize,
+    stride: usize,
+    interlaced: bool,
+    /// Interlaced: each field's lines mixed with the lines around them
+    /// (`colorspace::field_lines_filtered`), against interline twitter.
+    filter: bool,
+    /// The last frame converted (one per field in interlaced), and its v210
+    /// (fill, key): only the rows that changed are converted again
+    /// (graphics are mostly still).
+    last: [Option<Arc<Frame>>; 2],
+    v210: [(Vec<u8>, Vec<u8>); 2],
+    /// Filtered: the lines each field's v210 was made from, and those
+    /// being made.
+    lines: [Vec<u8>; 2],
+    making: Vec<u8>,
+    /// The last picture given, whichever its field.
+    latest: Option<Arc<Frame>>,
+    /// Threads converting a picture.
+    threads: usize,
+}
+
+impl Fields {
+    pub(crate) fn new(size: (u32, u32), interlaced: bool, filter: bool) -> Fields {
+        let stride = strata_mxl::v210_stride(size.0);
+        let lines = if interlaced { size.1 / 2 } else { size.1 } as usize;
+        let buffers = || (vec![0; stride * lines], vec![0; stride * lines]);
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4);
+        Fields {
+            width: size.0 as usize,
+            stride,
+            interlaced,
+            filter: interlaced && filter,
+            last: [None, None],
+            v210: [buffers(), if interlaced { buffers() } else { Default::default() }],
+            lines: Default::default(),
+            making: Vec::new(),
+            latest: None,
+            threads,
+        }
+    }
+
+    /// The rows of `frame` a grain carries (all, or those of `field`) in
+    /// v210: fill, key.
+    pub(crate) fn convert(&mut self, frame: &Arc<Frame>, field: usize) -> (&[u8], &[u8]) {
+        let slot = if self.interlaced { field % 2 } else { 0 };
+        self.latest = Some(frame.clone());
+        let old = self.last[slot].as_ref();
+        // The same picture again (nothing moved): its v210 is ready.
+        if old.is_some_and(|o| Arc::ptr_eq(o, frame)) {
+            return (&self.v210[slot].0, &self.v210[slot].1);
+        }
+        let same_size = old.is_some_and(|o| (o.width, o.height) == (frame.width, frame.height));
+        let row = self.width * 4;
+        let (fill, key) = &mut self.v210[slot];
+        if self.filter {
+            // The field's lines, mixed with those around them; against
+            // the ones this field's v210 was made from.
+            crate::colorspace::field_lines_filtered(&frame.data, row, slot, &mut self.making);
+            let old = same_size.then_some(self.lines[slot].as_slice());
+            crate::colorspace::grain_v210_fill_key(&self.making, old, row, (0, 1), fill, key, self.stride, self.threads);
+            std::mem::swap(&mut self.making, &mut self.lines[slot]);
+        } else {
+            let old = old.filter(|_| same_size).map(|o| o.data.as_slice());
+            let rows = if self.interlaced { (slot, 2) } else { (0, 1) };
+            crate::colorspace::grain_v210_fill_key(&frame.data, old, row, rows, fill, key, self.stride, self.threads);
+        }
+        self.last[slot] = Some(frame.clone());
+        (&self.v210[slot].0, &self.v210[slot].1)
+    }
+
+    /// What a grain left empty is given (its frame did not come): the last
+    /// picture again — interlaced, the lines of `field` of that picture, so
+    /// that the two fields are of the same instant (a still). Never this
+    /// field's own last lines: they are of the picture before (two fields
+    /// earlier), and showing them after a newer field steps back in time.
+    /// None before the first picture.
+    pub(crate) fn hold(&mut self, field: usize) -> Option<(&[u8], &[u8])> {
+        let latest = self.latest.clone()?;
+        Some(self.convert(&latest, field))
+    }
+}
+
 pub struct MxlOutput {
     name: String,
     width: usize,
@@ -85,13 +171,8 @@ pub struct MxlOutput {
     key: strata_mxl::VideoWriter,
     audio: strata_mxl::AudioWriter,
     mixer: Option<Arc<Mixer>>,
-    /// The last frame converted (one per field in interlaced), and its v210
-    /// (fill, key): only the rows that changed are converted again
-    /// (graphics are mostly still).
-    last: [Option<Arc<Frame>>; 2],
-    v210: [(Vec<u8>, Vec<u8>); 2],
-    /// Threads converting a picture.
-    threads: usize,
+    /// Its pictures as the lines of its grains.
+    fields: Fields,
     /// MXL's clock (TAI) minus the system's (UTC), in ns: where a tick of
     /// the channel falls on the grains. Kept unless it moves by more than
     /// `DRIFT_NS` (a tick then always lands on the same grain).
@@ -105,7 +186,10 @@ pub struct MxlOutput {
 
 impl MxlOutput {
     /// Creates the three flows (`label`: how the Core names the source).
-    /// Interlaced, `rate` counts fields: each picture pushed is one field.
+    /// Interlaced, `rate` counts fields: each picture pushed is one field
+    /// (`filter`: its lines mixed with those around them, against
+    /// interline twitter).
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         mxl: &strata_mxl::Mxl,
         flows: &Flows,
@@ -113,6 +197,7 @@ impl MxlOutput {
         size: (u32, u32),
         rate: (u32, u32),
         interlaced: bool,
+        filter: bool,
         mixer: Option<Arc<Mixer>>,
     ) -> Result<MxlOutput, OutputError> {
         // MXL counts frames (its grains are the fields).
@@ -142,9 +227,6 @@ impl MxlOutput {
             .audio_writer(strata_mxl::flow_id(&flows.audio), label, CHANNELS as u32)
             .map_err(m)?;
         let stride = strata_mxl::v210_stride(size.0);
-        let lines = if interlaced { size.1 / 2 } else { size.1 } as usize;
-        let buffers = || (vec![0; stride * lines], vec![0; stride * lines]);
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4);
         Ok(MxlOutput {
             name: label.to_string(),
             width: size.0 as usize,
@@ -156,40 +238,12 @@ impl MxlOutput {
             key,
             audio,
             mixer,
-            last: [None, None],
-            v210: [buffers(), if interlaced { buffers() } else { Default::default() }],
-            threads,
+            fields: Fields::new(size, interlaced, filter),
             drift: None,
             audio_end: None,
             pcm: Vec::new(),
             filled: 0,
         })
-    }
-
-    /// The rows of `frame` this grain carries (all, or one field's) in v210.
-    fn convert(&mut self, frame: &Arc<Frame>, field: usize) {
-        let slot = if self.interlaced { field } else { 0 };
-        let old = self.last[slot].as_ref();
-        // The same picture again (nothing moved): its v210 is ready.
-        if old.is_some_and(|o| Arc::ptr_eq(o, frame)) {
-            return;
-        }
-        let old = old
-            .filter(|o| (o.width, o.height) == (frame.width, frame.height))
-            .map(|o| o.data.as_slice());
-        let (fill, key) = &mut self.v210[slot];
-        let rows = if self.interlaced { (field, 2) } else { (0, 1) };
-        crate::colorspace::grain_v210_fill_key(
-            &frame.data,
-            old,
-            self.width * 4,
-            rows,
-            fill,
-            key,
-            self.stride,
-            self.threads,
-        );
-        self.last[slot] = Some(frame.clone());
     }
 
     /// The grain of the tick `at`: the instant of that tick on MXL's clock,
@@ -256,13 +310,13 @@ impl OutputSink for MxlOutput {
         let Some(index) = self.index_of(at) else {
             return Err(OutputError::Dropped);
         };
-        // Empty grains before it: the previous picture again (each field its own).
+        // Empty grains before it: the last picture again (interlaced: its
+        // lines of that field, see `Fields::hold`).
         for g in holes(self.fill.last_index(), index, self.fill.now_index()) {
             let slot = if self.interlaced { (g % 2) as usize } else { 0 };
-            if self.last[slot].is_none() {
+            let Some((fill, key)) = self.fields.hold(slot) else {
                 continue;
-            }
-            let (fill, key) = &self.v210[slot];
+            };
             self.fill
                 .write_grain_v210_index(fill, self.stride, g)
                 .map_err(OutputError::Message)?;
@@ -276,9 +330,8 @@ impl OutputSink for MxlOutput {
         }
         // Interlaced, the grains are the fields: even the top one, odd the bottom.
         let field = if self.interlaced { (index % 2) as usize } else { 0 };
-        self.convert(frame, field);
         let second = field == 1;
-        let (fill, key) = &self.v210[field];
+        let (fill, key) = self.fields.convert(frame, field);
         self.fill
             .write_grain_v210_index(fill, self.stride, index)
             .map_err(OutputError::Message)?;
@@ -346,5 +399,94 @@ mod tests {
         assert_eq!(grain_of(95 * p, (50, 1), 100, Some(100)), Some(101));
         assert_eq!(grain_of(95 * p, (50, 1), 100, Some(101)), Some(102));
         assert_eq!(grain_of(95 * p, (50, 1), 100, Some(102)), None);
+    }
+
+    /// A picture with the rows in `lit` white and opaque.
+    fn picture(w: u32, h: u32, lit: impl Fn(u32) -> bool) -> Arc<Frame> {
+        let mut f = Frame::blank(w, h);
+        for y in (0..h).filter(|y| lit(*y)) {
+            f.data[(y * w * 4) as usize..((y + 1) * w * 4) as usize].fill(255);
+        }
+        Arc::new(f)
+    }
+
+    /// What a field of a picture is in v210 (fill and key together).
+    fn v210_of(frame: &Arc<Frame>, field: usize, filter: bool) -> Vec<u8> {
+        let mut f = Fields::new((frame.width, frame.height), true, filter);
+        let (fill, key) = f.convert(frame, field);
+        [fill, key].concat()
+    }
+
+    /// A field whose picture did not come is given the last picture's
+    /// lines of that field (the two fields of one instant: a still), never
+    /// its own lines of two fields ago (a step back in time).
+    #[test]
+    fn a_missing_field_holds_the_last_picture() {
+        // Something going down: A (top field), then B (bottom field); the
+        // next top field is missing.
+        let a = picture(96, 16, |y| (2..6).contains(&y));
+        let b = picture(96, 16, |y| (6..10).contains(&y));
+        let mut f = Fields::new((96, 16), true, false);
+        assert!(f.hold(0).is_none());
+        f.convert(&a, 0);
+        f.convert(&b, 1);
+        let held: Vec<u8> = {
+            let (fill, key) = f.hold(0).unwrap();
+            [fill, key].concat()
+        };
+        assert_eq!(held, v210_of(&b, 0, false));
+        assert_ne!(held, v210_of(&a, 0, false));
+        // The same field once more (two missing): still B.
+        let again: Vec<u8> = {
+            let (fill, key) = f.hold(1).unwrap();
+            [fill, key].concat()
+        };
+        assert_eq!(again, v210_of(&b, 1, false));
+        // Then the pictures go on: only what changed is converted again,
+        // and it is the field of the new picture.
+        let c = picture(96, 16, |y| (10..14).contains(&y));
+        let (fill, key) = f.convert(&c, 0);
+        assert_eq!([fill, key].concat(), v210_of(&c, 0, false));
+        // Progressive: the whole last picture.
+        let mut p = Fields::new((96, 16), false, false);
+        let whole: Vec<u8> = {
+            let (fill, key) = p.convert(&a, 0);
+            [fill, key].concat()
+        };
+        let (fill, key) = p.hold(0).unwrap();
+        assert_eq!([fill, key].concat(), whole);
+    }
+
+    /// A detail one line high is on one field only (it blinks); with the
+    /// filter it is on both, and the key with it. What is not a detail (a
+    /// flat picture) is left as it is.
+    #[test]
+    fn the_field_filter_shares_a_line_between_the_fields() {
+        let blank = picture(96, 16, |_| false);
+        let hairline = picture(96, 16, |y| y == 7);
+        // Line 7 is of the bottom field: nothing of it on the top one…
+        assert_eq!(v210_of(&hairline, 0, false), v210_of(&blank, 0, false));
+        assert_ne!(v210_of(&hairline, 1, false), v210_of(&blank, 1, false));
+        // … filtered, on both.
+        assert_ne!(v210_of(&hairline, 0, true), v210_of(&blank, 0, true));
+        assert_ne!(v210_of(&hairline, 1, true), v210_of(&blank, 1, true));
+        // A box of several lines keeps its inside; a flat picture is the same.
+        let flat = picture(96, 16, |_| true);
+        assert_eq!(v210_of(&flat, 0, true), v210_of(&flat, 0, false));
+        assert_eq!(v210_of(&blank, 1, true), v210_of(&blank, 1, false));
+        // The lines mixed 1-2-1: a quarter above and below, half on its own.
+        let mut out = Vec::new();
+        crate::colorspace::field_lines_filtered(&hairline.data, 96 * 4, 0, &mut out);
+        assert_eq!(out.len(), 96 * 4 * 8);
+        // Top field lines 6 and 8 (the 4th and 5th of the field) see line 7 at a quarter.
+        assert_eq!((out[3 * 96 * 4], out[4 * 96 * 4], out[2 * 96 * 4]), (64, 64, 0));
+        crate::colorspace::field_lines_filtered(&hairline.data, 96 * 4, 1, &mut out);
+        assert_eq!(out[3 * 96 * 4], 128);
+        // Kept from frame to frame: the rows that did not change are not converted again.
+        let mut f = Fields::new((96, 16), true, true);
+        f.convert(&hairline, 0);
+        let moved = picture(96, 16, |y| y == 9);
+        let (fill, key) = f.convert(&moved, 0);
+        assert_eq!([fill, key].concat(), v210_of(&moved, 0, true));
     }
 }
