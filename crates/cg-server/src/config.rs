@@ -227,8 +227,10 @@ pub struct ChannelConfig {
     /// The design the main picture shows while no project is loaded (see [`slate_style`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slate_style: Option<SlateStyle>,
-    /// Frames rendered ahead of when they are sent (each on its own thread):
-    /// absorbs a slow frame now and then, at the cost of that much delay.
+    /// Frames rendered ahead of when they are sent while nothing moves on
+    /// air (as many render threads): how long after a command its first
+    /// frame goes out. While something moves the engine renders further
+    /// ahead (`engine::QUEUE_MS`), except graphics following a camera.
     #[serde(default = "default_render_ahead")]
     pub render_ahead: u32,
     /// The live input under the graphics (the source wired after the

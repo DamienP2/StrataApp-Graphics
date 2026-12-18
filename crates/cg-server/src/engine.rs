@@ -1,19 +1,22 @@
 //! Playout: one clock thread per channel ticks at the channel frame rate,
 //! advances the timelines, notifies clients and feeds the channel's outputs.
 //!
-//! Smoothness comes from three things:
+//! Smoothness comes from four things:
 //! - the clock aims at absolute deadlines (start + n × period), sleeping most
 //!   of the way and spinning the last fraction of a millisecond, so it
 //!   neither drifts nor bunches frames up;
-//! - each picture is rendered ticks ahead of when it is sent, and each frame
-//!   goes out at its own instant (its grain in MXL): one rendered late is
-//!   waited for a little and written late rather than replaced by the next,
-//!   so what moves keeps an even pace; one that never comes leaves its
-//!   instant to the output (the previous picture again);
-//! - each output sends from its own thread, the frames in turn (a few kept
-//!   while it is behind, each written at its own instant, late rather than
-//!   lost): a slow one holds back neither the renderer nor the other
-//!   outputs. Frames are shared, never copied.
+//! - the pictures are rendered ahead, in a line ([`Line`]): a few frames
+//!   (`QUEUE_MS`) while something moves, `render_ahead` while nothing does.
+//!   The state moves on one frame each time one is asked for, and one is
+//!   asked for only while the line has room: a frame that takes long empties
+//!   the line instead of being lost, and when the line is empty the output
+//!   keeps its picture one grain more and the frames go on in turn, none
+//!   passed (a slip: what moves never steps twice at once);
+//! - each frame goes out in a grain of its own in MXL, at the grain's
+//!   instant, up to `LATE` grains late;
+//! - each output sends from its own thread, the frames in turn: a slow one
+//!   holds back neither the renderer nor the other outputs. Frames are
+//!   shared, never copied.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -155,8 +158,9 @@ type RenderJob = (u64, Option<Arc<Project>>, ChannelState, f64);
 type Timed = (Arc<Frame>, SystemTime);
 
 /// Frames an output's thread may be behind by: each goes out at its own
-/// instant, late (MXL keeps 200 ms); beyond, the oldest goes.
-const QUEUED: usize = 3;
+/// instant, late (as many as come at once after a late one, `LATE` + 1, and
+/// one being written); beyond, the oldest goes.
+const QUEUED: usize = 4;
 
 /// The next frames for one output's thread, in turn.
 #[derive(Default)]
@@ -272,17 +276,159 @@ fn output_loop(
 
 // --------------------------------------------------------------- pictures --
 
-/// Ticks a frame not rendered at its tick is waited for (it then goes out
-/// late, at its own instant).
-const WAIT: u64 = 2;
+/// How far ahead the frames are rendered while something moves on air, ms
+/// (a whole number of frames of the channel, [`queue_frames`]): what a
+/// frame may take over its period before the output misses one. It is also
+/// how long after a command its first frame goes out while something moves
+/// (while nothing does: `render_ahead` frames, as before).
+const QUEUE_MS: f64 = 100.0;
 
-/// Frames finished by the render threads, by tick.
+/// The frames of `QUEUE_MS` at a channel's rate: 5 at 50 frames a second,
+/// 6 at 59.94, 3 at 25 and 30 (never fewer: 120 ms at 25).
+fn queue_frames(period: Duration) -> u64 {
+    let ms = period.as_secs_f64() * 1000.0;
+    if ms <= 0.0 {
+        return 5;
+    }
+    ((QUEUE_MS / ms).round() as u64).clamp(3, 8)
+}
+
+/// Grains a frame may be written late in, its own instant kept (the Core
+/// reads its sources three frames behind now: two late are not repeated).
+const LATE: u64 = 2;
+
+/// Ticks the first frame of the line is waited for before it is passed (a
+/// render thread that never answers must not hold the picture for good): 2 s.
+fn give_up(period: Duration) -> u64 {
+    (2.0 / period.as_secs_f64().max(0.001)).ceil() as u64
+}
+
+/// Slips remembered at most (given back when the picture is still).
+const DEBT_MAX: u64 = 250;
+
+/// The frames asked for and not sent yet, in turn: the pre-render queue of
+/// a channel (every picture of the channel renders the same frames).
+///
+/// Frames are numbered as asked (one step of the state each). The clock
+/// sends the first of the line at each tick, into the next free grain; a
+/// frame not rendered at its tick is waited for: it goes into its own grain
+/// up to `LATE` ticks late, and beyond, into the oldest grain still
+/// writable, the grains before left to the previous picture (a slip). The
+/// frames behind it follow in turn, one a grain: none is ever passed, so
+/// what moves on air never jumps. Frames are asked for only while the line
+/// has room ([`Line::room`]): the state never runs away from the picture.
+#[derive(Debug, Default)]
+struct Line {
+    /// The first frame not sent yet, and the next one to ask for.
+    first: u64,
+    next: u64,
+    /// The tick (grain) the last frame sent went into.
+    grain: Option<u64>,
+    /// The tick `first` became the first of the line.
+    since: u64,
+    /// Grains left empty not given back yet: the state is that many steps
+    /// behind the clock. Given back while the picture is still (frames of
+    /// the line, all the same, dropped: nobody sees it).
+    debt: u64,
+}
+
+impl Line {
+    /// Frames asked for and not sent yet.
+    fn waiting(&self) -> u64 {
+        self.next - self.first
+    }
+
+    /// Whether another frame may be asked for, the line `depth` deep.
+    fn room(&self, depth: u64) -> bool {
+        self.waiting() < depth
+    }
+
+    /// Asks for the next frame at tick `now`: its number, and the tick it
+    /// goes out at when every frame before it is on time.
+    fn ask(&mut self, now: u64) -> (u64, u64) {
+        let planned = match self.grain {
+            Some(g) => (g + 1 + self.waiting()).max(now + 1),
+            None => now + 1 + self.waiting(),
+        };
+        if self.waiting() == 0 {
+            self.since = now;
+        }
+        self.next += 1;
+        (self.next - 1, planned)
+    }
+
+    /// The grain the first of the line takes at tick `now` (`None`: the
+    /// grain of now is taken already).
+    fn free_grain(&self, now: u64) -> Option<u64> {
+        let g = match self.grain {
+            Some(g) => (g + 1).max(now.saturating_sub(LATE)),
+            None => now,
+        };
+        (g <= now).then_some(g)
+    }
+
+    /// Sends the first of the line at tick `now`: its number, its grain
+    /// and the grains left empty before it.
+    fn send(&mut self, now: u64) -> Option<(u64, u64, u64)> {
+        if self.waiting() == 0 {
+            return None;
+        }
+        let g = self.free_grain(now)?;
+        let empty = self.grain.map_or(0, |l| g - (l + 1));
+        self.debt = (self.debt + empty).min(DEBT_MAX);
+        self.grain = Some(g);
+        self.first += 1;
+        self.since = now;
+        Some((self.first - 1, g, empty))
+    }
+
+    /// Drops the first of the line unsent (never rendered, or the same
+    /// picture as the one on air); its number.
+    fn drop_first(&mut self, now: u64) -> Option<u64> {
+        if self.waiting() == 0 {
+            return None;
+        }
+        self.first += 1;
+        self.since = now;
+        Some(self.first - 1)
+    }
+
+    /// Ticks the first of the line has been the first.
+    fn waited(&self, now: u64) -> u64 {
+        now.saturating_sub(self.since)
+    }
+
+    /// How deep the line is kept. `still` (the frames waiting are all the
+    /// picture on air): `ahead` frames, as few as a frame needs to render,
+    /// one more while a slip is to give back. `follows` (the graphics
+    /// follow a camera, known no further ahead): `ahead`. Else `moving`.
+    fn depth(&self, still: bool, follows: bool, ahead: u64, moving: u64) -> u64 {
+        if follows {
+            ahead
+        } else if still {
+            ahead + u64::from(self.debt > 0)
+        } else {
+            moving.max(ahead)
+        }
+    }
+
+    /// The picture is still and, a frame just sent, the line holds more
+    /// than the `ahead` - 1 frames it keeps then: the slips to give back
+    /// now, as many frames dropped from the line (the rest of the surplus
+    /// goes by itself, no frame asked for meanwhile).
+    fn give_back(&mut self, ahead: u64) -> u64 {
+        let keep = ahead.saturating_sub(1);
+        let n = self.waiting().saturating_sub(keep).min(self.debt);
+        self.debt -= n;
+        n
+    }
+}
+
+/// Frames finished by the render threads, by number.
 type Done = Arc<Mutex<std::collections::BTreeMap<u64, Arc<Frame>>>>;
 
 /// One picture (main or a rendition) with outputs: its render threads, the
-/// frames they finished, and its outputs. The frame of tick n is sent at tick
-/// n + `ahead`: a frame that takes a little longer than one period to render
-/// (a big picture loading, a busy moment) is still on time.
+/// frames they finished, and its outputs.
 struct Picture {
     /// "main" or the rendition's id.
     id: String,
@@ -290,13 +436,12 @@ struct Picture {
     settings: crate::config::OutputsConfig,
     jobs: mpsc::SyncSender<RenderJob>,
     done: Done,
+    /// Frames rendered ahead while nothing moves (its render threads).
     ahead: u64,
-    /// The tick of the next frame to send.
-    next: Option<u64>,
-    /// Ticks whose frame was asked for and not sent yet.
+    /// Frames asked for and not sent yet.
     asked: std::collections::BTreeSet<u64>,
-    /// One frame.
-    period: Duration,
+    /// The last frame sent.
+    sent: Option<Arc<Frame>>,
     stats: Arc<PictureStats>,
     outputs: Vec<OutputThread>,
     /// The live source under the graphics (it then holds the outputs).
@@ -307,66 +452,48 @@ struct Picture {
 }
 
 impl Picture {
-    /// Gives the outputs each frame rendered, in turn, at its own instant
-    /// (its grain in MXL: grain N carries the picture of tick N). One not
-    /// ready at its tick is waited for (`WAIT` ticks: the Core reads its
-    /// sources some way behind now) and goes out late, at its instant; one
-    /// that never comes (not asked for, the render threads busy; or too
-    /// late) is passed, its instant left to the output (MXL: the previous
-    /// picture again).
-    fn dispatch(&mut self, tick: u64, at: SystemTime) {
-        let Some(due) = tick.checked_sub(self.ahead) else {
-            return;
-        };
-        let mut out = Vec::new();
-        {
-            let mut done = lock(&self.done);
-            // Passed, then rendered after all: too late.
-            if let Some(next) = self.next {
-                done.retain(|n, _| *n >= next);
-            }
-            loop {
-                // The tick after the last sent; at first, the first asked or rendered.
-                let first = done.keys().next().copied().into_iter().chain(self.asked.first().copied()).min();
-                let Some(k) = self.next.or(first) else {
-                    break;
-                };
-                if k > due {
-                    break;
-                }
-                if let Some(f) = done.remove(&k) {
-                    self.asked.remove(&k);
-                    out.push((k, f));
-                    self.next = Some(k + 1);
-                } else if self.asked.contains(&k) {
-                    // Not rendered yet: waited for, then passed.
-                    if due - k < WAIT {
-                        break;
-                    }
-                    self.asked.remove(&k);
-                    self.stats.passed();
-                    self.next = Some(k + 1);
-                } else {
-                    // Never asked (the clock skipped it): the next one there is.
-                    let later = done.keys().next().copied().into_iter().chain(self.asked.range(k..).next().copied()).min();
-                    self.next = Some(later.unwrap_or(due + 1).clamp(k + 1, due + 1));
-                }
-            }
-        }
-        for (k, frame) in out {
-            // Its own instant (the ticks are on a grid).
-            let back = self.period * (due - k).min(u64::from(u32::MAX)) as u32;
-            let at = at.checked_sub(back).unwrap_or(at);
-            if let Some(m) = &self.mixer {
-                m.send(frame.clone(), at);
-            }
-            for o in &self.outputs {
-                o.send(frame.clone(), at);
-            }
-        }
+    /// Whether frame `seq` is rendered (or was never asked of this picture:
+    /// one opened since).
+    fn has(&self, seq: u64) -> bool {
+        !self.asked.contains(&seq) || lock(&self.done).contains_key(&seq)
     }
 
-    /// Asks for a frame; skipped when the render threads are that far behind.
+    /// Whether every frame it waits for is rendered and is the picture on
+    /// air (nothing moves).
+    fn still(&self) -> bool {
+        let done = lock(&self.done);
+        self.asked.iter().all(|n| {
+            done.get(n)
+                .zip(self.sent.as_ref())
+                .is_some_and(|(f, s)| Arc::ptr_eq(f, s))
+        })
+    }
+
+    /// Frame `seq` taken from the line, if it has it.
+    fn take(&mut self, seq: u64) -> Option<Arc<Frame>> {
+        self.asked.remove(&seq);
+        let mut done = lock(&self.done);
+        // Passed, then rendered after all: gone.
+        done.retain(|n, _| *n >= seq);
+        done.remove(&seq)
+    }
+
+    /// Gives frame `seq` to the outputs for the instant `at` (the instant
+    /// of its grain, wherever now is).
+    fn send(&mut self, seq: u64, at: SystemTime) {
+        let Some(frame) = self.take(seq) else {
+            return;
+        };
+        if let Some(m) = &self.mixer {
+            m.send(frame.clone(), at);
+        }
+        for o in &self.outputs {
+            o.send(frame.clone(), at);
+        }
+        self.sent = Some(frame);
+    }
+
+    /// Asks for a frame (the line never asks for more than the job queue holds).
     fn request(&mut self, job: RenderJob) {
         let n = job.0;
         match self.jobs.try_send(job) {
@@ -389,6 +516,55 @@ impl Picture {
             o.close();
         }
     }
+}
+
+/// Sends, at tick `now` (the instant `at`), the frames of the line that are
+/// due and rendered by every picture, each into its grain; then, while
+/// nothing moves, gives back the slips. Whether nothing moves.
+fn dispatch(line: &mut Line, pictures: &mut [Picture], now: u64, at: SystemTime, period: Duration) -> bool {
+    loop {
+        if line.waiting() == 0 || line.free_grain(now).is_none() {
+            break;
+        }
+        if !pictures.iter().all(|p| p.has(line.first)) {
+            // Never coming (a render thread gone): passed.
+            if line.waited(now) > give_up(period) + line.waiting() {
+                if let Some(seq) = line.drop_first(now) {
+                    for p in pictures.iter_mut() {
+                        p.take(seq);
+                        p.stats.passed();
+                    }
+                }
+                continue;
+            }
+            break;
+        }
+        let Some((seq, grain, empty)) = line.send(now) else {
+            break;
+        };
+        // The instant of its grain (the ticks are on a grid).
+        let back = period * (now - grain).min(u64::from(u32::MAX)) as u32;
+        let at = at.checked_sub(back).unwrap_or(at);
+        for p in pictures.iter_mut() {
+            p.stats.slipped(empty);
+            p.send(seq, at);
+        }
+    }
+    let still = pictures.iter().all(|p| p.still());
+    if still {
+        let ahead = pictures.iter().map(|p| p.ahead).max().unwrap_or(1);
+        for _ in 0..line.give_back(ahead) {
+            if let Some(seq) = line.drop_first(now) {
+                for p in pictures.iter_mut() {
+                    p.take(seq);
+                }
+            }
+        }
+    }
+    for p in pictures.iter() {
+        p.stats.set_queue(line.waiting());
+    }
+    still
 }
 
 /// The pictures of a live source as they came, to key the graphics over
@@ -532,10 +708,12 @@ fn render_loop(
     done: Done,
     stats: Arc<PictureStats>,
     cache: Arc<FrameCache>,
+    // Nothing loaded: the slate (or nothing), drawn once, the same frame
+    // every time, whichever thread (the line then knows nothing moves).
+    idle: Arc<Mutex<Option<Arc<Frame>>>>,
+    keep: usize,
 ) {
     crate::rt::prioritize(crate::rt::Work::Render);
-    // Nothing loaded: the slate (or nothing), drawn once, the same frame every time.
-    let mut idle: Option<Arc<Frame>> = None;
     loop {
         let job = lock(&rx).recv();
         let Ok((tick, project, channel, shown_ms)) = job else {
@@ -544,7 +722,7 @@ fn render_loop(
         let t = Instant::now();
         let frame = match project {
             Some(p) => renderer.render_channel_cached(&p, &channel, out, &tz, shown_ms, &cache),
-            None => idle
+            None => lock(&idle)
                 .get_or_insert_with(|| {
                     Arc::new(match &slate {
                         Some(s) => renderer.render_idle(s, out),
@@ -556,9 +734,8 @@ fn render_loop(
         stats.rendered(t.elapsed());
         let mut d = lock(&done);
         d.insert(tick, frame);
-        // Never more than a few waiting (nothing sends them while stopping):
-        // the frames ahead (4 at most) and one.
-        while d.len() > 5 {
+        // Never more than the line holds (nothing sends them while stopping).
+        while d.len() > keep {
             d.pop_first();
         }
     }
@@ -602,11 +779,14 @@ fn build_picture(
             OutputThread::start(o, s, state.output_status.clone(), cfg.id.clone())
         })
         .collect();
-    // As many threads as frames ahead: each frame has a period per thread to render.
-    let (jobs, rx) = mpsc::sync_channel::<RenderJob>(1);
+    // As many threads as frames ahead while nothing moves; the jobs of the
+    // whole line wait for them.
+    let depth = queue_frames(cfg.frame_rate.frame_duration()).max(ahead as u64) as usize + 2;
+    let (jobs, rx) = mpsc::sync_channel::<RenderJob>(depth);
     let rx = Arc::new(Mutex::new(rx));
     let done: Done = Default::default();
     let cache = Arc::new(FrameCache::new());
+    let idle: Arc<Mutex<Option<Arc<Frame>>>> = Default::default();
     let renders = (0..ahead)
         .map(|k| {
             std::thread::Builder::new()
@@ -618,14 +798,14 @@ fn build_picture(
                     let slate = cfg.slate_of(id);
                     let live = state.inputs.clone();
                     let (rx, done, stats) = (rx.clone(), done.clone(), stats.clone());
-                    let cache = cache.clone();
+                    let (cache, idle) = (cache.clone(), idle.clone());
                     let scope = format!("{}/{id}", cfg.id);
                     move || {
                         let mut r = Renderer::new(assets);
                         r.set_live(live);
                         // Its render threads share what widgets remember.
                         r.set_scope(scope);
-                        render_loop(r, out, tz, slate, rx, done, stats, cache)
+                        render_loop(r, out, tz, slate, rx, done, stats, cache, idle, depth)
                     }
                 })
                 .expect("spawn render thread")
@@ -649,9 +829,8 @@ fn build_picture(
         jobs,
         done,
         ahead: ahead as u64,
-        next: None,
         asked: Default::default(),
-        period: cfg.frame_rate.frame_duration(),
+        sent: None,
         stats,
         outputs,
         mixer,
@@ -914,6 +1093,9 @@ fn clock(
     let mut n: u64 = 0;
     let mut saved_at = Instant::now();
     let mut behind = Behind::default();
+    // The frames asked for and not sent yet, and whether the graphics follow a camera.
+    let mut line = Line::default();
+    let mut follows = false;
     let (opened_tx, opened_rx) = mpsc::channel::<Opening>();
     while !stop.load(Ordering::Relaxed) {
         n += 1;
@@ -929,43 +1111,56 @@ fn clock(
             n += tick.skipped;
         }
         let at = tick.at;
-        for p in &mut pictures {
-            p.dispatch(n, at);
-        }
-        let (project, snapshot) = rt.block_on(advance(state, ch, &mut saved_at, &mut behind));
-        // Its picture under the graphics keyed here: delayed as at the
-        // mixer (the operator's switches never change it).
-        let held = keyed_frames(&state.config.load().inputs, ch.config.load().background.as_deref(), project.as_deref());
-        for p in &pictures {
-            if let Some(m) = &p.mixer {
-                m.held.store((period * held).as_micros() as u64, Ordering::Relaxed);
+        let still = dispatch(&mut line, &mut pictures, n, at, period);
+        // Graphics following a camera are drawn for where it looks when
+        // they are shown: not known further ahead than its delay at the
+        // mixer, set for `render_ahead` frames.
+        let ahead = pictures.iter().map(|p| p.ahead).max().unwrap_or(1);
+        let depth = line.depth(still, follows, ahead, queue_frames(period));
+        // One step of the state a frame, as many frames as the line has
+        // room for (one a tick as a rule; several after a long frame, or
+        // when something starts moving).
+        let mut asked = 0;
+        while line.room(depth) && asked < depth {
+            asked += 1;
+            let (seq, planned) = line.ask(n);
+            let (project, snapshot) = rt.block_on(advance(state, ch, &mut saved_at, &mut behind));
+            // Its picture under the graphics keyed here: delayed as at the
+            // mixer (the operator's switches never change it).
+            let held = keyed_frames(&state.config.load().inputs, ch.config.load().background.as_deref(), project.as_deref());
+            for p in &pictures {
+                if let Some(m) = &p.mixer {
+                    m.held.store((period * held).as_micros() as u64, Ordering::Relaxed);
+                }
             }
-        }
-        for p in &mut pictures {
-            // Shown `ahead` ticks from now.
-            let shown = at + period * p.ahead as u32;
+            // When it is shown: the instant of its grain.
+            let shown = at + period * (planned - n).min(u64::from(u32::MAX)) as u32;
+            let shown_ms = shown
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
             // Where the cameras its graphics follow look then (each its
-            // template's, late by their delay).
+            // template's, late by their delay), and the people they see
+            // (graphics behind them).
             let cameras = project
                 .as_ref()
                 .map(|pr| state.tracking.for_project(pr, shown, period))
                 .unwrap_or_default();
-            let shown_ms = shown
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
-            // Its output's graphics only (the antenne's when none is sent elsewhere).
-            let mut shown_state = if p.bus == 0 && !snapshot.routed() {
-                snapshot.clone()
-            } else {
-                snapshot.bus(p.bus)
-            };
-            shown_state.cameras = cameras;
-            // The people those cameras see then (graphics behind them).
-            shown_state.people = project
+            let people = project
                 .as_ref()
                 .map(|pr| state.people.for_project(pr, shown))
                 .unwrap_or_default();
-            p.request((n, project.clone(), shown_state, shown_ms));
+            follows = !cameras.is_empty() || !people.is_empty();
+            for p in &mut pictures {
+                // Its output's graphics only (the antenne's when none is sent elsewhere).
+                let mut shown_state = if p.bus == 0 && !snapshot.routed() {
+                    snapshot.clone()
+                } else {
+                    snapshot.bus(p.bus)
+                };
+                shown_state.cameras = cameras.clone();
+                shown_state.people = people.clone();
+                p.request((seq, project.clone(), shown_state, shown_ms));
+            }
         }
     }
     for p in pictures {
@@ -1438,15 +1633,154 @@ mod tests {
         // The first, then in turn those still waiting each time it was free
         // (the oldest gone beyond `QUEUED`); the last ones always.
         assert_eq!(got.first(), Some(&1));
-        assert_eq!(&got[got.len() - QUEUED..], &[8, 9, 10]);
+        let last: Vec<u64> = (11 - QUEUED as u64..=10).collect();
+        assert_eq!(&got[got.len() - QUEUED..], &last[..]);
         assert!(got.len() < 10 && got.windows(2).all(|w| w[0] < w[1]));
     }
 
-    /// Frames rendered ahead go out in tick order, each at its own instant:
-    /// one late is waited for and goes out late; one never asked for is
-    /// passed (its instant left to the output).
+    /// The line as the clock runs it, without render threads: `ready(seq)`
+    /// says at which tick a frame asked for at tick `asked` is rendered.
+    /// What went out: (frame, grain) in turn; the state steps at each tick.
+    fn run_line(
+        ticks: u64,
+        ahead: u64,
+        moving: u64,
+        still: impl Fn(u64) -> bool,
+        ready: impl Fn(u64, u64) -> u64,
+    ) -> (Vec<(u64, u64)>, Vec<u64>, Line) {
+        let mut line = Line::default();
+        let mut ready_at = std::collections::BTreeMap::new();
+        let (mut out, mut steps) = (Vec::new(), Vec::new());
+        for n in 1..=ticks {
+            while line.waiting() > 0 && line.free_grain(n).is_some() && ready_at[&line.first] <= n {
+                let (seq, grain, _) = line.send(n).unwrap();
+                out.push((seq, grain));
+            }
+            let quiet = (line.first..line.next).all(|k| still(k) && ready_at[&k] <= n);
+            if quiet {
+                for _ in 0..line.give_back(ahead) {
+                    line.drop_first(n);
+                }
+            }
+            let depth = line.depth(quiet, false, ahead, moving);
+            while line.room(depth) {
+                let (seq, _) = line.ask(n);
+                ready_at.insert(seq, ready(seq, n));
+            }
+            steps.push(line.next);
+        }
+        (out, steps, line)
+    }
+
+    /// On time, the frames go out one a tick, each `depth` ticks after it
+    /// was asked for, and the line stays `depth` deep.
     #[test]
-    fn frames_go_out_in_order_at_their_own_instant() {
+    fn the_line_keeps_its_depth() {
+        let (out, steps, line) = run_line(50, 2, 5, |_| false, |_, asked| asked + 1);
+        // One frame a grain, in turn, from the first tick a frame was ready.
+        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1), "{out:?}");
+        assert_eq!(line.waiting(), 5);
+        assert_eq!(line.debt, 0);
+        // One step of the state a tick once the line is full.
+        assert!(steps.windows(2).skip(1).all(|w| w[1] == w[0] + 1), "{steps:?}");
+        // Asked for at tick n, out at n + 5 (frame 20 was asked at tick 17:
+        // the first five at tick 1, then one a tick).
+        assert!(out.contains(&(20, 22)), "{out:?}");
+    }
+
+    /// A frame that takes as long as the line is deep empties it and no
+    /// more: no grain is missed, no frame passed.
+    #[test]
+    fn a_long_frame_empties_the_line_without_a_miss() {
+        // Frame 30 takes 5 ticks (100 ms at 50 frames a second), the others one.
+        let (out, _, line) = run_line(80, 2, 5, |_| false, |seq, asked| asked + if seq == 30 { 5 } else { 1 });
+        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1), "{out:?}");
+        assert_eq!(line.debt, 0);
+        // Seven ticks: its own grain still, written late (`LATE`).
+        let (out, _, line) = run_line(80, 2, 5, |_| false, |seq, asked| asked + if seq == 30 { 7 } else { 1 });
+        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1), "{out:?}");
+        assert_eq!(line.debt, 0);
+    }
+
+    /// A frame later than that slips: its grains are left to the previous
+    /// picture, then every frame goes out in turn, one a grain — what
+    /// moves never steps twice at once — and the line fills up again.
+    #[test]
+    fn a_late_frame_slips_and_none_is_passed() {
+        let (out, steps, line) = run_line(100, 2, 5, |_| false, |seq, asked| asked + if seq == 30 { 10 } else { 1 });
+        // Every frame, in turn.
+        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1), "{out:?}");
+        // One a grain, but for the three grains frame 30 left empty.
+        let gaps: Vec<(u64, u64)> = out.windows(2).filter(|w| w[1].1 != w[0].1 + 1).map(|w| (w[1].0, w[1].1 - w[0].1 - 1)).collect();
+        assert_eq!(gaps, vec![(30, 3)]);
+        assert_eq!(line.debt, 3);
+        // The state waited for the picture (no step while the line was
+        // full), then caught up: the line is as deep as before.
+        assert!(steps.windows(2).any(|w| w[1] == w[0]));
+        assert_eq!(line.waiting(), 5);
+    }
+
+    /// Rendering that cannot keep up (two periods a frame on one thread)
+    /// plays slower, evenly: every frame in turn, none passed.
+    #[test]
+    fn rendering_too_slow_plays_every_frame() {
+        let free = std::cell::Cell::new(0u64);
+        let (out, _, _) = run_line(200, 2, 5, |_| false, |_, asked| {
+            let done = free.get().max(asked) + 2;
+            free.set(done);
+            done
+        });
+        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 > w[0].1), "{out:?}");
+        assert!(out.len() >= 90, "{}", out.len());
+    }
+
+    /// While nothing moves the line is `ahead` deep (a command is on air
+    /// as soon as before); it grows when something starts, and shrinks
+    /// when it stops without the state losing a step. A slip is given back
+    /// then.
+    #[test]
+    fn the_line_is_short_while_nothing_moves() {
+        // Frames 40 to 99 move.
+        let moves = |k: u64| (40..100).contains(&k);
+        let (out, steps, line) = run_line(200, 2, 5, |k| !moves(k), |_, asked| asked + 1);
+        assert!(out.windows(2).all(|w| w[1].0 == w[0].0 + 1 && w[1].1 == w[0].1 + 1), "{out:?}");
+        assert_eq!(line.waiting(), 2);
+        // The state made as many steps as the clock ticks, the frames ahead aside.
+        assert_eq!(*steps.last().unwrap(), 200 + 2 - 1);
+        // Still: asked at n, out at n + 2.
+        assert!(out.contains(&(10, 12)), "{out:?}");
+        // The first frame that moves goes out two ticks after it was asked
+        // for too (a take is not delayed), the line growing behind it.
+        assert!(out.contains(&(40, 42)), "{out:?}");
+        // With a slip (frame 60, twelve ticks): given back once still.
+        let (out, steps, line) = run_line(200, 2, 5, |k| !moves(k), |seq, asked| asked + if seq == 60 { 12 } else { 1 });
+        assert!(out.windows(2).all(|w| w[1].1 > w[0].1), "{out:?}");
+        assert_eq!(line.debt, 0);
+        assert_eq!(*steps.last().unwrap(), 200 + 2 - 1);
+        // Only frames that did not move were dropped.
+        let sent: std::collections::BTreeSet<u64> = out.iter().map(|o| o.0).collect();
+        assert!((40..100).all(|k| sent.contains(&k)));
+    }
+
+    #[test]
+    fn the_line_is_a_tenth_of_a_second() {
+        let q = |num, den| queue_frames(cg_core::FrameRate::new(num, den).frame_duration());
+        assert_eq!((q(50, 1), q(60000, 1001), q(60, 1)), (5, 6, 6));
+        assert_eq!((q(25, 1), q(30000, 1001), q(24, 1)), (3, 3, 3));
+        // Following a camera: never deeper than `render_ahead`.
+        let line = Line::default();
+        assert_eq!(line.depth(false, true, 2, 5), 2);
+        assert_eq!(line.depth(false, false, 2, 5), 5);
+        assert_eq!(line.depth(true, false, 2, 5), 2);
+        assert_eq!(line.depth(false, false, 4, 3), 4);
+    }
+
+    /// The frames of the line go to the outputs in turn, each at the
+    /// instant of its own grain; one rendered late goes out late in its
+    /// grain, one later still leaves grains to the output (the previous
+    /// picture) and the next ones follow, none passed.
+    #[test]
+    fn frames_go_out_in_turn_at_the_instant_of_their_grain() {
         let got = Arc::new(Mutex::new(Vec::new()));
         struct Record(Arc<Mutex<Vec<(u64, SystemTime)>>>);
         impl OutputSink for Record {
@@ -1459,7 +1793,8 @@ mod tests {
             }
         }
         let perf = crate::perf::Perf::default();
-        let stats = perf.picture("c", "main", Duration::from_millis(20));
+        let period = Duration::from_millis(20);
+        let stats = perf.picture("c", "main", period);
         let out = OutputThread::start(
             Opened {
                 id: "o".into(),
@@ -1470,47 +1805,133 @@ mod tests {
             Arc::new(OutputStatus::default()),
             "c".into(),
         );
-        let (jobs, _rx) = mpsc::sync_channel(1);
-        let mut pic = Picture {
+        let (jobs, _rx) = mpsc::sync_channel(16);
+        let mut pics = vec![Picture {
             id: "main".into(),
             settings: Default::default(),
             jobs,
             done: Default::default(),
             ahead: 2,
-            next: None,
-            asked: [1, 2, 4, 5, 6].into(),
-            period: Duration::from_millis(20),
+            asked: Default::default(),
+            sent: None,
             stats,
             outputs: vec![out],
             mixer: None,
             renders: Vec::new(),
             bus: 0,
-        };
+        }];
         let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         let at = |tick: u64| base + Duration::from_millis(20 * tick);
         let frame = |t: u64| Arc::new(Frame::blank(t as u32, 1));
-        // Ticks 1, 2 and 4 rendered; 3 never asked for; 5 late (rendered
-        // after its tick, 7); 6 never comes.
-        for t in [1u64, 2, 4] {
-            lock(&pic.done).insert(t, frame(t));
+        // Frames 1 to 8 asked for at tick 1 (numbered from 0 by the line:
+        // drawn `seq + 1` wide). Rendered: 1 and 2 on time; 3 one tick
+        // late; 4 five ticks late; the others at once.
+        let mut line = Line::default();
+        for _ in 0..8 {
+            let (seq, _) = line.ask(1);
+            pics[0].request((seq, None, ChannelState::default(), 0.0));
         }
-        for tick in 3..=10 {
-            if tick == 8 {
-                lock(&pic.done).insert(5, frame(5));
+        let ready: [(u64, &[u64]); 5] = [(2, &[1, 2]), (5, &[3]), (6, &[5, 6, 7, 8]), (11, &[4]), (12, &[])];
+        for tick in 2..=16 {
+            for (t, frames) in ready {
+                if t == tick {
+                    for f in frames {
+                        lock(&pics[0].done).insert(f - 1, frame(*f));
+                    }
+                }
             }
-            if tick == 9 {
-                lock(&pic.done).insert(7, frame(7));
-            }
-            pic.dispatch(tick, at(tick));
+            dispatch(&mut line, &mut pics, tick, at(tick), period);
             // A tick apart (the output's thread keeps up).
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(5));
         }
-        pic.close();
+        for p in pics {
+            p.close();
+        }
         let got = lock(&got).clone();
-        let ticks: Vec<u64> = got.iter().map(|g| g.0).collect();
-        assert_eq!(ticks, vec![1, 2, 4, 5, 7]);
-        // Each at the instant of its tick (shown `ahead` ticks on), late or not.
-        assert!(got.iter().all(|(n, t)| *t == at(n + 2)), "{got:?}");
+        let grains: Vec<(u64, u64)> = got
+            .iter()
+            .map(|(n, t)| (*n, t.duration_since(base).unwrap().as_millis() as u64 / 20))
+            .collect();
+        // 1 and 2 at their ticks; 3 in its grain (4), written at tick 5;
+        // 4, ready at tick 11, in the oldest grain still writable (9: the
+        // grains 5 to 8 kept the picture of 3), then 5 to 8 a grain each.
+        assert_eq!(grains, vec![(1, 2), (2, 3), (3, 4), (4, 9), (5, 10), (6, 11), (7, 12), (8, 13)]);
+        assert_eq!(line.debt, 4);
+        assert_eq!(perf.counts("c").slipped, 4);
+    }
+
+    /// The clock, the line and real render threads together: a graphic
+    /// taken on a running channel goes out a frame a grain, in turn, each
+    /// at the instant of its grain; the grains missed (a busy test
+    /// machine) are counted as slips, and no frame is lost for them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_engine_sends_a_frame_a_grain() {
+        struct Record(Arc<Mutex<Vec<(usize, SystemTime)>>>);
+        impl OutputSink for Record {
+            fn name(&self) -> &str {
+                "rec"
+            }
+            fn push(&mut self, f: &Arc<Frame>, at: SystemTime) -> Result<(), OutputError> {
+                lock(&self.0).push((Arc::as_ptr(f) as usize, at));
+                Ok(())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("engine-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = crate::state::test_state(&dir, |c| {
+            // Small: the test build renders slowly.
+            c.channels[0].width = 320;
+            c.channels[0].height = 180;
+            c.channels[0].frame_rate = cg_core::FrameRate::new(50, 1);
+        });
+        let id = s.channels.keys().next().unwrap().clone();
+        let ch = s.channel(&id).unwrap().clone();
+        let pid = s.summaries().await[0].id.clone();
+        s.load_project(&id, Some(pid)).await.unwrap();
+        let cfg = ch.config.load_full();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let opened = vec![Opened { id: "o".into(), key: String::new(), sink: Box::new(Record(got.clone())) }];
+        let pictures = vec![build_picture(&s, &cfg, "main", &cfg.outputs, opened)];
+        let stop = Arc::new(AtomicBool::new(false));
+        let clock_thread = std::thread::spawn({
+            let (s, ch, stop, rt) = (s.clone(), ch.clone(), stop.clone(), tokio::runtime::Handle::current());
+            move || {
+                let stats = s.perf.clock(&ch.config.load().id);
+                clock(&rt, &s, &ch, pictures, &stop, &stats)
+            }
+        });
+        // Nothing on air, then a graphic taken (its animation runs).
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let still = lock(&got).len();
+        ch.state
+            .write()
+            .await
+            .apply(&ch.loaded.get().unwrap(), cg_core::Command::take("lower-third", "lower-third"))
+            .ok();
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        stop.store(true, Ordering::Relaxed);
+        clock_thread.join().unwrap();
+        let got = lock(&got).clone();
+        let period = Duration::from_millis(20);
+        // Each at the instant of a grain, later than the one before.
+        let grains: Vec<u128> = got
+            .iter()
+            .map(|(_, t)| t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() + 37_000_000_000)
+            .inspect(|ns| assert_eq!(ns % period.as_nanos(), 0))
+            .map(|ns| ns / period.as_nanos())
+            .collect();
+        assert!(grains.windows(2).all(|w| w[1] > w[0]), "{grains:?}");
+        assert!(still >= 5 && got.len() >= still + 10, "{still} then {}", got.len());
+        // The grains left empty are the slips counted, nothing else.
+        let empty: u128 = grains.windows(2).map(|w| w[1] - w[0] - 1).sum();
+        let counts = s.perf.counts(&id);
+        assert_eq!(empty as u64, counts.slipped, "{grains:?}");
+        assert_eq!(counts.passed, 0);
+        // Still, the same picture again and again; taken, new ones.
+        let pictures = |r: std::ops::Range<usize>| got[r].iter().map(|g| g.0).collect::<std::collections::BTreeSet<_>>().len();
+        assert_eq!(pictures(1..still), 1);
+        assert!(pictures(still..got.len()) > 5);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

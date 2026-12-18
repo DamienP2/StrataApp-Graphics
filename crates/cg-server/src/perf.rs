@@ -49,9 +49,13 @@ pub struct PictureStats {
     /// Frames that took longer than a period to render.
     late: AtomicU64,
     times: Window,
-    /// Ticks whose frame never went out (not rendered: the render threads
-    /// were busy; or rendered too late).
+    /// Frames that never went out (their render thread never answered).
     passed: AtomicU64,
+    /// Grains left to the previous picture: the frame of the line was not
+    /// rendered in time (the frames after it went on in turn, none passed).
+    slipped: AtomicU64,
+    /// Frames asked for and not sent yet, at the last tick.
+    queue: AtomicU64,
     outputs: Mutex<Vec<Arc<SinkStats>>>,
 }
 
@@ -68,6 +72,14 @@ impl PictureStats {
     }
     pub fn passed(&self) {
         self.passed.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn slipped(&self, grains: u64) {
+        if grains > 0 {
+            self.slipped.fetch_add(grains, Ordering::Relaxed);
+        }
+    }
+    pub fn set_queue(&self, frames: u64) {
+        self.queue.store(frames, Ordering::Relaxed);
     }
     pub fn output(&self, id: &str) -> Arc<SinkStats> {
         let s = Arc::new(SinkStats {
@@ -171,6 +183,10 @@ pub struct Counts {
     pub rendered: u64,
     pub rendered_late: u64,
     pub passed: u64,
+    /// Main picture: grains left to the previous picture by a frame not
+    /// rendered in time; frames rendered ahead at the last tick.
+    pub slipped: u64,
+    pub queue: u64,
     pub render_us: Option<(u64, u64)>,
     /// Main picture's outputs: frames written, instants given the
     /// previous picture again, how long after its instant each frame was
@@ -215,6 +231,8 @@ impl Perf {
             late: AtomicU64::new(0),
             times: Window::default(),
             passed: AtomicU64::new(0),
+            slipped: AtomicU64::new(0),
+            queue: AtomicU64::new(0),
             outputs: Mutex::new(Vec::new()),
         });
         lock(&self.pictures).insert((channel.into(), id.into()), s.clone());
@@ -236,6 +254,8 @@ impl Perf {
             c.rendered = p.rendered.load(Ordering::Relaxed);
             c.rendered_late = p.late.load(Ordering::Relaxed);
             c.passed = p.passed.load(Ordering::Relaxed);
+            c.slipped = p.slipped.load(Ordering::Relaxed);
+            c.queue = p.queue.load(Ordering::Relaxed);
             c.render_us = p.times.percentiles();
             let outs = lock(&p.outputs);
             c.sent = outs.iter().map(|o| o.sent.load(Ordering::Relaxed)).sum();
