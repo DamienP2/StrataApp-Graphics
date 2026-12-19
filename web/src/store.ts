@@ -75,6 +75,22 @@ export function coreSettingsUrl(tab = ''): string {
   }
 }
 
+/** A page of the Core, at its address. */
+function coreUrl(path: string): string {
+  try {
+    return new URL(path, new URL(cockpitUrl(), location.href)).toString();
+  } catch {
+    return `/${path}`;
+  }
+}
+
+/** The line of an input of Graphics in Flux › Gestion des flux (its source is chosen there). */
+export const inputFlowUrl = (input: string) => coreUrl(`reglages/flux/gestion/sorties/plugins#${encodeURIComponent(`in:graphics/${input}`)}`);
+/** The line of an output of the Core (`ndi`, `sdi`, `2110`, `stream`) in Flux › Gestion des flux. */
+export const outputFlowUrl = (id: string, kind: string) => coreUrl(`reglages/flux/gestion/sorties/${kind === 'stream' ? 'ip' : kind}#${encodeURIComponent(id)}`);
+/** The sources of the Core, in Flux › Gestion des flux. */
+export const sourcesFlowUrl = () => coreUrl('reglages/flux/gestion/entrees/tous');
+
 export function cockpitUrl(logout = false): string {
   const base = useApp.getState().auth?.cockpit || '/';
   if (!logout) return base;

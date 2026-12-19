@@ -166,8 +166,8 @@ async fn outputs(State(s): State<Shared>) -> Json<Value> {
 }
 
 /// The tracked cameras, each with the source of the Core its picture comes
-/// from (the people the layers pass behind are found in it): the same
-/// choice as on the Tracking page. On air while graphics follow it.
+/// from (the people the layers pass behind are found in it), chosen only in
+/// the Core (Flux › Gestion des flux). On air while graphics follow it.
 async fn inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.is_admin())?;
     let on_air = crate::camwatch::on_air(&s).await;

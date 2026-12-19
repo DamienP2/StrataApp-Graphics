@@ -3,7 +3,7 @@ import { NumberField } from '../ui/fields';
 import { Dropdown } from '../ui/Dropdown';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, can, coreSettingsUrl, useApp, useChanged } from '../store';
+import { api, can, outputFlowUrl, sourcesFlowUrl, useApp, useChanged } from '../store';
 import { KIND_COLOR, VIDEO_FORMATS, emptyOutputs, slateStyleOf, videoFormatIndex, type ChannelConfig, type CoreOutput, type CoreSource, type Html5Output, type InputConfig, type OutputState, type OutputsConfig, type ServerConfig, type SlateStyle, type SystemInfo } from './types';
 import { coreKindLabel, useCoreDestinations, useCoreSources } from './core';
 import { AssetLibrary } from '../designer/AssetPicker';
@@ -1283,7 +1283,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                               </div>
                             );
                           })()}
-                          <a className="btn small oc-hw-edit" href={coreSettingsUrl('acces')} target="_top">
+                          <a className="btn small oc-hw-edit" href={sourcesFlowUrl()} target="_top">
                             <Pencil size={13} /> {t('Sources in Strata Core')}
                           </a>
                         </>
@@ -1468,6 +1468,11 @@ export function Outputs({ mode }: { mode: Mode }) {
                                 <OnSwitch on={o.key !== false} onChange={(v) => editDest<CoreOutput>((d) => void (d.key = v))} label={tc('sdi', 'Key')} />
                               </span>
                             </div>
+                          )}
+                          {cd && (
+                            <a className="btn small oc-hw-edit" href={outputFlowUrl(cd.id, cd.kind)} target="_top">
+                              <Pencil size={13} /> {t('Flow management')}
+                            </a>
                           )}
                         </>
                       );

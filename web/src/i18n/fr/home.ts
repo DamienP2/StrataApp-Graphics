@@ -675,6 +675,7 @@ export const home: Record<string, string> = {
   'Click to remove (the source stays, not connected)': 'Cliquer pour retirer (la source reste, non raccordée)',
   'Drag to the program to put this video under the graphics': 'Tirer vers le programme pour mettre cette vidéo sous les graphiques',
   'Sources in Strata Core': 'Sources dans Strata Core',
+  'Flow management': 'Gestion des flux',
   'The graphics of the channel are keyed over this video by the server: every destination gets the full picture.': 'Le serveur incruste les graphiques du canal sur cette vidéo : chaque destination reçoit l’image complète.',
   'no free output': 'aucune sortie libre',
   // Settings › Networks: the name NDI receivers see

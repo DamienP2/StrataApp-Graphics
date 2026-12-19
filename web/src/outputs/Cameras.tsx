@@ -1,9 +1,9 @@
 import { AlertTriangle, Eye, EyeOff, Home, Minus, Move3d, Plus, RotateCcw, ScanLine, Sparkles, Square, Trash2, VideoOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api, useApp } from '../store';
+import { api, inputFlowUrl, useApp } from '../store';
 import type { Project } from '../engine/types';
 import { t, tc, tn } from '../i18n';
-import { Dropdown, type DropOption } from '../ui/Dropdown';
+import { Dropdown } from '../ui/Dropdown';
 import { confirmDialog } from '../ui/dialogs';
 import { NumberField } from '../ui/fields';
 import { floorPoint, useCameras } from '../engine/tracking';
@@ -11,8 +11,8 @@ import { readMjpeg, useLiveFrame } from '../engine/liveInputs';
 import { num } from '../perf/format';
 import { CUT_DEFAULTS, SECRET, TRACK_PORTS, VISCA_DEFAULTS, ZOOM_DEFAULTS, type CamAlert, type Cut, type FoundTracker, type HeadState, type InputConfig, type InputInfo, type PlateCover, type ServerConfig, type Sweep, type TrackProtocol, type ViscaCfg, type ZoomCal } from './types';
 import { OnSwitch } from './OnSwitch';
-import { inputState, useInputStatus } from './Inputs';
-import { coreKindLabel, useCoreSources } from './core';
+import { FlowSource, inputState, useInputStatus } from './Inputs';
+import { useCoreSources } from './core';
 import { parseRoute } from '../router';
 import { Field } from '../settings/ui';
 import './cameras.css';
@@ -608,19 +608,11 @@ function ImageTab({ input: i, saved, edit, guard, pictures, mixer, need, short }
   const driven = !!target(saved) && target(saved) === target(i);
   const st = useHead(i.id, head && v.on && driven && i.enabled !== false);
   const [tone, state] = headTone(st, i.enabled !== false, driven);
-  const options: DropOption<string>[] = [
-    { value: '', label: tc('picture', 'None') },
-    ...pictures.map((p) => {
-      const src = sources.list?.find((s) => s.key === p.coreSource);
-      return { value: p.id, label: p.name || p.id, group: src ? coreKindLabel(src.kind) : undefined, note: src && src.label !== p.name ? src.label : undefined };
-    }),
-    ...(i.image && !pictures.some((p) => p.id === i.image) ? [{ value: i.image, label: t('(missing: {source})', { source: i.image }) }] : []),
-  ];
+  const pic = pictures.find((p) => p.id === i.image);
+  const src = sources.list?.find((s) => s.key === pic?.coreSource);
   return (
     <>
-      <Field label={t('Source')}>
-        <Dropdown value={i.image ?? ''} title={t('Source')} options={options} onChange={(val) => guard((x) => void (val ? (x.image = val) : delete x.image))} />
-      </Field>
+      <FlowSource src={src} fallback={pic ? pic.name || pic.coreSource : i.image ? t('(missing: {source})', { source: i.image }) : ''} href={inputFlowUrl(i.id)} />
       <Field label={t('Camera type')}>
         <Dropdown
           value={v.model}

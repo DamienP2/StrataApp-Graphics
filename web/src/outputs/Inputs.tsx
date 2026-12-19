@@ -1,6 +1,6 @@
-import { Plus, Trash2, Video, VideoOff } from 'lucide-react';
+import { Ellipsis, Plus, Trash2, Video, VideoOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { api } from '../store';
+import { api, sourcesFlowUrl } from '../store';
 import { t, tc, tn } from '../i18n';
 import { Dropdown } from '../ui/Dropdown';
 import { inputMessage as messageText, useLiveFrame } from '../engine/liveInputs';
@@ -175,7 +175,7 @@ export function InputsMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: Ser
           </div>
 
           <aside className="oc-inspector">
-            {current && <Inspector input={current} state={stateOf(current)} sources={core.list} coreError={core.error} taken={new Set(inputs.filter((x) => x.id !== current.id).map((x) => x.coreSource))} editInput={editInput} setOn={(v) => setOn(current.id, v)} remove={remove} />}
+            {current && <Inspector input={current} state={stateOf(current)} source={sourceOf(current)} coreError={core.error} editInput={editInput} setOn={(v) => setOn(current.id, v)} remove={remove} />}
           </aside>
         </div>
       </main>
@@ -186,35 +186,20 @@ export function InputsMode({ cfg, saved, edit }: { cfg: ServerConfig; saved: Ser
 function Inspector({
   input: i,
   state,
-  sources,
+  source,
   coreError,
-  taken,
   editInput,
   setOn,
   remove,
 }: {
   input: InputConfig;
   state: InputState;
-  sources: CoreSource[] | null;
+  source?: CoreSource;
   coreError: string | null;
-  taken: Set<string>;
   editInput: (fn: (i: InputConfig) => void) => void;
   setOn: (on: boolean) => void;
   remove: () => void;
 }) {
-  const list = sources ?? [];
-  const known = list.some((s) => s.key === i.coreSource);
-  const options = [
-    ...(i.kind === 'core' && i.coreSource && !known ? [{ value: i.coreSource, label: i.coreSource, note: sources ? t('not found') : undefined }] : []),
-    ...(!i.coreSource || i.kind !== 'core' ? [{ value: '', label: t('— choose —') }] : []),
-    ...list.map((s) => ({
-      value: s.key,
-      label: s.label,
-      group: coreKindLabel(s.kind),
-      icon: s.logo ? <img className="vs-logo" src={s.logo} width={18} height={18} alt="" /> : undefined,
-      note: taken.has(s.key) ? t('in use') : s.disconnected ? t('Disconnected') : undefined,
-    })),
-  ];
   return (
     <>
       <div className="oc-ins-head" style={{ ['--k' as string]: COLOR }}>
@@ -238,24 +223,8 @@ function Inspector({
       <Field label={t('Name')}>
         <input value={i.name} onChange={(e) => editInput((x) => void (x.name = e.target.value))} />
       </Field>
-      <Field label={t('Source')}>
-        <Dropdown
-          value={i.kind === 'core' ? i.coreSource : ''}
-          title={t('Source')}
-          options={options}
-          onChange={(v) =>
-            editInput((x) => {
-              const prev = list.find((s) => s.key === x.coreSource);
-              const next = list.find((s) => s.key === v);
-              // A name still the source's (or the default one) follows it.
-              if (next && (!x.name.trim() || x.name === prev?.label || /^(Input|Entrée) \d+$/.test(x.name))) x.name = next.label;
-              x.kind = 'core';
-              x.coreSource = v;
-            })
-          }
-        />
-        {coreError && <span className="set-error">{t('Strata Core unreachable')}</span>}
-      </Field>
+      <FlowSource src={source} fallback={i.kind === 'core' ? i.coreSource : ''} href={sourcesFlowUrl()} />
+      {coreError && <span className="set-error">{t('Strata Core unreachable')}</span>}
       <Field label={t('Jitter buffer')}>
         <Dropdown
           value={String(i.buffer ?? 2)}
@@ -311,5 +280,20 @@ export function Group({ label, children }: { label: string; children: React.Reac
       <span className="set-label">{label}</span>
       {children}
     </div>
+  );
+}
+
+/** The source of an input, routed in the Core, and its line in Flux › Gestion des flux. */
+export function FlowSource({ src, fallback, href }: { src?: CoreSource; fallback: string; href: string }) {
+  return (
+    <Group label={t('Source')}>
+      <span className="vs-flow">
+        <SourceLogo src={src} />
+        <span className="grow">{src?.label || fallback || '—'}</span>
+        <a className="icon-btn ghost" href={href} target="_top" title={t('Flow management')}>
+          <Ellipsis size={15} />
+        </a>
+      </span>
+    </Group>
   );
 }
