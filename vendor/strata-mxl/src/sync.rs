@@ -214,16 +214,12 @@ impl FrameSync {
         // image après le bord de l'anneau (lue en place, la toute dernière peut être écrasée
         // pendant la copie).
         let top = align((w.head + 1).checked_sub(step)?);
-        let floor = w
-            .oldest
-            .map_or(0, |o| (align(o + step - 1) + step).min(top));
+        let floor = w.oldest.map_or(0, |o| (align(o + step - 1) + step).min(top));
         // Le plafond de la latence : un temps, et ce que l'anneau laisse lire quand l'écrivain a
         // une image d'avance et que la lecture a pris tout son recul (`BEHIND`).
         let by_time = ((w.rate * MAX_LATENCY_S).round() as u64).max(LATENCY);
         let max_lat = match w.oldest {
-            Some(_) => by_time
-                .min(((top - floor) / step + 1).saturating_sub(BEHIND + 2))
-                .max(LATENCY),
+            Some(_) => by_time.min(((top - floor) / step + 1).saturating_sub(BEHIND + 2)).max(LATENCY),
             None => by_time,
         };
         if self.lat > max_lat {
@@ -238,19 +234,13 @@ impl FrameSync {
         // La plus récente image entière jusqu'à `limit`, dans ce qui est lisible.
         let newest = |limit: u64| {
             let start = top.min(limit);
-            (0..BACK)
-                .filter_map(|k| start.checked_sub(k * step))
-                .take_while(|i| *i >= floor)
-                .find(|&i| avail(i) == Avail::Ready)
+            (0..BACK).filter_map(|k| start.checked_sub(k * step)).take_while(|i| *i >= floor).find(|&i| avail(i) == Avail::Ready)
         };
         let Some(pos) = self.pos else {
             let p = newest(target)?;
             self.pos = Some(p);
             self.shown = Some(p);
-            return Some(Pick {
-                first: p,
-                new: true,
-            });
+            return Some(Pick { first: p, new: true });
         };
         let next = pos + step;
         if next < floor {
@@ -299,11 +289,7 @@ impl FrameSync {
                 // redescend d'abord ; le recul, lui, revient au milieu de sa fenêtre (une image de
                 // marge de chaque côté), pas au bord.
                 if self.lat > LATENCY || target >= want + BEHIND * step {
-                    self.early = if avail(want + step) == Avail::Ready {
-                        self.early + 1
-                    } else {
-                        0
-                    };
+                    self.early = if avail(want + step) == Avail::Ready { self.early + 1 } else { 0 };
                     if self.early as f64 >= w.rate * self.hold_s() {
                         self.lat = self.lat.saturating_sub(1).max(LATENCY);
                         self.early = 0;
@@ -317,10 +303,7 @@ impl FrameSync {
                 }
                 self.pos = Some(want);
                 self.shown = Some(want);
-                Some(Pick {
-                    first: want,
-                    new: true,
-                })
+                Some(Pick { first: want, new: true })
             }
             Avail::Missing => {
                 // Un trou de l'écrivain : son créneau passe, l'image d'avant reste.
@@ -367,34 +350,19 @@ impl FrameSync {
         self.resyncs += 1;
         self.pos = Some(p);
         self.shown = Some(p);
-        Pick {
-            first: p,
-            new: true,
-        }
+        Pick { first: p, new: true }
     }
 
     /// L'image d'avant, encore ; plus lisible : la plus récente.
-    fn again(
-        &mut self,
-        newest: &dyn Fn(u64) -> Option<u64>,
-        avail: &dyn Fn(u64) -> Avail,
-        floor: u64,
-        target: u64,
-    ) -> Option<Pick> {
+    fn again(&mut self, newest: &dyn Fn(u64) -> Option<u64>, avail: &dyn Fn(u64) -> Avail, floor: u64, target: u64) -> Option<Pick> {
         if let Some(s) = self.shown {
             if s >= floor && avail(s) == Avail::Ready {
-                return Some(Pick {
-                    first: s,
-                    new: false,
-                });
+                return Some(Pick { first: s, new: false });
             }
         }
         let p = newest(target)?;
         self.shown = Some(p);
-        Some(Pick {
-            first: p,
-            new: true,
-        })
+        Some(Pick { first: p, new: true })
     }
 }
 
@@ -437,24 +405,12 @@ mod tests {
     // ---------- Les essais d'origine : un historique sans limite ----------
 
     fn win(now: u64, head: u64, step: u64, rate: f64) -> Window {
-        Window {
-            now,
-            head,
-            oldest: None,
-            step,
-            rate,
-        }
+        Window { now, head, oldest: None, step, rate }
     }
 
     /// Un écrivain qui pose le grain `k` à l'instant `k + written_after` (en périodes), et une
     /// sortie qui tourne à `ratio` fois la cadence, de phase `phase` (en périodes).
-    fn run(
-        written_after: f64,
-        ratio: f64,
-        phase: f64,
-        ticks: usize,
-        holes: &[u64],
-    ) -> (Vec<u64>, FrameSync) {
+    fn run(written_after: f64, ratio: f64, phase: f64, ticks: usize, holes: &[u64]) -> (Vec<u64>, FrameSync) {
         let mut fs = FrameSync::new();
         let mut out = Vec::new();
         for n in 0..ticks {
@@ -482,11 +438,7 @@ mod tests {
         for ph in 0..20 {
             for after in [0.05, 0.5, 0.95, 1.4] {
                 let (out, fs) = run(after, 1.0, ph as f64 / 20.0, 500, &[]);
-                assert_eq!(
-                    (fs.repeats, fs.drops, fs.resyncs),
-                    (0, 0, 0),
-                    "phase {ph} after {after}"
-                );
+                assert_eq!((fs.repeats, fs.drops, fs.resyncs), (0, 0, 0), "phase {ph} after {after}");
                 assert!(out.windows(2).all(|w| w[1] == w[0] + 1));
             }
         }
@@ -496,15 +448,9 @@ mod tests {
     fn a_slow_output_drops_rarely_and_a_fast_one_repeats_rarely() {
         // 1000 ppm : une image d'écart toutes les 1000 images.
         let (_, slow) = run(0.3, 1.001, 0.5, 5000, &[]);
-        assert!(
-            slow.drops <= 5 && slow.repeats == 0 && slow.resyncs == 0,
-            "{slow:?}"
-        );
+        assert!(slow.drops <= 5 && slow.repeats == 0 && slow.resyncs == 0, "{slow:?}");
         let (_, fast) = run(0.3, 0.999, 0.5, 5000, &[]);
-        assert!(
-            fast.repeats <= 5 && fast.drops == 0 && fast.resyncs == 0,
-            "{fast:?}"
-        );
+        assert!(fast.repeats <= 5 && fast.drops == 0 && fast.resyncs == 0, "{fast:?}");
         assert_eq!(fast.counts().ahead, fast.repeats);
     }
 
@@ -515,10 +461,7 @@ mod tests {
         assert!(out.windows(2).all(|w| w[1] >= w[0]));
         // Une source 4 images en retard : quelques répétitions au départ, puis plus rien.
         let (_, fs) = run(4.2, 1.0, 0.5, 1000, &[]);
-        assert!(
-            fs.repeats <= 4 && fs.drops == 0 && fs.resyncs == 0,
-            "{fs:?}"
-        );
+        assert!(fs.repeats <= 4 && fs.drops == 0 && fs.resyncs == 0, "{fs:?}");
     }
 
     /// Une appli qui écrit l'image N dans le grain N jusqu'à près de trois périodes après son
@@ -535,24 +478,12 @@ mod tests {
                 let now = t.floor() as u64;
                 let written = |i: u64| i as f64 + late(i) <= t;
                 let head = (0..now + 1).rev().find(|&i| written(i)).unwrap();
-                let p = fs
-                    .decide(win(now, head, 1, 50.0), |i| {
-                        if written(i) {
-                            Avail::Ready
-                        } else {
-                            Avail::NotYet
-                        }
-                    })
-                    .unwrap();
+                let p = fs.decide(win(now, head, 1, 50.0), |i| if written(i) { Avail::Ready } else { Avail::NotYet }).unwrap();
                 assert_eq!(now - p.first, LATENCY, "phase {ph} tick {n}");
                 assert!(p.new);
                 assert_eq!(fs.lag(), Some(LATENCY as i64));
             }
-            assert_eq!(
-                (fs.repeats, fs.drops, fs.resyncs, fs.latency()),
-                (0, 0, 0, LATENCY),
-                "phase {ph}"
-            );
+            assert_eq!((fs.repeats, fs.drops, fs.resyncs, fs.latency()), (0, 0, 0, LATENCY), "phase {ph}");
         }
     }
 
@@ -570,25 +501,13 @@ mod tests {
             let t = 100.5 + n as f64;
             let now = t.floor() as u64;
             let head = (t - if n < 500 { 1.4 } else { 4.6 }).floor() as u64;
-            let p = fs
-                .decide(win(now, head, 1, 50.0), |i| {
-                    if i <= head {
-                        Avail::Ready
-                    } else {
-                        Avail::NotYet
-                    }
-                })
-                .unwrap();
+            let p = fs.decide(win(now, head, 1, 50.0), |i| if i <= head { Avail::Ready } else { Avail::NotYet }).unwrap();
             lags.push(now - p.first);
         }
         assert!(lags[..500].iter().all(|l| *l == LATENCY), "{lags:?}");
         assert_eq!(fs.latency(), 5);
         assert!(lags[510..].iter().all(|l| *l == 5), "{lags:?}");
-        assert!(
-            (fs.repeats, fs.drops, fs.resyncs) == (2, 0, 0)
-                || (fs.repeats, fs.drops, fs.resyncs) == (3, 0, 0),
-            "{fs:?}"
-        );
+        assert!((fs.repeats, fs.drops, fs.resyncs) == (2, 0, 0) || (fs.repeats, fs.drops, fs.resyncs) == (3, 0, 0), "{fs:?}");
         assert_eq!(fs.counts().late, fs.repeats);
         // Bien trop en retard : plafonnée (200 ms d'images).
         let (_, fs) = run(30.0, 1.0, 0.5, 200, &[]);
@@ -606,36 +525,11 @@ mod tests {
         interlaced: bool,
     }
 
-    const P25: Fmt = Fmt {
-        name: "1080p25",
-        num: 25,
-        den: 1,
-        interlaced: false,
-    };
-    const P2997: Fmt = Fmt {
-        name: "1080p29.97",
-        num: 30000,
-        den: 1001,
-        interlaced: false,
-    };
-    const I50: Fmt = Fmt {
-        name: "1080i50",
-        num: 25,
-        den: 1,
-        interlaced: true,
-    };
-    const I5994: Fmt = Fmt {
-        name: "1080i59.94",
-        num: 30000,
-        den: 1001,
-        interlaced: true,
-    };
-    const P50: Fmt = Fmt {
-        name: "1080p50",
-        num: 50,
-        den: 1,
-        interlaced: false,
-    };
+    const P25: Fmt = Fmt { name: "1080p25", num: 25, den: 1, interlaced: false };
+    const P2997: Fmt = Fmt { name: "1080p29.97", num: 30000, den: 1001, interlaced: false };
+    const I50: Fmt = Fmt { name: "1080i50", num: 25, den: 1, interlaced: true };
+    const I5994: Fmt = Fmt { name: "1080i59.94", num: 30000, den: 1001, interlaced: true };
+    const P50: Fmt = Fmt { name: "1080p50", num: 50, den: 1, interlaced: false };
     const FORMATS: [Fmt; 5] = [P25, P2997, I50, I5994, P50];
     /// Ceux dont la fenêtre de l'ancienne synchro ne tenait pas dans 200 ms.
     const SLOW: [Fmt; 4] = [P25, P2997, I50, I5994];
@@ -650,8 +544,7 @@ mod tests {
         /// Le nombre de grains de l'anneau, comme MXL le calcule (`Instance.cpp` : historique ×
         /// cadence des grains, division entière).
         fn grain_count(&self, history_ms: u64) -> u64 {
-            (history_ms as u128 * 1_000_000 * (self.num * self.step()) as u128
-                / (1_000_000_000u128 * self.den as u128)) as u64
+            (history_ms as u128 * 1_000_000 * (self.num * self.step()) as u128 / (1_000_000_000u128 * self.den as u128)) as u64
         }
     }
 
@@ -761,10 +654,7 @@ mod tests {
         let commits: Vec<f64> = (first..first + s.ticks as u64 + 400)
             .map(|f| {
                 let t = f as f64 - s.lead + s.commit + rng.gauss(s.wjit).abs();
-                s.bursts
-                    .iter()
-                    .find(|(a, n)| f >= *a && f < a + n)
-                    .map_or(t, |(a, n)| t.max((a + n) as f64 - s.lead + s.commit))
+                s.bursts.iter().find(|(a, n)| f >= *a && f < a + n).map_or(t, |(a, n)| t.max((a + n) as f64 - s.lead + s.commit))
             })
             .collect();
         let commit = |f: u64| commits[(f - first) as usize];
@@ -773,12 +663,7 @@ mod tests {
         let mut extra = 0.0;
         let mut head_frame = first;
         for k in 0..s.ticks {
-            extra += s
-                .stalls
-                .iter()
-                .filter(|(at, _)| *at == k)
-                .map(|(_, n)| *n)
-                .sum::<f64>();
+            extra += s.stalls.iter().filter(|(at, _)| *at == k).map(|(_, n)| *n).sum::<f64>();
             let t = t0 + k as f64 * (1.0 + s.ppm * 1e-6) + extra + rng.gauss(s.rjit);
             // La dernière image posée (les commits se font dans l'ordre).
             while commit(head_frame + 1) <= t {
@@ -798,16 +683,7 @@ mod tests {
                 }
             };
             let now = t.floor() as u64 * step;
-            let pick = fs.pick(
-                Window {
-                    now,
-                    head,
-                    oldest: Some(oldest),
-                    step,
-                    rate: s.fmt.fps(),
-                },
-                &avail,
-            );
+            let pick = fs.pick(Window { now, head, oldest: Some(oldest), step, rate: s.fmt.fps() }, &avail);
             match (pick.map(|p| p / step), prev) {
                 (None, _) => seen.none += 1,
                 (Some(f), Some(p)) if f == p => seen.repeated += 1,
@@ -817,12 +693,7 @@ mod tests {
             }
             // Ce qu'on lit doit être lisible.
             if let Some(p) = pick {
-                assert_eq!(
-                    avail(p),
-                    Avail::Ready,
-                    "{} picked an unreadable picture",
-                    s.fmt.name
-                );
+                assert_eq!(avail(p), Avail::Ready, "{} picked an unreadable picture", s.fmt.name);
             }
             prev = pick.map(|p| p / step).or(prev);
         }
@@ -854,9 +725,7 @@ mod tests {
             let newest = |limit: u64| {
                 let top = align((head + 1).saturating_sub(step));
                 let start = top.min(limit);
-                (0..4u64)
-                    .filter_map(|k| start.checked_sub(k * step))
-                    .find(|&i| avail(i) == Avail::Ready)
+                (0..4u64).filter_map(|k| start.checked_sub(k * step)).find(|&i| avail(i) == Avail::Ready)
             };
             let again = |me: &mut Old| {
                 if let Some(s) = me.shown {
@@ -926,44 +795,23 @@ mod tests {
     #[test]
     fn the_old_logic_juddered_in_a_200_ms_ring() {
         for fmt in SLOW {
-            let s = Scene {
-                ppm: 20.0,
-                ticks: 100_000,
-                ..Scene::new(fmt, 200)
-            };
+            let s = Scene { ppm: 20.0, ticks: 100_000, ..Scene::new(fmt, 200) };
             let old = play(&s, &mut Old::default());
-            assert!(
-                old.repeated > 1000 && old.skipped > 1000,
-                "{}: {old:?}",
-                fmt.name
-            );
+            assert!(old.repeated > 1000 && old.skipped > 1000, "{}: {old:?}", fmt.name);
             let new = play(&s, &mut FrameSync::new());
-            assert!(
-                new.slips() <= 2 * drift_slips(20.0, s.ticks) + 2 && new.back == 0,
-                "{}: {new:?}",
-                fmt.name
-            );
+            assert!(new.slips() <= 2 * drift_slips(20.0, s.ticks) + 2 && new.back == 0, "{}: {new:?}", fmt.name);
         }
         // Une sortie à phase fixe dont le fil rate deux tops, une fois : l'ancienne restait dans
         // l'alternance jusqu'à la relance du flux.
         for fmt in SLOW {
             let mut stuck = 0;
             for ph in 0..10 {
-                let s = Scene {
-                    phase: ph as f64 / 10.0,
-                    stalls: vec![(1000, 2.0)],
-                    ticks: 21_000,
-                    ..Scene::new(fmt, 200)
-                };
+                let s = Scene { phase: ph as f64 / 10.0, stalls: vec![(1000, 2.0)], ticks: 21_000, ..Scene::new(fmt, 200) };
                 if play(&s, &mut Old::default()).repeated > 1000 {
                     stuck += 1;
                 }
                 let new = play(&s, &mut FrameSync::new());
-                assert!(
-                    new.repeated <= 2 && new.skipped <= 4 && new.none == 0 && new.back == 0,
-                    "{} phase {ph}: {new:?}",
-                    fmt.name
-                );
+                assert!(new.repeated <= 2 && new.skipped <= 4 && new.none == 0 && new.back == 0, "{} phase {ph}: {new:?}", fmt.name);
             }
             assert!(stuck >= 2, "{}: {stuck} phases", fmt.name);
         }
@@ -976,12 +824,7 @@ mod tests {
         for fmt in FORMATS {
             for ppm in [20.0, -20.0, 100.0, -100.0] {
                 for phase in [0.05, 0.3, 0.55, 0.8] {
-                    let s = Scene {
-                        ppm,
-                        phase,
-                        ticks: 60_000,
-                        ..Scene::new(fmt, 500)
-                    };
+                    let s = Scene { ppm, phase, ticks: 60_000, ..Scene::new(fmt, 500) };
                     let mut fs = FrameSync::new();
                     let seen = play(&s, &mut fs);
                     let max = drift_slips(ppm, s.ticks);
@@ -993,27 +836,13 @@ mod tests {
                         fmt.name
                     );
                     if ppm > 0.0 {
-                        assert!(
-                            seen.repeated == 0 && seen.skipped <= max,
-                            "{} {ppm} ppm phase {phase}: {seen:?}",
-                            fmt.name
-                        );
+                        assert!(seen.repeated == 0 && seen.skipped <= max, "{} {ppm} ppm phase {phase}: {seen:?}", fmt.name);
                     } else {
-                        assert!(
-                            seen.skipped == 0 && seen.repeated <= max,
-                            "{} {ppm} ppm phase {phase}: {seen:?}",
-                            fmt.name
-                        );
+                        assert!(seen.skipped == 0 && seen.repeated <= max, "{} {ppm} ppm phase {phase}: {seen:?}", fmt.name);
                     }
                     assert_eq!(fs.latency(), LATENCY);
                     // La latence réelle reste à une image de la latence visée.
-                    assert!(
-                        fs.lag()
-                            .is_some_and(|l| (LATENCY as i64..=LATENCY as i64 + 1).contains(&l)),
-                        "{} {ppm}: {:?}",
-                        fmt.name,
-                        fs.lag()
-                    );
+                    assert!(fs.lag().is_some_and(|l| (LATENCY as i64..=LATENCY as i64 + 1).contains(&l)), "{} {ppm}: {:?}", fmt.name, fs.lag());
                 }
             }
         }
@@ -1024,22 +853,9 @@ mod tests {
     #[test]
     fn wake_up_jitter_costs_nothing_more_than_the_drift() {
         for fmt in FORMATS {
-            for (ppm, rjit, wjit) in [
-                (50.0, 0.05, 0.05),
-                (-50.0, 0.05, 0.05),
-                (20.0, 0.15, 0.2),
-                (-20.0, 0.15, 0.2),
-                (0.0, 0.15, 0.3),
-            ] {
+            for (ppm, rjit, wjit) in [(50.0, 0.05, 0.05), (-50.0, 0.05, 0.05), (20.0, 0.15, 0.2), (-20.0, 0.15, 0.2), (0.0, 0.15, 0.3)] {
                 for seed in 1..4 {
-                    let s = Scene {
-                        ppm,
-                        rjit,
-                        wjit,
-                        seed,
-                        ticks: 60_000,
-                        ..Scene::new(fmt, 500)
-                    };
+                    let s = Scene { ppm, rjit, wjit, seed, ticks: 60_000, ..Scene::new(fmt, 500) };
                     let mut fs = FrameSync::new();
                     let seen = play(&s, &mut fs);
                     // Au départ, une lecture tombée juste sur un bord peut glisser une fois.
@@ -1064,19 +880,11 @@ mod tests {
         for fmt in FORMATS {
             for missed in [1.0, 2.0, 3.0] {
                 for ph in 0..10 {
-                    let s = Scene {
-                        phase: ph as f64 / 10.0,
-                        stalls: vec![(1000, missed)],
-                        ticks: 6_000,
-                        ..Scene::new(fmt, 500)
-                    };
+                    let s = Scene { phase: ph as f64 / 10.0, stalls: vec![(1000, missed)], ticks: 6_000, ..Scene::new(fmt, 500) };
                     let mut fs = FrameSync::new();
                     let seen = play(&s, &mut fs);
                     assert!(
-                        seen.repeated == 0
-                            && seen.none == 0
-                            && seen.back == 0
-                            && seen.skipped <= missed as u64,
+                        seen.repeated == 0 && seen.none == 0 && seen.back == 0 && seen.skipped <= missed as u64,
                         "{} missed {missed} phase {ph}: {seen:?}",
                         fmt.name
                     );
@@ -1085,40 +893,17 @@ mod tests {
                 // Depuis le régime nominal, un top raté : rien ne se voit. Deux : la lecture a pris
                 // tout son recul, elle revient d'une image dix secondes plus tard (une sautée).
                 // Trois : une sautée tout de suite, une autre dix secondes plus tard.
-                let s = Scene {
-                    stalls: vec![(1000, missed)],
-                    ticks: 6_000,
-                    ..Scene::new(fmt, 500)
-                };
+                let s = Scene { stalls: vec![(1000, missed)], ticks: 6_000, ..Scene::new(fmt, 500) };
                 let mut fs = FrameSync::new();
                 let seen = play(&s, &mut fs);
-                assert_eq!(
-                    seen.slips(),
-                    missed as u64 - 1,
-                    "{} missed {missed}",
-                    fmt.name
-                );
-                assert!(
-                    fs.lag().is_some_and(|l| l <= LATENCY as i64 + 1),
-                    "{} missed {missed}: {:?}",
-                    fmt.name,
-                    fs.lag()
-                );
+                assert_eq!(seen.slips(), missed as u64 - 1, "{} missed {missed}", fmt.name);
+                assert!(fs.lag().is_some_and(|l| l <= LATENCY as i64 + 1), "{} missed {missed}: {:?}", fmt.name, fs.lag());
             }
             // Un long arrêt du fil (une demi-seconde) : un seul recalage, puis plus rien.
-            let s = Scene {
-                stalls: vec![(1000, (fmt.fps() * 0.5).round())],
-                ticks: 6_000,
-                ..Scene::new(fmt, 500)
-            };
+            let s = Scene { stalls: vec![(1000, (fmt.fps() * 0.5).round())], ticks: 6_000, ..Scene::new(fmt, 500) };
             let mut fs = FrameSync::new();
             let seen = play(&s, &mut fs);
-            assert!(
-                seen.repeated == 0 && seen.none == 0 && fs.resyncs == 1,
-                "{}: {seen:?} {:?}",
-                fmt.name,
-                fs.counts()
-            );
+            assert!(seen.repeated == 0 && seen.none == 0 && fs.resyncs == 1, "{}: {seen:?} {:?}", fmt.name, fs.counts());
         }
     }
 
@@ -1155,29 +940,11 @@ mod tests {
                             Avail::Ready
                         }
                     };
-                    out.push(
-                        fs.decide(
-                            Window {
-                                now,
-                                head,
-                                oldest: Some(oldest),
-                                step,
-                                rate: fmt.fps(),
-                            },
-                            avail,
-                        )
-                        .unwrap()
-                        .first
-                            / step,
-                    );
+                    out.push(fs.decide(Window { now, head, oldest: Some(oldest), step, rate: fmt.fps() }, avail).unwrap().first / step);
                 }
                 n += burst;
             }
-            assert!(
-                out.windows(2).all(|w| w[1] == w[0] + 1),
-                "{}: {out:?}",
-                fmt.name
-            );
+            assert!(out.windows(2).all(|w| w[1] == w[0] + 1), "{}: {out:?}", fmt.name);
             assert_eq!(fs.counts(), Counts::default(), "{}", fmt.name);
         }
     }
@@ -1190,39 +957,16 @@ mod tests {
         for fmt in FORMATS {
             for stall in [4u64, 6] {
                 let ticks = (fmt.fps() * 60.0) as usize;
-                let s = Scene {
-                    bursts: vec![(1200, stall)],
-                    phase: 0.05,
-                    ticks,
-                    ..Scene::new(fmt, 500)
-                };
+                let s = Scene { bursts: vec![(1200, stall)], phase: 0.05, ticks, ..Scene::new(fmt, 500) };
                 let mut fs = FrameSync::new();
                 let seen = play(&s, &mut fs);
                 let c = fs.counts();
-                assert_eq!(
-                    (seen.none, seen.back, c.too_old, c.resyncs),
-                    (0, 0, 0, 0),
-                    "{} stall {stall}: {seen:?} {c:?}",
-                    fmt.name
-                );
-                assert!(
-                    c.late >= 1 && c.late <= stall + 1 && seen.repeated == c.late,
-                    "{} stall {stall}: {seen:?} {c:?}",
-                    fmt.name
-                );
+                assert_eq!((seen.none, seen.back, c.too_old, c.resyncs), (0, 0, 0, 0), "{} stall {stall}: {seen:?} {c:?}", fmt.name);
+                assert!(c.late >= 1 && c.late <= stall + 1 && seen.repeated == c.late, "{} stall {stall}: {seen:?} {c:?}", fmt.name);
                 // Autant d'images sautées en revenant que d'images répétées en attendant.
-                assert!(
-                    c.lowered >= 1 && seen.skipped <= c.late && seen.skipped == c.drops,
-                    "{} stall {stall}: {seen:?} {c:?}",
-                    fmt.name
-                );
+                assert!(c.lowered >= 1 && seen.skipped <= c.late && seen.skipped == c.drops, "{} stall {stall}: {seen:?} {c:?}", fmt.name);
                 assert_eq!(fs.latency(), LATENCY, "{} stall {stall}", fmt.name);
-                assert!(
-                    fs.lag().is_some_and(|l| l <= LATENCY as i64 + 1),
-                    "{} stall {stall}: {:?}",
-                    fmt.name,
-                    fs.lag()
-                );
+                assert!(fs.lag().is_some_and(|l| l <= LATENCY as i64 + 1), "{} stall {stall}: {:?}", fmt.name, fs.lag());
             }
         }
     }
@@ -1234,40 +978,17 @@ mod tests {
         for fmt in FORMATS {
             for commit in [3.4, 4.6, 30.0] {
                 let ticks = (fmt.fps() * 40.0) as usize;
-                let s = Scene {
-                    commit,
-                    ticks,
-                    ..Scene::new(fmt, 500)
-                };
+                let s = Scene { commit, ticks, ..Scene::new(fmt, 500) };
                 let mut fs = FrameSync::new();
                 let seen = play(&s, &mut fs);
                 let c = fs.counts();
-                assert_eq!(
-                    (c.too_old, c.lowered, seen.back, seen.none, seen.skipped),
-                    (0, 0, 0, 0, 0),
-                    "{} commit {commit}: {seen:?} {c:?}",
-                    fmt.name
-                );
+                assert_eq!((c.too_old, c.lowered, seen.back, seen.none, seen.skipped), (0, 0, 0, 0, 0), "{} commit {commit}: {seen:?} {c:?}", fmt.name);
                 let max = (fmt.fps() * MAX_LATENCY_S).round() as u64;
-                assert!(
-                    fs.latency() <= max,
-                    "{} commit {commit}: latency {}",
-                    fmt.name,
-                    fs.latency()
-                );
+                assert!(fs.latency() <= max, "{} commit {commit}: latency {}", fmt.name, fs.latency());
                 // Lue à son retard (la phase de la sortie est de 0,3 image), sans rien répéter
                 // une fois calée.
-                assert_eq!(
-                    fs.lag(),
-                    Some((commit - s.phase).ceil() as i64),
-                    "{} commit {commit}",
-                    fmt.name
-                );
-                assert!(
-                    c.repeats <= max,
-                    "{} commit {commit}: {seen:?} {c:?}",
-                    fmt.name
-                );
+                assert_eq!(fs.lag(), Some((commit - s.phase).ceil() as i64), "{} commit {commit}", fmt.name);
+                assert!(c.repeats <= max, "{} commit {commit}: {seen:?} {c:?}", fmt.name);
             }
         }
     }
@@ -1278,13 +999,7 @@ mod tests {
     fn a_source_on_the_edge_does_not_make_the_latency_bounce() {
         let ticks = 25 * 600;
         // Un commit 2,9 images après l'instant, avec une gigue de 0,1 image : au bord de la latence.
-        let s = Scene {
-            commit: 2.9,
-            wjit: 0.1,
-            phase: 0.0,
-            ticks,
-            ..Scene::new(P25, 500)
-        };
+        let s = Scene { commit: 2.9, wjit: 0.1, phase: 0.0, ticks, ..Scene::new(P25, 500) };
         let mut fs = FrameSync::new();
         let seen = play(&s, &mut fs);
         let c = fs.counts();
@@ -1297,32 +1012,14 @@ mod tests {
     #[test]
     fn a_writer_ahead_and_holes_are_read_cleanly() {
         for fmt in FORMATS {
-            let s = Scene {
-                lead: 1.0,
-                ppm: 20.0,
-                ticks: 60_000,
-                ..Scene::new(fmt, 500)
-            };
+            let s = Scene { lead: 1.0, ppm: 20.0, ticks: 60_000, ..Scene::new(fmt, 500) };
             let seen = play(&s, &mut FrameSync::new());
-            assert!(
-                seen.none == 0 && seen.repeated == 0 && seen.skipped <= 3 && seen.back == 0,
-                "{} ahead: {seen:?}",
-                fmt.name
-            );
-            let s = Scene {
-                holes: vec![1500, 1600, 1601, 1900],
-                ticks: 3000,
-                ..Scene::new(fmt, 500)
-            };
+            assert!(seen.none == 0 && seen.repeated == 0 && seen.skipped <= 3 && seen.back == 0, "{} ahead: {seen:?}", fmt.name);
+            let s = Scene { holes: vec![1500, 1600, 1601, 1900], ticks: 3000, ..Scene::new(fmt, 500) };
             let mut fs = FrameSync::new();
             let seen = play(&s, &mut fs);
             // Chaque trou : une image répétée à sa place, la suivante à l'heure.
-            assert_eq!(
-                (seen.none, seen.repeated, seen.back, fs.counts().holes),
-                (0, 4, 0, 4),
-                "{} holes: {seen:?}",
-                fmt.name
-            );
+            assert_eq!((seen.none, seen.repeated, seen.back, fs.counts().holes), (0, 4, 0, 4), "{} holes: {seen:?}", fmt.name);
             assert_eq!(fs.lag(), Some(LATENCY as i64));
         }
     }
@@ -1335,19 +1032,11 @@ mod tests {
         for fmt in FORMATS {
             for (lead, ppm) in [(0.0, 20.0), (0.0, -20.0), (1.0, 20.0), (1.0, -20.0)] {
                 for phase in [0.1, 0.35, 0.6, 0.85] {
-                    let s = Scene {
-                        lead,
-                        ppm,
-                        phase,
-                        ticks: 100_000,
-                        ..Scene::new(fmt, 200)
-                    };
+                    let s = Scene { lead, ppm, phase, ticks: 100_000, ..Scene::new(fmt, 200) };
                     let mut fs = FrameSync::new();
                     let seen = play(&s, &mut fs);
                     assert!(
-                        seen.none == 0
-                            && seen.back == 0
-                            && seen.slips() <= 2 * drift_slips(ppm, s.ticks) + 2,
+                        seen.none == 0 && seen.back == 0 && seen.slips() <= 2 * drift_slips(ppm, s.ticks) + 2,
                         "{} lead {lead} {ppm} ppm phase {phase}: {seen:?} {:?}",
                         fmt.name,
                         fs.counts()
@@ -1356,23 +1045,11 @@ mod tests {
             }
         }
         // 24 images/s dans 200 ms : trois images lisibles seulement. Avant : 38 % des tops sans image.
-        let p24 = Fmt {
-            name: "1080p24",
-            num: 24,
-            den: 1,
-            interlaced: false,
-        };
+        let p24 = Fmt { name: "1080p24", num: 24, den: 1, interlaced: false };
         for ppm in [20.0, -20.0] {
-            let s = Scene {
-                ppm,
-                ticks: 100_000,
-                ..Scene::new(p24, 200)
-            };
+            let s = Scene { ppm, ticks: 100_000, ..Scene::new(p24, 200) };
             let seen = play(&s, &mut FrameSync::new());
-            assert!(
-                seen.none == 0 && seen.slips() <= 2 * drift_slips(ppm, s.ticks) + 2,
-                "24p {ppm} ppm: {seen:?}"
-            );
+            assert!(seen.none == 0 && seen.slips() <= 2 * drift_slips(ppm, s.ticks) + 2, "24p {ppm} ppm: {seen:?}");
             assert!(play(&s, &mut Old::default()).none > 30_000);
         }
     }
@@ -1391,10 +1068,7 @@ mod tests {
             };
             let mut picks = Vec::new();
             // 50 images, puis une seconde sans lecture (le fil arrêté), puis 50 images.
-            for t in (0..50)
-                .map(|k| 3000.3 + k as f64)
-                .chain((0..50).map(|k| 3050.3 + fmt.fps().round() + k as f64))
-            {
+            for t in (0..50).map(|k| 3000.3 + k as f64).chain((0..50).map(|k| 3050.3 + fmt.fps().round() + k as f64)) {
                 let (now, head, oldest) = world(t);
                 let avail = |i: u64| {
                     if head < i + step - 1 {
@@ -1405,33 +1079,13 @@ mod tests {
                         Avail::Ready
                     }
                 };
-                let p = fs
-                    .decide(
-                        Window {
-                            now,
-                            head,
-                            oldest: Some(oldest),
-                            step,
-                            rate: fmt.fps(),
-                        },
-                        avail,
-                    )
-                    .unwrap();
+                let p = fs.decide(Window { now, head, oldest: Some(oldest), step, rate: fmt.fps() }, avail).unwrap();
                 assert!(p.new);
                 picks.push((now - p.first) / step);
             }
             let c = fs.counts();
-            assert_eq!(
-                (c.too_old, c.resyncs, c.repeats, c.holes),
-                (1, 1, 0, 0),
-                "{}: {c:?}",
-                fmt.name
-            );
-            assert!(
-                picks.iter().all(|l| *l == LATENCY),
-                "{}: {picks:?}",
-                fmt.name
-            );
+            assert_eq!((c.too_old, c.resyncs, c.repeats, c.holes), (1, 1, 0, 0), "{}: {c:?}", fmt.name);
+            assert!(picks.iter().all(|l| *l == LATENCY), "{}: {picks:?}", fmt.name);
         }
     }
 
@@ -1459,22 +1113,13 @@ mod tests {
 
     /// Une source qui dérive contre l'heure du serveur, avec une gigue d'arrivée : `(jetées,
     /// trous, plus grand trou, avance la plus grande, retard le plus grand)` en images.
-    fn drift_in(
-        ppm: f64,
-        jitter: f64,
-        phase: f64,
-        frames: usize,
-        step: u64,
-        seed: u64,
-    ) -> (u64, u64, u64, i64, i64) {
+    fn drift_in(ppm: f64, jitter: f64, phase: f64, frames: usize, step: u64, seed: u64) -> (u64, u64, u64, i64, i64) {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03 ^ seed);
         let mut last: Option<u64> = None;
-        let (mut dropped, mut holes, mut widest, mut ahead, mut behind) =
-            (0u64, 0u64, 0u64, i64::MIN, i64::MIN);
+        let (mut dropped, mut holes, mut widest, mut ahead, mut behind) = (0u64, 0u64, 0u64, i64::MIN, i64::MIN);
         for n in 0..frames {
             // L'instant d'arrivée de l'image n (la source plus rapide : ppm > 0), à ± `jitter`.
-            let t =
-                1000.0 + phase + n as f64 * (1.0 - ppm * 1e-6) + (rng.unit() - 0.5) * 2.0 * jitter;
+            let t = 1000.0 + phase + n as f64 * (1.0 - ppm * 1e-6) + (rng.unit() - 0.5) * 2.0 * jitter;
             let at = t.floor() as u64 * step;
             match place(last, at, step, 10 * 25 * step) {
                 None => dropped += 1,
@@ -1490,13 +1135,7 @@ mod tests {
                 }
             }
         }
-        (
-            dropped,
-            holes,
-            widest,
-            ahead / step as i64,
-            behind / step as i64,
-        )
+        (dropped, holes, widest, ahead / step as i64, behind / step as i64)
     }
 
     /// Une caméra plus rapide ou plus lente que l'heure du serveur : une image jetée ou un trou
@@ -1509,8 +1148,7 @@ mod tests {
                 for jitter in [0.0, 0.1, 0.3] {
                     for (k, phase) in [0.02, 0.5, 0.98].into_iter().enumerate() {
                         let frames = 400_000;
-                        let (dropped, holes, widest, ahead, behind) =
-                            drift_in(ppm, jitter, phase, frames, step, 7 + k as u64);
+                        let (dropped, holes, widest, ahead, behind) = drift_in(ppm, jitter, phase, frames, step, 7 + k as u64);
                         let what = format!("step {step} {ppm} ppm jitter {jitter} phase {phase}: dropped {dropped} holes {holes} widest {widest} ahead {ahead} behind {behind}");
                         // Une image d'écart tous les 1/dérive ; une de plus au départ (une arrivée
                         // juste sur un bord).
