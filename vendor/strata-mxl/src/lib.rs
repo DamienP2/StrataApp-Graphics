@@ -61,7 +61,10 @@ const MXL_DEFAULT_HISTORY_NS: u64 = 200_000_000;
 /// L'historique voulu, en ns : [`HISTORY_MS`], ou `STRATA_MXL_HISTORY_MS` (200 à 2000) pour un
 /// essai.
 pub fn wanted_history_ns() -> u64 {
-    let ms = std::env::var("STRATA_MXL_HISTORY_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|ms| (200..=2000).contains(ms));
+    let ms = std::env::var("STRATA_MXL_HISTORY_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| (200..=2000).contains(ms));
     ms.unwrap_or(HISTORY_MS) * 1_000_000
 }
 
@@ -89,25 +92,38 @@ pub struct Prepared {
 /// voulu ([`wanted_history_ns`]) ; les autres options du fichier sont gardées. À appeler par le
 /// Core seul (les plugins lisent le fichier, ils ne l'écrivent pas).
 pub fn prepare_domain(domain: &Path) -> Result<Prepared, String> {
-    std::fs::create_dir_all(domain).map_err(|e| format!("cannot create the MXL domain {}: {e}", domain.display()))?;
+    std::fs::create_dir_all(domain)
+        .map_err(|e| format!("cannot create the MXL domain {}: {e}", domain.display()))?;
     let want = wanted_history_ns();
     let file = domain.join("options.json");
-    let mut options = match std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+    let mut options = match std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    {
         Some(serde_json::Value::Object(o)) => o,
         _ => serde_json::Map::new(),
     };
     if options.get(HISTORY_OPTION).and_then(|h| h.as_u64()) == Some(want) {
-        return Ok(Prepared { history_ns: want, changed: false });
+        return Ok(Prepared {
+            history_ns: want,
+            changed: false,
+        });
     }
     options.insert(HISTORY_OPTION.to_string(), serde_json::json!(want));
     // Écrit à côté puis renommé : un plugin qui ouvre MXL au même moment lit un fichier entier.
     let tmp = domain.join(format!(".options.json.{}", std::process::id()));
-    let text = serde_json::to_string_pretty(&serde_json::Value::Object(options)).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, text + "\n").and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("cannot write {}: {e}", file.display())
-    })?;
-    Ok(Prepared { history_ns: want, changed: true })
+    let text = serde_json::to_string_pretty(&serde_json::Value::Object(options))
+        .map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text + "\n")
+        .and_then(|_| std::fs::rename(&tmp, &file))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("cannot write {}: {e}", file.display())
+        })?;
+    Ok(Prepared {
+        history_ns: want,
+        changed: true,
+    })
 }
 
 /// L'index du grain dont la période contient l'instant `tai_ns` (l'heure de MXL), à `rate` grains
@@ -116,7 +132,8 @@ pub fn prepare_domain(domain: &Path) -> Result<Prepared, String> {
 /// ([`VideoReader::now_index`]) ; `mxlGetCurrentIndex`, lui, arrondit au plus proche (une
 /// demi-période d'écart). En entrelacé (`interlaced`), la trame du haut de son image (pair).
 pub fn grain_at(tai_ns: u64, rate: (u64, u64), interlaced: bool) -> u64 {
-    let i = (tai_ns as u128 * rate.0.max(1) as u128 / (1_000_000_000u128 * rate.1.max(1) as u128)) as u64;
+    let i = (tai_ns as u128 * rate.0.max(1) as u128 / (1_000_000_000u128 * rate.1.max(1) as u128))
+        as u64;
     if interlaced {
         i & !1
     } else {
@@ -126,12 +143,27 @@ pub fn grain_at(tai_ns: u64, rate: (u64, u64), interlaced: bool) -> u64 {
 
 /// Où chercher la bibliothèque : `STRATA_MXL_LIB`, celle posée avec le Core, puis le système.
 fn libraries() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::env::var_os("STRATA_MXL_LIB").filter(|s| !s.is_empty()).map(PathBuf::from).into_iter().collect();
+    let mut v: Vec<PathBuf> = std::env::var_os("STRATA_MXL_LIB")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
     // À côté du programme (`/opt/strata/bin/../lib`), pour une archive du Core qui l'embarque.
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("../lib/libmxl.so.1"))) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.join("../lib/libmxl.so.1")))
+    {
         v.push(dir);
     }
-    v.extend(["/opt/strata/lib/libmxl.so.1", "/usr/local/lib/libmxl.so.1", "libmxl.so.1", "libmxl.so"].map(PathBuf::from));
+    v.extend(
+        [
+            "/opt/strata/lib/libmxl.so.1",
+            "/usr/local/lib/libmxl.so.1",
+            "libmxl.so.1",
+            "libmxl.so",
+        ]
+        .map(PathBuf::from),
+    );
     v
 }
 
@@ -161,12 +193,25 @@ impl Mxl {
         for lib in libraries() {
             match mxl::load_api(&lib) {
                 Ok(api) => {
-                    let version = mxl::get_version(&api).map(|v| format!("{}.{}.{}", v.major, v.minor, v.bugfix)).unwrap_or_default();
-                    std::fs::create_dir_all(domain).map_err(|e| format!("cannot create the MXL domain {}: {e}", domain.display()))?;
+                    let version = mxl::get_version(&api)
+                        .map(|v| format!("{}.{}.{}", v.major, v.minor, v.bugfix))
+                        .unwrap_or_default();
+                    std::fs::create_dir_all(domain).map_err(|e| {
+                        format!("cannot create the MXL domain {}: {e}", domain.display())
+                    })?;
                     let d = domain.to_str().ok_or("the MXL domain is not UTF-8")?;
-                    let inst = mxl::MxlInstance::new(api.clone(), d, "").map_err(|e| format!("cannot open the MXL domain {d}: {e}"))?;
+                    let inst = mxl::MxlInstance::new(api.clone(), d, "")
+                        .map_err(|e| format!("cannot open the MXL domain {d}: {e}"))?;
                     let history_ns = domain_history_ns(domain);
-                    return Ok(Mxl { inst, api, readers: Default::default(), domain: domain.to_path_buf(), history_ns, version, library: lib });
+                    return Ok(Mxl {
+                        inst,
+                        api,
+                        readers: Default::default(),
+                        domain: domain.to_path_buf(),
+                        history_ns,
+                        version,
+                        library: lib,
+                    });
                 }
                 Err(e) => last = format!("{}: {e}", lib.display()),
             }
@@ -187,7 +232,8 @@ impl Mxl {
     /// Les grains de l'anneau d'un flux à `rate` grains par seconde créé par cette instance
     /// (comme MXL le calcule : division entière).
     fn ring_grains(&self, rate: &mxl::Rational) -> u64 {
-        (self.history_ns as u128 * rate.numerator.max(1) as u128 / (1_000_000_000u128 * rate.denominator.max(1) as u128)) as u64
+        (self.history_ns as u128 * rate.numerator.max(1) as u128
+            / (1_000_000_000u128 * rate.denominator.max(1) as u128)) as u64
     }
 
     /// Crée (ou reprend) le flux vidéo `id` et rend son écrivain.
@@ -199,15 +245,26 @@ impl Mxl {
         }
         let def = video_flow_def(id, label, v);
         let free = !self.is_active(id);
-        let (mut w, mut info, _) = self.inst.create_flow_writer(&def, None).map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
+        let (mut w, mut info, _) = self
+            .inst
+            .create_flow_writer(&def, None)
+            .map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
         // Un ancien flux repris tel quel, à une autre taille d'anneau (créé avant que le domaine
         // passe à 500 ms) : effacé et recréé, tant que nous sommes son seul écrivain.
-        let ring = |info: &mxl::FlowConfigInfo| info.discrete().ok().map(|d| u64::from(d.grainCount));
-        let want = info.common().grain_rate().ok().map(|r| self.ring_grains(&r));
+        let ring =
+            |info: &mxl::FlowConfigInfo| info.discrete().ok().map(|d| u64::from(d.grainCount));
+        let want = info
+            .common()
+            .grain_rate()
+            .ok()
+            .map(|r| self.ring_grains(&r));
         if free && want.is_some() && ring(&info) != want {
             drop(w);
             self.collect();
-            (w, info, _) = self.inst.create_flow_writer(&def, None).map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
+            (w, info, _) = self
+                .inst
+                .create_flow_writer(&def, None)
+                .map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
         }
         // MXL rend le flux existant s'il a encore un écrivain : il doit être à ce format.
         if let Some(actual) = self.video_of(id).filter(|a| a != v) {
@@ -220,7 +277,16 @@ impl Mxl {
         }
         let rate = info.common().grain_rate().map_err(|e| e.to_string())?;
         let grains = w.to_grain_writer().map_err(|e| e.to_string())?;
-        Ok(VideoWriter { inst: self.inst.clone(), grains, rate, video: *v, last: None, clock_back: false, dropped: 0, holes: 0 })
+        Ok(VideoWriter {
+            inst: self.inst.clone(),
+            grains,
+            rate,
+            video: *v,
+            last: None,
+            clock_back: false,
+            dropped: 0,
+            holes: 0,
+        })
     }
 
     /// L'instance MXL par laquelle lire le flux `id` tel qu'il est maintenant.
@@ -233,7 +299,9 @@ impl Mxl {
     /// redémarrage du programme. Un flux recréé est donc lu par une instance neuve ; l'ancienne
     /// part avec ses derniers lecteurs.
     fn reading(&self, id: Uuid) -> mxl::MxlInstance {
-        let Some(stamp) = self.flow_stamp(id) else { return self.inst.clone() };
+        let Some(stamp) = self.flow_stamp(id) else {
+            return self.inst.clone();
+        };
         let mut readers = self.readers.lock().unwrap_or_else(|e| e.into_inner());
         match readers.get(&id) {
             Some((s, inst)) if *s == stamp => return inst.clone(),
@@ -245,7 +313,10 @@ impl Mxl {
         }
         // Les flux disparus sont oubliés (leur instance part avec leurs derniers lecteurs).
         readers.retain(|other, _| *other == id || self.flow_stamp(*other).is_some());
-        let fresh = self.domain.to_str().and_then(|d| mxl::MxlInstance::new(self.api.clone(), d, "").ok());
+        let fresh = self
+            .domain
+            .to_str()
+            .and_then(|d| mxl::MxlInstance::new(self.api.clone(), d, "").ok());
         let inst = fresh.unwrap_or_else(|| self.inst.clone());
         readers.insert(id, (stamp, inst.clone()));
         inst
@@ -253,15 +324,24 @@ impl Mxl {
 
     /// Ouvre le flux vidéo `id` en lecture.
     pub fn video_reader(&self, id: Uuid) -> Result<VideoReader, String> {
-        let def = self.inst.get_flow_def(&id.to_string()).map_err(|e| format!("no MXL flow {id}: {e}"))?;
-        let video = Video::from_flow_def(&def).ok_or_else(|| format!("the MXL flow {id} is not v210 video"))?;
+        let def = self
+            .inst
+            .get_flow_def(&id.to_string())
+            .map_err(|e| format!("no MXL flow {id}: {e}"))?;
+        let video = Video::from_flow_def(&def)
+            .ok_or_else(|| format!("the MXL flow {id} is not v210 video"))?;
         let stamp = self.flow_stamp(id);
         let inst = self.reading(id);
-        let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
+        let r = inst
+            .create_flow_reader(&id.to_string())
+            .map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let grains = r.to_grain_reader().map_err(|e| e.to_string())?;
         let config = grains.get_config_info().map_err(|e| e.to_string())?;
         let rate = config.common().grain_rate().map_err(|e| e.to_string())?;
-        let ring = config.discrete().map(|d| u64::from(d.grainCount)).unwrap_or(0);
+        let ring = config
+            .discrete()
+            .map(|d| u64::from(d.grainCount))
+            .unwrap_or(0);
         Ok(VideoReader {
             inst,
             grains,
@@ -275,7 +355,12 @@ impl Mxl {
     }
 
     /// Crée (ou reprend) le flux audio `id` (float32, 48 kHz, `channels` canaux).
-    pub fn audio_writer(&self, id: Uuid, label: &str, channels: u32) -> Result<AudioWriter, String> {
+    pub fn audio_writer(
+        &self,
+        id: Uuid,
+        label: &str,
+        channels: u32,
+    ) -> Result<AudioWriter, String> {
         // Un ancien flux de ce nom, sans écrivain, à un autre nombre de canaux : effacé d'abord
         // (sinon MXL le rendrait tel quel, et les canaux en trop seraient perdus).
         let old_channels = self
@@ -288,27 +373,53 @@ impl Mxl {
             self.collect();
         }
         let def = audio_flow_def(id, label, channels);
-        let (w, _, _) = self.inst.create_flow_writer(&def, None).map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
+        let (w, _, _) = self
+            .inst
+            .create_flow_writer(&def, None)
+            .map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
         let samples = w.to_samples_writer().map_err(|e| e.to_string())?;
-        let max = samples.get_max_write_length_samples().unwrap_or(4800).max(1);
-        Ok(AudioWriter { inst: self.inst.clone(), samples, channels: channels as usize, next: None, max })
+        let max = samples
+            .get_max_write_length_samples()
+            .unwrap_or(4800)
+            .max(1);
+        Ok(AudioWriter {
+            inst: self.inst.clone(),
+            samples,
+            channels: channels as usize,
+            next: None,
+            max,
+        })
     }
 
     /// Ouvre le flux audio `id` en lecture.
     pub fn audio_reader(&self, id: Uuid) -> Result<AudioReader, String> {
-        let def = self.inst.get_flow_def(&id.to_string()).map_err(|e| format!("no MXL flow {id}: {e}"))?;
+        let def = self
+            .inst
+            .get_flow_def(&id.to_string())
+            .map_err(|e| format!("no MXL flow {id}: {e}"))?;
         let v: serde_json::Value = serde_json::from_str(&def).map_err(|e| e.to_string())?;
-        if v["media_type"] != "audio/float32" || v["sample_rate"]["numerator"].as_u64() != Some(AUDIO_RATE as u64) {
+        if v["media_type"] != "audio/float32"
+            || v["sample_rate"]["numerator"].as_u64() != Some(AUDIO_RATE as u64)
+        {
             return Err(format!("the MXL flow {id} is not 48 kHz float32 audio"));
         }
         let channels = v["channel_count"].as_u64().unwrap_or(2) as usize;
         let stamp = self.flow_stamp(id);
         let inst = self.reading(id);
-        let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
+        let r = inst
+            .create_flow_reader(&id.to_string())
+            .map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let samples = r.to_samples_reader().map_err(|e| e.to_string())?;
         // Ce qui reste lisible derrière la tête : l'historique du domaine (MXL alloue le double).
         let keep = (self.history_ns as u128 * AUDIO_RATE as u128 / 1_000_000_000) as u64;
-        Ok(AudioReader { inst, samples, channels, next: None, stamp, keep })
+        Ok(AudioReader {
+            inst,
+            samples,
+            channels,
+            next: None,
+            stamp,
+            keep,
+        })
     }
 
     /// La vidéo d'un flux d'après sa description (elle change quand l'écrivain le recrée à un
@@ -320,13 +431,16 @@ impl Mxl {
     /// Le nom qu'un flux se donne (`label` de sa description).
     pub fn flow_label(&self, id: Uuid) -> Option<String> {
         let def = self.inst.get_flow_def(&id.to_string()).ok()?;
-        serde_json::from_str::<serde_json::Value>(&def).ok()?["label"].as_str().map(str::to_string)
+        serde_json::from_str::<serde_json::Value>(&def).ok()?["label"]
+            .as_str()
+            .map(str::to_string)
     }
 
     /// Le flux existe et son écrivain est vivant.
     /// L'heure TAI de MXL maintenant, en ns (au pas d'un échantillon à 48 kHz).
     pub fn now_ns(&self) -> u64 {
-        (self.inst.get_current_index(&AUDIO_RATIONAL) as u128 * 1_000_000_000 / AUDIO_RATE as u128) as u64
+        (self.inst.get_current_index(&AUDIO_RATIONAL) as u128 * 1_000_000_000 / AUDIO_RATE as u128)
+            as u64
     }
 
     pub fn is_active(&self, id: Uuid) -> bool {
@@ -338,7 +452,9 @@ impl Mxl {
     /// fichier, que l'ancien lecteur ne voit pas.
     pub fn flow_stamp(&self, id: Uuid) -> Option<u64> {
         use std::os::unix::fs::MetadataExt as _;
-        std::fs::metadata(self.domain.join(format!("{id}.mxl-flow")).join("data")).ok().map(|m| m.ino())
+        std::fs::metadata(self.domain.join(format!("{id}.mxl-flow")).join("data"))
+            .ok()
+            .map(|m| m.ino())
     }
 
     /// Le lecteur ouvert à l'empreinte `stamp` lit-il un flux qui a été recréé depuis ?
@@ -379,8 +495,13 @@ impl Video {
         Some(Video {
             width: v["frame_width"].as_u64()? as u32,
             height: v["frame_height"].as_u64()? as u32,
-            rate: (v["grain_rate"]["numerator"].as_u64()? as u32, v["grain_rate"]["denominator"].as_u64().unwrap_or(1) as u32),
-            interlaced: v["interlace_mode"].as_str().is_some_and(|m| m.starts_with("interlaced")),
+            rate: (
+                v["grain_rate"]["numerator"].as_u64()? as u32,
+                v["grain_rate"]["denominator"].as_u64().unwrap_or(1) as u32,
+            ),
+            interlaced: v["interlace_mode"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("interlaced")),
         })
     }
 }
@@ -460,19 +581,32 @@ impl VideoWriter {
     /// entrelacé) : où poser son son pour qu'il reste calé dessus.
     pub fn last_frame_audio_index(&self) -> Option<u64> {
         let l = self.last?;
-        let first = if self.video.interlaced { l.saturating_sub(1) } else { l };
-        let (num, den) = (self.rate.numerator.max(1) as u128, self.rate.denominator.max(1) as u128);
+        let first = if self.video.interlaced {
+            l.saturating_sub(1)
+        } else {
+            l
+        };
+        let (num, den) = (
+            self.rate.numerator.max(1) as u128,
+            self.rate.denominator.max(1) as u128,
+        );
         Some((first as u128 * AUDIO_RATE as u128 * den / num) as u64)
     }
 
     /// L'heure TAI du serveur en ticks d'une horloge de `clock` Hz (90 000 : l'horloge RTP vidéo).
     pub fn tai_ticks(&self, clock: u32) -> u64 {
-        self.inst.get_current_index(&mxl::Rational { numerator: clock as i64, denominator: 1 })
+        self.inst.get_current_index(&mxl::Rational {
+            numerator: clock as i64,
+            denominator: 1,
+        })
     }
 
     /// La cadence des grains (des trames en entrelacé).
     pub fn grain_rate(&self) -> (u64, u64) {
-        (self.rate.numerator.max(1) as u64, self.rate.denominator.max(1) as u64)
+        (
+            self.rate.numerator.max(1) as u64,
+            self.rate.denominator.max(1) as u64,
+        )
     }
 
     /// L'index du prochain grain : `want` s'il est donné et après le dernier écrit (une image
@@ -508,7 +642,13 @@ impl VideoWriter {
             match (first_field, self.last) {
                 // La trame du haut sur l'index pair de son image : celui de maintenant, ou le
                 // suivant si cette image-là est déjà écrite.
-                (true, l) if i % 2 == 1 => i = if l.is_none_or(|l| l < i - 1) { i - 1 } else { i + 1 },
+                (true, l) if i % 2 == 1 => {
+                    i = if l.is_none_or(|l| l < i - 1) {
+                        i - 1
+                    } else {
+                        i + 1
+                    }
+                }
                 // La seconde trame va juste après la première, quelle que soit l'heure d'arrivée
                 // (une trame qui finit d'arriver après la frontière tomberait sinon sur un pair).
                 (false, Some(l)) if l % 2 == 0 && i > l => i = l + 1,
@@ -520,7 +660,12 @@ impl VideoWriter {
         i
     }
 
-    fn grain(&mut self, first_field: bool, want: Option<u64>, lines: &mut dyn Iterator<Item = &[u8]>) -> Result<(), String> {
+    fn grain(
+        &mut self,
+        first_field: bool,
+        want: Option<u64>,
+        lines: &mut dyn Iterator<Item = &[u8]>,
+    ) -> Result<(), String> {
         self.grain_fill_at(first_field, want, &mut |_, dst| {
             if let Some(src) = lines.next() {
                 let n = src.len().min(dst.len());
@@ -530,21 +675,34 @@ impl VideoWriter {
     }
 
     /// Un grain rempli ligne par ligne, sur place (`fill(n° de ligne du grain, ligne)`).
-    fn grain_fill_at(&mut self, first_field: bool, want: Option<u64>, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
+    fn grain_fill_at(
+        &mut self,
+        first_field: bool,
+        want: Option<u64>,
+        fill: &mut dyn FnMut(usize, &mut [u8]),
+    ) -> Result<(), String> {
         let index = self.next_index(first_field, want);
         self.grain_fill_index(index, fill)
     }
 
     /// Le grain `index` rempli ligne par ligne, sur place.
-    fn grain_fill_index(&mut self, index: u64, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
+    fn grain_fill_index(
+        &mut self,
+        index: u64,
+        fill: &mut dyn FnMut(usize, &mut [u8]),
+    ) -> Result<(), String> {
         let stride = v210_stride(self.video.width);
-        let mut g = self.grains.open_grain(index).map_err(|e| format!("cannot open MXL grain {index}: {e}"))?;
+        let mut g = self
+            .grains
+            .open_grain(index)
+            .map_err(|e| format!("cannot open MXL grain {index}: {e}"))?;
         let slices = g.total_slices();
         let payload = g.payload_mut();
         for (i, dst) in payload.chunks_exact_mut(stride).enumerate() {
             fill(i, dst);
         }
-        g.commit(slices).map_err(|e| format!("cannot commit MXL grain {index}: {e}"))
+        g.commit(slices)
+            .map_err(|e| format!("cannot commit MXL grain {index}: {e}"))
     }
 
     /// Une image v210 (`stride` octets par ligne) : un grain, ou deux trames en entrelacé.
@@ -560,13 +718,24 @@ impl VideoWriter {
     }
 
     /// Une trame v210 seule (entrelacé : `second` pour la trame du bas), un grain.
-    pub fn write_field_v210(&mut self, field: &[u8], stride: usize, second: bool) -> Result<(), String> {
+    pub fn write_field_v210(
+        &mut self,
+        field: &[u8],
+        stride: usize,
+        second: bool,
+    ) -> Result<(), String> {
         self.write_grain_v210_at(field, stride, second, None)
     }
 
     /// Un grain v210 (une image, ou une trame en entrelacé : `second` pour celle du bas) posé à
     /// l'index `at` s'il est donné (l'instant de son horodatage) et après le dernier écrit.
-    pub fn write_grain_v210_at(&mut self, grain: &[u8], stride: usize, second: bool, at: Option<u64>) -> Result<(), String> {
+    pub fn write_grain_v210_at(
+        &mut self,
+        grain: &[u8],
+        stride: usize,
+        second: bool,
+        at: Option<u64>,
+    ) -> Result<(), String> {
         let lines = self.video.grain_lines() as usize;
         let row = |y: usize| &grain[y * stride..(y * stride + stride).min(grain.len())];
         self.grain(!second, at, &mut (0..lines).map(row))
@@ -580,13 +749,21 @@ impl VideoWriter {
 
     /// Un grain v210 (une image, ou une trame en entrelacé : index pair pour celle du haut) posé
     /// exactement à `index`. Erreur si `index` n'est pas après le dernier grain écrit.
-    pub fn write_grain_v210_index(&mut self, grain: &[u8], stride: usize, index: u64) -> Result<(), String> {
+    pub fn write_grain_v210_index(
+        &mut self,
+        grain: &[u8],
+        stride: usize,
+        index: u64,
+    ) -> Result<(), String> {
         if self.last.is_some_and(|l| index <= l) {
-            return Err(format!("MXL grain {index} is not after the last one written"));
+            return Err(format!(
+                "MXL grain {index} is not after the last one written"
+            ));
         }
         self.last = Some(index);
         let lines = self.video.grain_lines() as usize;
-        let mut rows = (0..lines).map(|y| &grain[(y * stride).min(grain.len())..(y * stride + stride).min(grain.len())]);
+        let mut rows = (0..lines)
+            .map(|y| &grain[(y * stride).min(grain.len())..(y * stride + stride).min(grain.len())]);
         self.grain_fill_index(index, &mut |_, dst| {
             if let Some(src) = rows.next() {
                 let n = src.len().min(dst.len());
@@ -632,7 +809,9 @@ impl VideoWriter {
     /// [`Self::index_at`]) plutôt qu'à la suite de la dernière. Faux : jetée (elle aurait été
     /// posée en avance sur son instant ; comptée, [`Self::dropped`]).
     pub fn write_v210_at(&mut self, frame: &[u8], stride: usize, at: u64) -> Result<bool, String> {
-        let Some(i) = self.place_at(at) else { return Ok(false) };
+        let Some(i) = self.place_at(at) else {
+            return Ok(false);
+        };
         let h = self.video.height as usize;
         let row = |y: usize| &frame[y * stride..(y * stride + stride).min(frame.len())];
         if self.video.interlaced {
@@ -646,7 +825,9 @@ impl VideoWriter {
 
     /// Une image UYVY 8 bits posée à l'index de son instant `at` (voir [`Self::write_v210_at`]).
     pub fn write_uyvy_at(&mut self, frame: &[u8], stride: usize, at: u64) -> Result<bool, String> {
-        let Some(i) = self.place_at(at) else { return Ok(false) };
+        let Some(i) = self.place_at(at) else {
+            return Ok(false);
+        };
         self.uyvy(frame, stride, Some(i))?;
         Ok(true)
     }
@@ -748,7 +929,11 @@ pub struct Follow {
 
 impl Follow {
     pub fn new(id: Uuid) -> Follow {
-        Follow { id, reader: None, checked: None }
+        Follow {
+            id,
+            reader: None,
+            checked: None,
+        }
     }
 
     pub fn id(&self) -> Uuid {
@@ -757,13 +942,17 @@ impl Follow {
 
     /// Le lecteur du moment, s'il y a un écrivain.
     pub fn reader(&mut self, mxl: &Mxl) -> Option<&VideoReader> {
-        let due = self.checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(500));
+        let due = self
+            .checked
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(500));
         if due {
             self.checked = Some(std::time::Instant::now());
             if !mxl.is_active(self.id) {
                 self.reader = None;
             } else {
-                if self.reader.as_ref().is_some_and(|r| mxl.video_of(self.id) != Some(r.video) || mxl.stale(self.id, r.stamp)) {
+                if self.reader.as_ref().is_some_and(|r| {
+                    mxl.video_of(self.id) != Some(r.video) || mxl.stale(self.id, r.stamp)
+                }) {
                     self.reader = None;
                 }
                 if self.reader.is_none() {
@@ -806,24 +995,37 @@ impl VideoReader {
     /// L'image la plus récente, lue en place dans MXL (sans copie) : `f(image, None)`, ou en
     /// entrelacé `f(trame du haut, Some(trame du bas))` (chacune `v210_stride(width)` octets par
     /// ligne, `grain_lines()` lignes). None si rien n'a été écrit depuis `fresh`.
-    pub fn with_latest<R>(&self, fresh: Duration, f: impl FnOnce(&[u8], Option<&[u8]>) -> R) -> Option<R> {
+    pub fn with_latest<R>(
+        &self,
+        fresh: Duration,
+        f: impl FnOnce(&[u8], Option<&[u8]>) -> R,
+    ) -> Option<R> {
         let head = self.grains.get_runtime_info().ok()?.headIndex;
         let now = self.inst.get_current_index(&self.rate);
-        let age = now.saturating_sub(head) as f64 * self.rate.denominator as f64 / self.rate.numerator.max(1) as f64;
+        let age = now.saturating_sub(head) as f64 * self.rate.denominator as f64
+            / self.rate.numerator.max(1) as f64;
         if age > fresh.as_secs_f64() {
             return None;
         }
         let size = v210_stride(self.video.width) * self.video.grain_lines() as usize;
         if !self.video.interlaced {
             // L'image de tête ; un grain sauté par l'écrivain (une image perdue) : celle d'avant.
-            let (i, g) = (0..BACK).filter_map(|k| head.checked_sub(k)).find_map(|i| Some((i, self.grain(i, size)?)))?;
+            let (i, g) = (0..BACK)
+                .filter_map(|k| head.checked_sub(k))
+                .find_map(|i| Some((i, self.grain(i, size)?)))?;
             self.note_read(i);
             return Some(f(&g.payload[..size], None));
         }
         // Les deux trames d'une même image : la paire (paire, impaire) entière la plus récente (une
         // image dont une trame manque est passée : à moitié vide, elle s'afficherait verte).
-        let first = if head % 2 == 1 { head - 1 } else { head.saturating_sub(2) };
-        let (i, a, b) = (0..BACK).filter_map(|k| first.checked_sub(2 * k)).find_map(|i| Some((i, self.grain(i, size)?, self.grain(i + 1, size)?)))?;
+        let first = if head % 2 == 1 {
+            head - 1
+        } else {
+            head.saturating_sub(2)
+        };
+        let (i, a, b) = (0..BACK)
+            .filter_map(|k| first.checked_sub(2 * k))
+            .find_map(|i| Some((i, self.grain(i, size)?, self.grain(i + 1, size)?)))?;
         self.note_read(i);
         Some(f(&a.payload[..size], Some(&b.payload[..size])))
     }
@@ -833,13 +1035,20 @@ impl VideoReader {
     /// bloque qui le lit. Un grain que l'écrivain a sauté est rendu par MXL à son index, marqué
     /// invalide et vide (des zéros : du vert en v210) : refusé.
     fn grain(&self, i: u64, size: usize) -> Option<mxl::GrainData<'_>> {
-        self.grains.get_grain_non_blocking(i).ok().filter(|g| g.index == i && g.flags & GRAIN_INVALID == 0 && g.payload.len() >= size)
+        self.grains
+            .get_grain_non_blocking(i)
+            .ok()
+            .filter(|g| g.index == i && g.flags & GRAIN_INVALID == 0 && g.payload.len() >= size)
     }
 
     /// L'index du grain qui contient maintenant (l'heure de MXL), arrondi en dessous
     /// ([`grain_at`]) ; en entrelacé, la trame du haut de l'image de maintenant.
     pub fn now_index(&self) -> u64 {
-        grain_at(self.inst.get_time(), self.grain_rate(), self.video.interlaced)
+        grain_at(
+            self.inst.get_time(),
+            self.grain_rate(),
+            self.video.interlaced,
+        )
     }
 
     /// Les grains de l'anneau du flux (0 : inconnu) : ce que MXL en garde.
@@ -879,7 +1088,9 @@ impl VideoReader {
             sync::Avail::NotYet
         } else if self.oldest(head).is_some_and(|o| first < o) {
             sync::Avail::TooOld
-        } else if self.grain(first, size).is_some() && (!self.video.interlaced || self.grain(last, size).is_some()) {
+        } else if self.grain(first, size).is_some()
+            && (!self.video.interlaced || self.grain(last, size).is_some())
+        {
             sync::Avail::Ready
         } else {
             sync::Avail::Missing
@@ -909,7 +1120,13 @@ impl VideoReader {
             return None;
         }
         let step = 1 + self.video.interlaced as u64;
-        let w = sync::Window { now: now.saturating_sub(back * step), head, oldest: self.oldest(head), step, rate: num as f64 / (den * step) as f64 };
+        let w = sync::Window {
+            now: now.saturating_sub(back * step),
+            head,
+            oldest: self.oldest(head),
+            step,
+            rate: num as f64 / (den * step) as f64,
+        };
         sync.decide(w, |i| self.avail_at(i, head))
     }
 
@@ -920,12 +1137,19 @@ impl VideoReader {
 
     /// La cadence des grains (des trames en entrelacé).
     pub fn grain_rate(&self) -> (u64, u64) {
-        (self.rate.numerator.max(1) as u64, self.rate.denominator.max(1) as u64)
+        (
+            self.rate.numerator.max(1) as u64,
+            self.rate.denominator.max(1) as u64,
+        )
     }
 
     /// L'image qui commence au grain `first` (pair en entrelacé : ses deux trames), lue en place
     /// comme `with_latest`. None si elle n'est pas (encore, ou plus) entière dans MXL.
-    pub fn with_grain<R>(&self, first: u64, f: impl FnOnce(&[u8], Option<&[u8]>) -> R) -> Option<R> {
+    pub fn with_grain<R>(
+        &self,
+        first: u64,
+        f: impl FnOnce(&[u8], Option<&[u8]>) -> R,
+    ) -> Option<R> {
         let size = v210_stride(self.video.width) * self.video.grain_lines() as usize;
         if self.head()? < first + self.video.interlaced as u64 {
             return None;
@@ -941,8 +1165,12 @@ impl VideoReader {
     }
 
     fn note_read(&self, first_grain: u64) {
-        self.read_grain.store(first_grain, std::sync::atomic::Ordering::Relaxed);
-        let (num, den) = (self.rate.numerator.max(1) as u128, self.rate.denominator.max(1) as u128);
+        self.read_grain
+            .store(first_grain, std::sync::atomic::Ordering::Relaxed);
+        let (num, den) = (
+            self.rate.numerator.max(1) as u128,
+            self.rate.denominator.max(1) as u128,
+        );
         let at = (first_grain as u128 * AUDIO_RATE as u128 * den / num) as u64;
         self.read_at.store(at, std::sync::atomic::Ordering::Relaxed);
     }
@@ -971,8 +1199,10 @@ impl VideoReader {
                 None => out[..a.len()].copy_from_slice(a),
                 Some(b) => {
                     for y in 0..lines {
-                        out[(2 * y) * stride..(2 * y + 1) * stride].copy_from_slice(&a[y * stride..(y + 1) * stride]);
-                        out[(2 * y + 1) * stride..(2 * y + 2) * stride].copy_from_slice(&b[y * stride..(y + 1) * stride]);
+                        out[(2 * y) * stride..(2 * y + 1) * stride]
+                            .copy_from_slice(&a[y * stride..(y + 1) * stride]);
+                        out[(2 * y + 1) * stride..(2 * y + 2) * stride]
+                            .copy_from_slice(&b[y * stride..(y + 1) * stride]);
                     }
                 }
             }
@@ -991,8 +1221,10 @@ impl VideoReader {
                 None => out[..a.len()].copy_from_slice(a),
                 Some(b) => {
                     for y in 0..lines {
-                        out[(2 * y) * stride..(2 * y + 1) * stride].copy_from_slice(&a[y * stride..(y + 1) * stride]);
-                        out[(2 * y + 1) * stride..(2 * y + 2) * stride].copy_from_slice(&b[y * stride..(y + 1) * stride]);
+                        out[(2 * y) * stride..(2 * y + 1) * stride]
+                            .copy_from_slice(&a[y * stride..(y + 1) * stride]);
+                        out[(2 * y + 1) * stride..(2 * y + 2) * stride]
+                            .copy_from_slice(&b[y * stride..(y + 1) * stride]);
                     }
                 }
             }
@@ -1008,7 +1240,11 @@ impl VideoReader {
 
     /// La dernière lecture d'une appli (ns TAI), d'après MXL : quelqu'un lit-il ce flux ?
     pub fn last_read_ns(&self) -> Option<u64> {
-        self.grains.get_runtime_info().ok().map(|r| r.lastReadTime).filter(|t| *t > 0)
+        self.grains
+            .get_runtime_info()
+            .ok()
+            .map(|r| r.lastReadTime)
+            .filter(|t| *t > 0)
     }
 }
 
@@ -1016,7 +1252,10 @@ impl VideoReader {
 
 /// Le son des flux de Strata : 48 kHz, float32, un tampon par canal.
 pub const AUDIO_RATE: u32 = 48_000;
-const AUDIO_RATIONAL: mxl::Rational = mxl::Rational { numerator: AUDIO_RATE as i64, denominator: 1 };
+const AUDIO_RATIONAL: mxl::Rational = mxl::Rational {
+    numerator: AUDIO_RATE as i64,
+    denominator: 1,
+};
 
 /// La description NMOS d'un flux audio float32 48 kHz.
 pub fn audio_flow_def(id: Uuid, label: &str, channels: u32) -> String {
@@ -1083,7 +1322,10 @@ impl AudioWriter {
         while done < n_total {
             let n = (n_total - done).min(self.max);
             let head = start + (done + n) as u64 - 1;
-            let mut w = self.samples.open_samples(head, n).map_err(|e| format!("cannot open MXL samples {head}: {e}"))?;
+            let mut w = self
+                .samples
+                .open_samples(head, n)
+                .map_err(|e| format!("cannot open MXL samples {head}: {e}"))?;
             for c in 0..self.channels.min(w.channels()) {
                 let (a, b) = w.channel_data_mut(c).map_err(|e| e.to_string())?;
                 let mut k = done;
@@ -1097,7 +1339,8 @@ impl AudioWriter {
                     }
                 }
             }
-            w.commit().map_err(|e| format!("cannot commit MXL samples {head}: {e}"))?;
+            w.commit()
+                .map_err(|e| format!("cannot commit MXL samples {head}: {e}"))?;
             done += n;
         }
         self.next = Some(start + n_total as u64);
@@ -1131,16 +1374,28 @@ impl AudioReader {
     /// Les `n` échantillons qui commencent à `start` (en échantillons à 48 kHz), entrelacés, dans
     /// `out` (réutilisé). Faux s'ils ne sont pas (encore, ou plus) dans le flux.
     pub fn read_at(&self, start: u64, n: usize, out: &mut Vec<f32>) -> bool {
-        let Some(written) = self.samples.get_runtime_info().ok().map(|i| i.headIndex) else { return false };
+        let Some(written) = self.samples.get_runtime_info().ok().map(|i| i.headIndex) else {
+            return false;
+        };
         // MXL garde l'historique du domaine derrière la tête (500 ms) ; au-delà, c'est perdu.
-        if n == 0 || start + n as u64 - 1 > written || written - start > self.keep.max(AUDIO_RATE as u64 / 5) {
+        if n == 0
+            || start + n as u64 - 1 > written
+            || written - start > self.keep.max(AUDIO_RATE as u64 / 5)
+        {
             return false;
         }
-        let Ok(data) = self.samples.get_samples_non_blocking(start + n as u64 - 1, n) else { return false };
+        let Ok(data) = self
+            .samples
+            .get_samples_non_blocking(start + n as u64 - 1, n)
+        else {
+            return false;
+        };
         out.clear();
         out.resize(n * self.channels, 0.0);
         for c in 0..self.channels.min(data.num_of_channels()) {
-            let Ok((a, b)) = data.channel_data(c) else { return false };
+            let Ok((a, b)) = data.channel_data(c) else {
+                return false;
+            };
             let mut k = 0;
             for chunk in [a, b] {
                 for src in chunk.as_chunks::<4>().0 {
@@ -1200,9 +1455,17 @@ pub fn uyvy_to_v210(src: &[u8], dst: &mut [u8], width: usize) {
     let blocks = width.div_ceil(6);
     // Les blocs entiers (6 pixels, 12 octets → 16), sans vérification à chaque valeur.
     let full = (width / 6).min(src.len() / 12).min(dst.len() / 16);
-    for (i, o) in src.as_chunks::<12>().0.iter().zip(dst.as_chunks_mut::<16>().0.iter_mut()).take(full) {
+    for (i, o) in src
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<16>().0.iter_mut())
+        .take(full)
+    {
         for k in 0..4 {
-            let w = (u32::from(i[3 * k]) << 2) | (u32::from(i[3 * k + 1]) << 12) | (u32::from(i[3 * k + 2]) << 22);
+            let w = (u32::from(i[3 * k]) << 2)
+                | (u32::from(i[3 * k + 1]) << 12)
+                | (u32::from(i[3 * k + 2]) << 22);
             o[4 * k..4 * k + 4].copy_from_slice(&w.to_le_bytes());
         }
     }
@@ -1210,9 +1473,19 @@ pub fn uyvy_to_v210(src: &[u8], dst: &mut [u8], width: usize) {
     let px = |i: usize| -> u32 { u32::from(*src.get(i).unwrap_or(&0)) << 2 };
     for b in full..blocks {
         let base = b * 12;
-        let v: [u32; 12] = std::array::from_fn(|k| if (b * 6 + k / 2) < width { px(base + k) } else { 0 });
-        let words =
-            [v[0] | (v[1] << 10) | (v[2] << 20), v[3] | (v[4] << 10) | (v[5] << 20), v[6] | (v[7] << 10) | (v[8] << 20), v[9] | (v[10] << 10) | (v[11] << 20)];
+        let v: [u32; 12] = std::array::from_fn(|k| {
+            if (b * 6 + k / 2) < width {
+                px(base + k)
+            } else {
+                0
+            }
+        });
+        let words = [
+            v[0] | (v[1] << 10) | (v[2] << 20),
+            v[3] | (v[4] << 10) | (v[5] << 20),
+            v[6] | (v[7] << 10) | (v[8] << 20),
+            v[9] | (v[10] << 10) | (v[11] << 20),
+        ];
         for (k, w) in words.iter().enumerate() {
             let o = b * 16 + k * 4;
             if o + 4 <= dst.len() {
@@ -1239,7 +1512,14 @@ fn v210_to_uyvy_from(src: &[u8], dst: &mut [u8], width: usize, from: usize) {
     let blocks = width.div_ceil(6);
     let full = (width / 6).min(src.len() / 16).min(dst.len() / 12);
     let start = from.min(full);
-    for (i, o) in src.as_chunks::<16>().0.iter().zip(dst.as_chunks_mut::<12>().0.iter_mut()).take(full).skip(start) {
+    for (i, o) in src
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<12>().0.iter_mut())
+        .take(full)
+        .skip(start)
+    {
         for k in 0..4 {
             let w = u32::from_le_bytes([i[4 * k], i[4 * k + 1], i[4 * k + 2], i[4 * k + 3]]);
             o[3 * k] = (w >> 2) as u8;
@@ -1250,7 +1530,12 @@ fn v210_to_uyvy_from(src: &[u8], dst: &mut [u8], width: usize, from: usize) {
     for b in full.max(from)..blocks {
         for k in 0..4 {
             let o = b * 16 + k * 4;
-            let Some(w) = src.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])) else { return };
+            let Some(w) = src
+                .get(o..o + 4)
+                .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+            else {
+                return;
+            };
             for j in 0..3 {
                 let i = b * 12 + k * 3 + j;
                 if i / 2 < width && i < dst.len() {
@@ -1287,8 +1572,14 @@ unsafe fn v210_to_uyvy_avx2(src: &[u8], dst: &mut [u8], width: usize) -> usize {
         if o + 28 <= dst.len() {
             // Deux écritures de 16 octets : les 4 de trop de chacune sont réécrites juste après
             // (par la seconde, puis par le tour suivant).
-            _mm_storeu_si128(dst.as_mut_ptr().add(o) as *mut __m128i, _mm256_castsi256_si128(x));
-            _mm_storeu_si128(dst.as_mut_ptr().add(o + 12) as *mut __m128i, _mm256_extracti128_si256::<1>(x));
+            _mm_storeu_si128(
+                dst.as_mut_ptr().add(o) as *mut __m128i,
+                _mm256_castsi256_si128(x),
+            );
+            _mm_storeu_si128(
+                dst.as_mut_ptr().add(o + 12) as *mut __m128i,
+                _mm256_extracti128_si256::<1>(x),
+            );
         } else {
             _mm256_storeu_si256(out.as_mut_ptr() as *mut __m256i, x);
             dst[o..o + 12].copy_from_slice(&out[..12]);
@@ -1316,34 +1607,69 @@ pub fn data_flow_def(id: Uuid, label: &str, rate: (u32, u32)) -> String {
 
 impl Mxl {
     /// Crée (ou reprend) le flux de données `id`, à `rate` grains par seconde.
-    pub fn data_writer(&self, id: Uuid, label: &str, rate: (u32, u32)) -> Result<DataWriter, String> {
+    pub fn data_writer(
+        &self,
+        id: Uuid,
+        label: &str,
+        rate: (u32, u32),
+    ) -> Result<DataWriter, String> {
         // Un ancien flux de ce nom, sans écrivain : effacé (il pouvait être à une autre cadence).
         if !self.is_active(id) {
             self.collect();
         }
         let def = data_flow_def(id, label, rate);
-        let (w, info, _) = self.inst.create_flow_writer(&def, None).map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
+        let (w, info, _) = self
+            .inst
+            .create_flow_writer(&def, None)
+            .map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
         let actual = info.common().grain_rate().map_err(|e| e.to_string())?;
-        if (actual.numerator as u64) * rate.1.max(1) as u64 != (rate.0 as u64) * actual.denominator.max(1) as u64 {
-            return Err(format!("the MXL flow {id} is still open at another rate by another writer"));
+        if (actual.numerator as u64) * rate.1.max(1) as u64
+            != (rate.0 as u64) * actual.denominator.max(1) as u64
+        {
+            return Err(format!(
+                "the MXL flow {id} is still open at another rate by another writer"
+            ));
         }
         let grains = w.to_grain_writer().map_err(|e| e.to_string())?;
-        Ok(DataWriter { inst: self.inst.clone(), grains, rate: actual, last: None })
+        Ok(DataWriter {
+            inst: self.inst.clone(),
+            grains,
+            rate: actual,
+            last: None,
+        })
     }
 
     /// Ouvre le flux de données `id` en lecture.
     pub fn data_reader(&self, id: Uuid) -> Result<DataReader, String> {
-        let def = self.inst.get_flow_def(&id.to_string()).map_err(|e| format!("no MXL flow {id}: {e}"))?;
+        let def = self
+            .inst
+            .get_flow_def(&id.to_string())
+            .map_err(|e| format!("no MXL flow {id}: {e}"))?;
         let v: serde_json::Value = serde_json::from_str(&def).map_err(|e| e.to_string())?;
         if v["media_type"] != "video/smpte291" {
-            return Err(format!("the MXL flow {id} is not ancillary data (video/smpte291)"));
+            return Err(format!(
+                "the MXL flow {id} is not ancillary data (video/smpte291)"
+            ));
         }
         let stamp = self.flow_stamp(id);
         let inst = self.reading(id);
-        let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
+        let r = inst
+            .create_flow_reader(&id.to_string())
+            .map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let grains = r.to_grain_reader().map_err(|e| e.to_string())?;
-        let rate = grains.get_config_info().map_err(|e| e.to_string())?.common().grain_rate().map_err(|e| e.to_string())?;
-        Ok(DataReader { inst, grains, rate, next: None, stamp })
+        let rate = grains
+            .get_config_info()
+            .map_err(|e| e.to_string())?
+            .common()
+            .grain_rate()
+            .map_err(|e| e.to_string())?;
+        Ok(DataReader {
+            inst,
+            grains,
+            rate,
+            next: None,
+            stamp,
+        })
     }
 }
 
@@ -1373,17 +1699,29 @@ impl DataWriter {
 
     /// Les paquets du grain `index` (celui d'une image : `VideoWriter::last_index`, à la même
     /// cadence).
-    pub fn write_at(&mut self, index: u64, packets: &[anc::Packet], field: anc::Field) -> Result<(), String> {
+    pub fn write_at(
+        &mut self,
+        index: u64,
+        packets: &[anc::Packet],
+        field: anc::Field,
+    ) -> Result<(), String> {
         let payload = anc::encode(packets, field);
-        let mut g = self.grains.open_grain(index).map_err(|e| format!("cannot open MXL grain {index}: {e}"))?;
+        let mut g = self
+            .grains
+            .open_grain(index)
+            .map_err(|e| format!("cannot open MXL grain {index}: {e}"))?;
         let slices = g.total_slices();
         let dst = g.payload_mut();
         if payload.len() > dst.len() {
-            return Err(format!("too much ancillary data for one grain ({} bytes)", payload.len()));
+            return Err(format!(
+                "too much ancillary data for one grain ({} bytes)",
+                payload.len()
+            ));
         }
         dst[..payload.len()].copy_from_slice(&payload);
         dst[payload.len()..].fill(0);
-        g.commit(slices).map_err(|e| format!("cannot commit MXL grain {index}: {e}"))?;
+        g.commit(slices)
+            .map_err(|e| format!("cannot commit MXL grain {index}: {e}"))?;
         self.last = Some(index);
         Ok(())
     }
@@ -1412,7 +1750,9 @@ impl DataReader {
         let head = self.grains.get_runtime_info().ok()?.headIndex;
         // Un écrivain qui ne bouge plus (plus d'une seconde) : rien.
         let now = self.inst.get_current_index(&self.rate);
-        if now.saturating_sub(head) as u128 * (self.rate.denominator.max(1) as u128) > self.rate.numerator as u128 {
+        if now.saturating_sub(head) as u128 * (self.rate.denominator.max(1) as u128)
+            > self.rate.numerator as u128
+        {
             return None;
         }
         let i = match self.next {
@@ -1421,7 +1761,11 @@ impl DataReader {
             Some(n) if n == head + 1 => return None,
             _ => head,
         };
-        let g = self.grains.get_grain_non_blocking(i).ok().filter(|g| g.index == i)?;
+        let g = self
+            .grains
+            .get_grain_non_blocking(i)
+            .ok()
+            .filter(|g| g.index == i)?;
         self.next = Some(i + 1);
         anc::decode(g.payload)
     }
@@ -1461,7 +1805,11 @@ mod tests {
             v210_to_uyvy_from(&noisy, &mut a, width, 0);
             v210_to_uyvy(&noisy, &mut b, width);
             assert_eq!(a, reference(&noisy, width), "noisy plain, width {width}");
-            assert_eq!(b, reference(&noisy, width), "noisy dispatched, width {width}");
+            assert_eq!(
+                b,
+                reference(&noisy, width),
+                "noisy dispatched, width {width}"
+            );
         }
     }
 
@@ -1483,7 +1831,12 @@ mod tests {
     fn stable_ids_and_flow_definitions() {
         assert_eq!(flow_id("sdi/7B10A04E/1"), flow_id("sdi/7b10a04e/1"));
         assert_ne!(flow_id("sdi/7b10a04e/1"), flow_id("sdi/7b10a04e/2"));
-        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        let v = Video {
+            width: 1920,
+            height: 1080,
+            rate: (25, 1),
+            interlaced: true,
+        };
         let def = video_flow_def(flow_id("sdi/x/1"), "SDI 1", &v);
         assert_eq!(Video::from_flow_def(&def), Some(v));
         assert!(def.contains("interlaced_tff") && def.contains("video/v210"));
@@ -1496,18 +1849,35 @@ mod tests {
         // Rien d'écrit : l'historique de MXL.
         assert_eq!(domain_history_ns(&dir), 200_000_000);
         let p = prepare_domain(&dir).unwrap();
-        assert_eq!(p, Prepared { history_ns: HISTORY_MS * 1_000_000, changed: true });
+        assert_eq!(
+            p,
+            Prepared {
+                history_ns: HISTORY_MS * 1_000_000,
+                changed: true
+            }
+        );
         assert_eq!(domain_history_ns(&dir), 500_000_000);
         // Tel que MXL le lit : un objet JSON, la valeur en nombre.
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("options.json")).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("options.json")).unwrap())
+                .unwrap();
         assert_eq!(v[HISTORY_OPTION], serde_json::json!(500_000_000u64));
         // Déjà réglé : rien n'est réécrit.
         assert!(!prepare_domain(&dir).unwrap().changed);
         // Une autre valeur, d'autres options : la valeur est reprise, les options gardées.
-        std::fs::write(dir.join("options.json"), r#"{"x-other": true, "urn:x-mxl:option:history_duration/v1.0": 200000000}"#).unwrap();
+        std::fs::write(
+            dir.join("options.json"),
+            r#"{"x-other": true, "urn:x-mxl:option:history_duration/v1.0": 200000000}"#,
+        )
+        .unwrap();
         assert!(prepare_domain(&dir).unwrap().changed);
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("options.json")).unwrap()).unwrap();
-        assert_eq!((v["x-other"].as_bool(), v[HISTORY_OPTION].as_u64()), (Some(true), Some(500_000_000)));
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("options.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            (v["x-other"].as_bool(), v[HISTORY_OPTION].as_u64()),
+            (Some(true), Some(500_000_000))
+        );
         // Un fichier illisible : remplacé.
         std::fs::write(dir.join("options.json"), "not json").unwrap();
         assert!(prepare_domain(&dir).unwrap().changed);
@@ -1541,18 +1911,28 @@ mod tests {
         assert_eq!(r.rate(), (50, 1));
         assert!(r.next_grain().is_none(), "nothing written yet");
         for f in 0..4u8 {
-            w.write(&[anc::atc_packet(1, 2, 3, f, false)], 2 + f % 2).unwrap();
+            w.write(&[anc::atc_packet(1, 2, 3, f, false)], 2 + f % 2)
+                .unwrap();
         }
         // Le dernier écrit (le lecteur part de la tête), puis rien de neuf.
         let (ps, field) = r.next_grain().unwrap();
-        assert_eq!((anc::atc_timecode(&ps[0]), field), (Some((1, 2, 3, 3, false)), 3));
+        assert_eq!(
+            (anc::atc_timecode(&ps[0]), field),
+            (Some((1, 2, 3, 3, false)), 3)
+        );
         assert!(r.next_grain().is_none());
         // Ensuite, dans l'ordre.
         for f in 4..6u8 {
             w.write(&[anc::atc_packet(1, 2, 3, f, false)], 2).unwrap();
         }
-        assert_eq!(anc::atc_timecode(&r.next_grain().unwrap().0[0]).unwrap().3, 4);
-        assert_eq!(anc::atc_timecode(&r.next_grain().unwrap().0[0]).unwrap().3, 5);
+        assert_eq!(
+            anc::atc_timecode(&r.next_grain().unwrap().0[0]).unwrap().3,
+            4
+        );
+        assert_eq!(
+            anc::atc_timecode(&r.next_grain().unwrap().0[0]).unwrap().3,
+            5
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1563,10 +1943,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("strata-mxl-{}", std::process::id()));
         let mxl = Mxl::open_at(&dir).unwrap();
         for interlaced in [false, true] {
-            let v = Video { width: 1280, height: 720, rate: (25, 1), interlaced };
+            let v = Video {
+                width: 1280,
+                height: 720,
+                rate: (25, 1),
+                interlaced,
+            };
             let id = flow_id(&format!("test/{interlaced}"));
             let mut w = mxl.video_writer(id, "test", &v).unwrap();
-            let frame: Vec<u8> = (0..1280 * 2 * 720).map(|i| ((i / 2560) % 200) as u8 + 16).collect();
+            let frame: Vec<u8> = (0..1280 * 2 * 720)
+                .map(|i| ((i / 2560) % 200) as u8 + 16)
+                .collect();
             w.write_uyvy(&frame, 2560).unwrap();
             assert!(mxl.is_active(id));
             let r = mxl.video_reader(id).unwrap();
@@ -1577,7 +1964,11 @@ mod tests {
             for y in [0usize, 1, 2, 361, 719] {
                 let mut line = vec![0u8; 2560];
                 v210_to_uyvy(&got[y * stride..(y + 1) * stride], &mut line, 1280);
-                assert_eq!(line[1], ((y % 200) + 16) as u8, "line {y} interlaced {interlaced}");
+                assert_eq!(
+                    line[1],
+                    ((y % 200) + 16) as u8,
+                    "line {y} interlaced {interlaced}"
+                );
             }
         }
         let _ = std::fs::remove_dir_all(dir);
@@ -1591,7 +1982,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("strata-mxl-fs-{}", std::process::id()));
         let mxl = Mxl::open_at(&dir).unwrap();
         for interlaced in [false, true] {
-            let v = Video { width: 1280, height: 720, rate: (25, 1), interlaced };
+            let v = Video {
+                width: 1280,
+                height: 720,
+                rate: (25, 1),
+                interlaced,
+            };
             let id = flow_id(&format!("test/fs/{interlaced}"));
             let mut w = mxl.video_writer(id, "test", &v).unwrap();
             let step = 1 + interlaced as u64;
@@ -1605,9 +2001,19 @@ mod tests {
             assert!(!w.write_uyvy_at(&frame, 2560, now - 3 * step).unwrap());
             let r = mxl.video_reader(id).unwrap();
             let mut fs = FrameSync::new();
-            let p = r.frame_sync(&mut fs, Duration::from_secs(1)).expect("a picture");
-            assert!(p.new && p.first.is_multiple_of(step) && p.first <= now && p.first + 3 * step >= now, "{p:?} now {now}");
-            assert!(r.with_grain(p.first, |_, b| b.is_some() == interlaced).unwrap());
+            let p = r
+                .frame_sync(&mut fs, Duration::from_secs(1))
+                .expect("a picture");
+            assert!(
+                p.new
+                    && p.first.is_multiple_of(step)
+                    && p.first <= now
+                    && p.first + 3 * step >= now,
+                "{p:?} now {now}"
+            );
+            assert!(r
+                .with_grain(p.first, |_, b| b.is_some() == interlaced)
+                .unwrap());
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1621,12 +2027,31 @@ mod tests {
         let mxl = Mxl::open_at(&dir).unwrap();
         let id = flow_id("test/again");
         let stride = v210_stride(1920);
-        let mut w = mxl.video_writer(id, "test", &Video { width: 1920, height: 1080, rate: (50, 1), interlaced: false }).unwrap();
+        let mut w = mxl
+            .video_writer(
+                id,
+                "test",
+                &Video {
+                    width: 1920,
+                    height: 1080,
+                    rate: (50, 1),
+                    interlaced: false,
+                },
+            )
+            .unwrap();
         w.write_v210(&vec![0x11u8; stride * 1080], stride).unwrap();
         let (a, b) = (mxl.video_reader(id).unwrap(), mxl.video_reader(id).unwrap());
-        assert_eq!(a.with_latest(Duration::from_secs(2), |p, _| p[0]), Some(0x11));
+        assert_eq!(
+            a.with_latest(Duration::from_secs(2), |p, _| p[0]),
+            Some(0x11)
+        );
         drop(w);
-        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        let v = Video {
+            width: 1920,
+            height: 1080,
+            rate: (25, 1),
+            interlaced: true,
+        };
         let mut w = mxl.video_writer(id, "test", &v).unwrap();
         w.write_v210(&vec![0x22u8; stride * 1080], stride).unwrap();
         assert!(mxl.stale(id, a.stamp));
@@ -1634,10 +2059,16 @@ mod tests {
         // `b` tient encore l'ancien flux.
         let a = mxl.video_reader(id).unwrap();
         assert_eq!(a.video, v);
-        assert_eq!(a.with_latest(Duration::from_secs(2), |p, q| (p[0], q.map(|q| q[0]))), Some((0x22, Some(0x22))));
+        assert_eq!(
+            a.with_latest(Duration::from_secs(2), |p, q| (p[0], q.map(|q| q[0]))),
+            Some((0x22, Some(0x22)))
+        );
         drop(b);
         let b = mxl.video_reader(id).unwrap();
-        assert_eq!(b.with_latest(Duration::from_secs(2), |p, _| p[0]), Some(0x22));
+        assert_eq!(
+            b.with_latest(Duration::from_secs(2), |p, _| p[0]),
+            Some(0x22)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1649,7 +2080,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("strata-mxl-half-{}", std::process::id()));
         let mxl = Mxl::open_at(&dir).unwrap();
         let id = flow_id("test/half");
-        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        let v = Video {
+            width: 1920,
+            height: 1080,
+            rate: (25, 1),
+            interlaced: true,
+        };
         let stride = v210_stride(1920);
         let mut w = mxl.video_writer(id, "test", &v).unwrap();
         let r = mxl.video_reader(id).unwrap();
@@ -1662,11 +2098,17 @@ mod tests {
         assert_eq!(r.with_latest(Duration::from_secs(2), |a, _| a[0]), None);
         // Une image entière, puis une trame du bas seule : l'image entière reste lue.
         let at = w.last_index().unwrap() + 1;
-        w.write_grain_v210_at(&vec![0x66u8; stride * 540], stride, false, Some(at)).unwrap();
+        w.write_grain_v210_at(&vec![0x66u8; stride * 540], stride, false, Some(at))
+            .unwrap();
         let top = w.last_index().unwrap();
-        w.write_grain_v210_at(&vec![0x77u8; stride * 540], stride, true, Some(top + 1)).unwrap();
-        w.write_grain_v210_at(&field, stride, true, Some(top + 3)).unwrap();
-        assert_eq!(r.with_latest(Duration::from_secs(2), |a, b| (a[0], b.map(|b| b[0]))), Some((0x66, Some(0x77))));
+        w.write_grain_v210_at(&vec![0x77u8; stride * 540], stride, true, Some(top + 1))
+            .unwrap();
+        w.write_grain_v210_at(&field, stride, true, Some(top + 3))
+            .unwrap();
+        assert_eq!(
+            r.with_latest(Duration::from_secs(2), |a, b| (a[0], b.map(|b| b[0]))),
+            Some((0x66, Some(0x77)))
+        );
         assert!(r.with_grain(top + 2, |_, _| ()).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1700,7 +2142,11 @@ mod tests {
         }
         // Le lecteur suit, 40 ms derrière : des blocs à la suite, sans trou, canaux à leur place.
         assert!(got.len() >= 2 * 960 * 40, "read {} samples", got.len() / 2);
-        let first = got.iter().step_by(2).position(|x| *x > 0.0).expect("written samples");
+        let first = got
+            .iter()
+            .step_by(2)
+            .position(|x| *x > 0.0)
+            .expect("written samples");
         let mut prev = got[first * 2];
         for k in first + 1..got.len() / 2 {
             assert_eq!(got[k * 2], prev + 1.0, "sample {k}");

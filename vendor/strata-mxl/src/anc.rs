@@ -65,7 +65,11 @@ impl Bits {
 /// La charge d'un grain (à partir de Length) pour ces paquets. Au plus 255 paquets ; les mots en
 /// trop d'un paquet (plus de 255) sont coupés.
 pub fn encode(packets: &[Packet], field: Field) -> Vec<u8> {
-    let mut b = Bits { out: Vec::with_capacity(64), acc: 0, n: 0 };
+    let mut b = Bits {
+        out: Vec::with_capacity(64),
+        acc: 0,
+        n: 0,
+    };
     b.put(0, 16); // Length, posée à la fin
     b.put(packets.len().min(255) as u32, 8);
     b.put(field as u32 & 3, 2);
@@ -79,9 +83,17 @@ pub fn encode(packets: &[Packet], field: Field) -> Vec<u8> {
         b.put(p.s as u32, 1);
         b.put(p.stream as u32, 7);
         let udw = &p.udw[..p.udw.len().min(255)];
-        let words = [with_parity(p.did), with_parity(p.sdid), with_parity(udw.len() as u8)];
+        let words = [
+            with_parity(p.did),
+            with_parity(p.sdid),
+            with_parity(udw.len() as u8),
+        ];
         let mut sum: u32 = 0;
-        for w in words.iter().copied().chain(udw.iter().map(|&v| with_parity(v))) {
+        for w in words
+            .iter()
+            .copied()
+            .chain(udw.iter().map(|&v| with_parity(v)))
+        {
             b.put(w as u32, 10);
             sum += w as u32 & 0x1FF;
         }
@@ -145,7 +157,16 @@ pub fn decode(data: &[u8]) -> Option<(Vec<Packet>, Field)> {
         if r.bit > end * 8 {
             return None;
         }
-        out.push(Packet { c, line, offset, s, stream, did, sdid, udw });
+        out.push(Packet {
+            c,
+            line,
+            offset,
+            s,
+            stream,
+            did,
+            sdid,
+            udw,
+        });
     }
     Some((out, field))
 }
@@ -169,12 +190,29 @@ pub fn atc_timecode(p: &Packet) -> Option<(u8, u8, u8, u8, bool)> {
 
 /// Un paquet ATC (LTC, DBB1 = 0x00) pour ce timecode.
 pub fn atc_packet(hours: u8, mins: u8, secs: u8, frames: u8, drop: bool) -> Packet {
-    let digits = [frames % 10, (frames / 10 % 4) | if drop { 0x4 } else { 0 }, secs % 10, secs / 10 % 8, mins % 10, mins / 10 % 8, hours % 10, hours / 10 % 4];
+    let digits = [
+        frames % 10,
+        (frames / 10 % 4) | if drop { 0x4 } else { 0 },
+        secs % 10,
+        secs / 10 % 8,
+        mins % 10,
+        mins / 10 % 8,
+        hours % 10,
+        hours / 10 % 4,
+    ];
     let mut udw = vec![0u8; 16];
     for (k, d) in digits.iter().enumerate() {
         udw[k * 2] = d << 4;
     }
-    Packet { c: false, line: 9, offset: 0xFFF, did: 0x60, sdid: 0x60, udw, ..Default::default() }
+    Packet {
+        c: false,
+        line: 9,
+        offset: 0xFFF,
+        did: 0x60,
+        sdid: 0x60,
+        udw,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -184,7 +222,15 @@ mod tests {
     #[test]
     fn round_trips_and_checks_the_words() {
         let a = atc_packet(10, 59, 58, 24, false);
-        let b = Packet { c: true, line: 11, offset: 0xFFF, did: 0x61, sdid: 0x01, udw: (0..73).collect(), ..Default::default() };
+        let b = Packet {
+            c: true,
+            line: 11,
+            offset: 0xFFF,
+            did: 0x61,
+            sdid: 0x01,
+            udw: (0..73).collect(),
+            ..Default::default()
+        };
         let g = encode(&[a.clone(), b.clone()], 2);
         // Les paquets sont alignés sur 32 bits dans la charge RTP (qui commence 2 octets plus tôt).
         assert_eq!(g.len() % 4, 2);
@@ -205,7 +251,13 @@ mod tests {
     fn matches_a_known_packet() {
         // Un paquet de RFC 8331 fait à la main : C=0, ligne 9, offset 0, S=0, flux 0,
         // DID 0x45, SDID 0x01, DC 1, UDW 0x10 (chacun un nombre impair de bits à 1 : b8 = 1).
-        let p = Packet { line: 9, did: 0x45, sdid: 0x01, udw: vec![0x10], ..Default::default() };
+        let p = Packet {
+            line: 9,
+            did: 0x45,
+            sdid: 0x01,
+            udw: vec![0x10],
+            ..Default::default()
+        };
         let g = encode(std::slice::from_ref(&p), 0);
         // C(0) Line(9) Offset(0) : 0 00000001001 000000000000 → 0x00 0x90 0x00
         assert_eq!(&g[6..9], &[0x00, 0x90, 0x00]);
