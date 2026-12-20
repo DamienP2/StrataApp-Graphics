@@ -1,7 +1,7 @@
 import { ArrowLeftRight, ArrowRightToLine, Check, ChevronRight, Copy, ExternalLink, Frame, ImageOff, PanelRightClose, PanelRightOpen, Pencil, Play, Plus, RadioTower, RefreshCw, Trash2, Globe, MonitorPlay } from 'lucide-react';
 import { NumberField } from '../ui/fields';
 import { Dropdown } from '../ui/Dropdown';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, can, outputFlowUrl, sourcesFlowUrl, useApp, useChanged } from '../store';
 import { KIND_COLOR, VIDEO_FORMATS, emptyOutputs, slateStyleOf, videoFormatIndex, type ChannelConfig, type CoreOutput, type CoreSource, type Html5Output, type InputConfig, type OutputState, type OutputsConfig, type ServerConfig, type SlateStyle, type SystemInfo } from './types';
@@ -17,6 +17,7 @@ import { CamerasMode } from './Cameras';
 import { useInputs } from '../engine/liveInputs';
 import { OnSwitch } from './OnSwitch';
 import { FrameCounts } from './FrameCounts';
+import { PORT_Y, wirePath } from './wire';
 import './streams.css';
 
 /*
@@ -61,30 +62,6 @@ const NODE_W = 232;
 const COL = { program: 40, picture: 330, dest: 690 };
 /** Format nodes are wider: their title carries the size and rate. */
 const FORMAT_W = 290;
-
-/** A node's box on the plane (`h`: its height as drawn). */
-type Box = { x: number; y: number; w: number; h: number };
-
-/**
- * A wire from an output port (right side, 27 px down) to an input port (left
- * side). The input further right: an S curve. Further left (nodes stacked or
- * reversed): out to the right, across just past the node it leaves (in the gap
- * between the two nodes; side by side, under both) and in from the left,
- * around the nodes rather than under them (where they hid it).
- */
-const wirePath = (a: Box, b: Box) => {
-  const [x1, y1, x2, y2] = [a.x + a.w, a.y + 27, b.x, b.y + 27];
-  if (x2 - x1 >= 40) {
-    const c = Math.max(40, (x2 - x1) / 2);
-    return `M${x1},${y1} C${x1 + c},${y1} ${x2 - c},${y2} ${x2},${y2}`;
-  }
-  const ym = b.y >= a.y + a.h + 8 ? Math.min((a.y + a.h + b.y) / 2, a.y + a.h + 24) : b.y + b.h <= a.y - 8 ? Math.max((b.y + b.h + a.y) / 2, a.y - 24) : Math.max(a.y + a.h, b.y + b.h) + 24;
-  // Straight lines with rounded corners: down (or up) beside the nodes, never across them.
-  const [xr, xl] = [Math.max(x1, x2) + 28, Math.min(x1, x2) - 28];
-  const [s1, s2] = [Math.sign(ym - y1) || 1, Math.sign(y2 - ym) || 1];
-  const [r1, r2] = [Math.min(14, Math.abs(ym - y1) / 2), Math.min(14, Math.abs(y2 - ym) / 2)];
-  return `M${x1},${y1} H${xr - r1} Q${xr},${y1} ${xr},${y1 + s1 * r1} V${ym - s1 * r1} Q${xr},${ym} ${xr - r1},${ym} H${xl + r2} Q${xl},${ym} ${xl},${ym + s2 * r2} V${y2 - s2 * r2} Q${xl},${y2} ${xl + r2},${y2} H${x2}`;
-};
 
 /** Extra formats (renditions); the first ones have their own button in the toolbar. */
 const PICTURE_PRESETS = [
@@ -272,13 +249,6 @@ export function Outputs({ mode }: { mode: Mode }) {
   const voidDown = useRef<{ x: number; y: number } | null>(null);
   const inputLive = useInputs();
   const planeRef = useRef<HTMLDivElement>(null);
-  // The nodes' heights as drawn: the wires going back left pass between them.
-  const [heights, setHeights] = useState<Record<string, number>>({});
-  useLayoutEffect(() => {
-    const next: Record<string, number> = {};
-    planeRef.current?.querySelectorAll<HTMLElement>('[data-node]').forEach((n) => (next[n.dataset.node!] = n.offsetHeight));
-    setHeights((cur) => (Object.keys(next).length === Object.keys(cur).length && Object.entries(next).every(([k, h]) => cur[k] === h) ? cur : next));
-  });
   // The add menu closes on a click elsewhere.
   useEffect(() => {
     if (!addMenu) return;
@@ -471,6 +441,10 @@ export function Outputs({ mode }: { mode: Mode }) {
   // Places saved when the sources stood before the program are not kept.
   const stale = srcIds.some((id) => own[`src:${id}`] && own.program && own[`src:${id}`].x < own.program.x);
   for (const k of Object.keys(pos)) if (own[k] && !(stale && (k === 'program' || k.startsWith('src:')))) pos[k] = own[k];
+  // A node moved or placed: the places ignored above are replaced by those drawn (else the
+  // node moved stays put, or the sources jump back to their old places).
+  const shown = stale ? Object.fromEntries(['program', ...srcIds.map((id) => `src:${id}`)].map((k) => [k, pos[k]])) : {};
+  const placed = (l: Layout, chId: string, node: string, at: { x: number; y: number }): Layout => ({ ...l, [chId]: { ...(l[chId] ?? {}), ...shown, [node]: at } });
 
   const savedDest = (id: string) => !!saved && pictures(saved).some((p) => dests(p).some((d) => d.value.id === id));
   const destStatus = (d: Dest): { tone: 'ok' | 'warn' | 'idle'; text: string; raw?: string } => {
@@ -635,7 +609,7 @@ export function Outputs({ mode }: { mode: Mode }) {
   const selDest = allDests.find((d) => d.value.id === sel);
   const selPic = sel.startsWith('pic:') ? pics.find((p) => `pic:${p.id}` === sel) : undefined;
   /** A new node where the canvas was right-clicked (else in its column). */
-  const placeAt = (node: string, at?: { x: number; y: number }) => at && setLayout((l) => ({ ...l, [ch.id]: { ...(l[ch.id] ?? {}), [node]: at } }));
+  const placeAt = (node: string, at?: { x: number; y: number }) => at && setLayout((l) => placed(l, ch.id, node, at));
 
   const addPicture = (preset: (typeof PICTURE_PRESETS)[number], at?: { x: number; y: number }) => {
     const taken = new Set(pics.map((p) => p.id));
@@ -818,7 +792,7 @@ export function Outputs({ mode }: { mode: Mode }) {
     const chId = ch.id;
     const z = cv.view.zoom;
     const move = (ev: PointerEvent) =>
-      setLayout((l) => ({ ...l, [chId]: { ...(l[chId] ?? {}), [id]: { x: Math.round(start.x + (ev.clientX - start.mx) / z), y: Math.round(start.y + (ev.clientY - start.my) / z) } } }));
+      setLayout((l) => placed(l, chId, id, { x: Math.round(start.x + (ev.clientX - start.mx) / z), y: Math.round(start.y + (ev.clientY - start.my) / z) }));
     document.body.classList.add('cv-moving');
     const up = () => {
       document.body.classList.remove('cv-moving');
@@ -1019,7 +993,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                         const a = pos[e.from];
                         const b = pos[e.to];
                         if (!a || !b || e.to === wire?.moving) return null;
-                        const d = wirePath({ ...a, w: widthOf(e.from), h: heights[e.from] ?? 124 }, { ...b, w: widthOf(e.to), h: heights[e.to] ?? 124 });
+                        const d = wirePath({ x: a.x + widthOf(e.from), y: a.y + PORT_Y }, { x: b.x, y: b.y + PORT_Y });
                         if (e.src)
                           return (
                             <g key={`${e.from}-${e.to}`} className="oc-wire-g">
@@ -1084,20 +1058,14 @@ export function Outputs({ mode }: { mode: Mode }) {
                         pos[`pic:${wire.from}`] &&
                         (() => {
                           const a = pos[`pic:${wire.from}`];
-                          const x1 = a.x + widthOf(`pic:${wire.from}`);
-                          const y1 = a.y + 27;
-                          const c = Math.max(40, Math.abs(wire.x - x1) / 2);
-                          return <path className="oc-wire-live" d={`M${x1},${y1} C${x1 + c},${y1} ${wire.x - c},${wire.y} ${wire.x},${wire.y}`} stroke={KIND.picture.color} />;
+                          return <path className="oc-wire-live" d={wirePath({ x: a.x + widthOf(`pic:${wire.from}`), y: a.y + PORT_Y }, wire)} stroke={KIND.picture.color} />;
                         })()}
                       {wire &&
                         (wire.from === 'program' || wire.from.startsWith('src:')) &&
                         pos[wire.from] &&
                         (() => {
                           const a = pos[wire.from];
-                          const x1 = a.x + widthOf(wire.from);
-                          const y1 = a.y + 27;
-                          const c = Math.max(40, Math.abs(wire.x - x1) / 2);
-                          return <path className="oc-wire-live" d={`M${x1},${y1} C${x1 + c},${y1} ${wire.x - c},${wire.y} ${wire.x},${wire.y}`} stroke={KIND.source.color} />;
+                          return <path className="oc-wire-live" d={wirePath({ x: a.x + widthOf(wire.from), y: a.y + PORT_Y }, wire)} stroke={KIND.source.color} />;
                         })()}
                       {wire &&
                         !wire.from &&
@@ -1106,9 +1074,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                         (() => {
                           // An unwired destination looking for its format: from the mouse to its input.
                           const b = pos[wire.moving];
-                          const y2 = b.y + 27;
-                          const c = Math.max(40, Math.abs(b.x - wire.x) / 2);
-                          return <path className="oc-wire-live" d={`M${wire.x},${wire.y} C${wire.x + c},${wire.y} ${b.x - c},${y2} ${b.x},${y2}`} stroke={KIND.picture.color} />;
+                          return <path className="oc-wire-live" d={wirePath(wire, { x: b.x, y: b.y + PORT_Y })} stroke={KIND.picture.color} />;
                         })()}
                     </svg>
                     {nodes.map((n) => {

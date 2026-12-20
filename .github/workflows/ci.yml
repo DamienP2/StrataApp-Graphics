@@ -39,3 +39,9 @@ jobs:
       - run: npm run build
       - name: French texts
         run: node scripts/i18n-check.mjs
+      - name: Unit tests
+        run: npm test
+      - name: Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Video streams in Chromium
+        run: npm run test:e2e
