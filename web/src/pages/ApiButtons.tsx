@@ -100,7 +100,7 @@ export function ApiButtons({ keys, onCreateKey, head }: { keys: ApiKey[]; onCrea
   const [secrets, setSecrets] = useState<Record<string, string>>({});
 
   const load = () =>
-    api<V1Status>('GET', '/api/v1/status')
+    api<V1Status>('GET', '/api/status')
       .then(setStatus)
       .catch(() => {});
   useEffect(() => {

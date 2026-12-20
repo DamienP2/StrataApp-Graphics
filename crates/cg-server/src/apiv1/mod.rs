@@ -54,6 +54,10 @@ pub fn router() -> Router<Shared> {
             "/api/v1/{channel}/{*rest}",
             get(channel_get).post(channel_post),
         )
+        // The same status for Graphics' own pages: `/api/v1/` is public through
+        // Strata Core's relay (it never says who is signed in there), these are not.
+        .route("/api/status", get(own_all_status))
+        .route("/api/channels/{id}/status", get(own_channel_status))
 }
 
 /// Starts the OSC and TCP listeners enabled in the settings; returns when
@@ -1244,6 +1248,23 @@ async fn channel_get(
 
 async fn all_status(State(s): State<Shared>, Caller(me, _): Caller) -> Json<Status> {
     Json(status::status(&s, Some(&me), None).await)
+}
+
+async fn own_all_status(
+    State(s): State<Shared>,
+    auth::CurrentUser(me): auth::CurrentUser,
+) -> Json<Status> {
+    Json(status::status(&s, Some(&me), None).await)
+}
+
+async fn own_channel_status(
+    State(s): State<Shared>,
+    auth::CurrentUser(me): auth::CurrentUser,
+    Path(channel): Path<String>,
+) -> ApiResult<Json<status::ChannelStatus>> {
+    let channel = channel_id(&s, &channel, |id| me.sees_channel(id))?;
+    let ch = s.channel(&channel).ok_or_else(|| not_found("channel"))?;
+    Ok(Json(channel_status(&s, ch, Some(&me)).await))
 }
 
 #[derive(Deserialize)]

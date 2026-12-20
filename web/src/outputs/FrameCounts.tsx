@@ -1,4 +1,4 @@
-// A channel's frames on their way out (GET /api/v1/{channel}/status, `health.frames`):
+// A channel's frames on their way out (GET /api/channels/{channel}/status, `health.frames`):
 // render time (and its histogram), frames rendered late, sent, repeated, slipped, skipped, the queue
 // rendered ahead, how late they are written; and the test pattern over its outputs.
 import { useEffect, useState } from 'react';
@@ -34,7 +34,7 @@ export function FrameCounts({ channel, admin }: { channel: string; admin?: boole
   useEffect(() => {
     let on = true;
     const poll = () =>
-      api<{ health: { frames: Frames } }>('GET', `/api/v1/${encodeURIComponent(channel)}/status`)
+      api<{ health: { frames: Frames } }>('GET', `/api/channels/${encodeURIComponent(channel)}/status`)
         .then((s) => on && setF(s.health.frames))
         .catch(() => {});
     void poll();

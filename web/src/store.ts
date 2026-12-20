@@ -5,7 +5,7 @@ import { setTheme } from './theme';
 import { create } from 'zustand';
 import { useData } from './data/dataStore';
 import { designTemplates } from './engine/drafts';
-import { apiUrl } from './publicPage';
+import { apiUrl, PUBLIC } from './publicPage';
 import { setDefaultTz } from './engine/expr';
 import { designView, type ChannelInfo, type ChannelState, type Command, type DataStatus, type Project, type ProjectSummary, type RundownItem, type Template, type User, type WidgetDef, type Zone } from './engine/types';
 
@@ -265,8 +265,8 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     headers,
     body: body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body),
   });
-  if (res.status === 401 && !path.startsWith('/api/auth/')) {
-    // No one said by the Core any more.
+  // No one said by the Core any more (a public address of the relay never says who it is).
+  if (res.status === 401 && !path.startsWith('/api/auth/') && !PUBLIC.some((p) => path.startsWith(p))) {
     const a = useApp.getState().auth;
     if (a?.user) useApp.setState({ auth: { ...a, user: null } });
   }

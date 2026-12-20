@@ -4,8 +4,15 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+// What Strata Core's relay passes without saying who is signed in (`[relay] public`).
+const manifest = readFileSync(fileURLToPath(new URL('../../strata-app.toml', import.meta.url)), 'utf8');
+const publicPaths = JSON.parse(manifest.match(/^public = (\[.*\])$/m)[1]);
+const isPublic = (path) => publicPaths.some((p) => path === p.replace(/\/$/, '') || path.startsWith(p.endsWith('/') ? p : `${p}/`));
+const shots = process.env.E2E_SHOTS;
 
 const config = () => ({
   name: 'Graphics',
@@ -36,7 +43,20 @@ const check = (ok, what) => {
   if (!ok) failures++;
 };
 
-async function open(browser, base, layout) {
+/** A page of the Core, on another origin, with the page of Graphics in an iframe (as AppFramePage). */
+async function coreHost(src) {
+  const server = createHttpServer((_, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<!doctype html><body style="margin:0;background:#111"><iframe class="core-appframe" src="${src}" title="Flux de sorties" style="border:0;width:100vw;height:100vh"></iframe></body>`);
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  return { server, url: `http://127.0.0.1:${server.address().port}/settings/graphics` };
+}
+
+/** `embedded`: as in Strata Core (Settings › Graphics › Output streams), an iframe of
+ *  `/outputs?embed=1` on another origin, every request through the relay: a public path
+ *  arrives without the person, Graphics answers 401 (no API key). */
+async function open(browser, base, layout, embedded = false) {
   const cfg = config();
   const routes = {
     '/api/auth/state': { needsSetup: false, user, serverName: 'Graphics', publicOutputs: true, cockpit: null },
@@ -44,7 +64,7 @@ async function open(browser, base, layout) {
     '/api/outputs/status': { ch1: { 'o-ndi': { ok: true, message: '' } } },
     '/api/core/sources': { sources: [{ key: 'ndi:cam1', label: 'Caméra 1', kind: 'ndi', settling: false, disconnected: false }] },
     '/api/core/destinations': { destinations: [{ id: 'ndi:pgm', name: 'NDI PGM', kind: 'ndi', enabled: true, source: 'x', url: '' }, { id: 'st1', name: 'Stream', kind: 'stream', enabled: true, source: '', url: 'srt://x' }] },
-    '/api/v1/ch1/status': { health: { frames } },
+    '/api/channels/ch1/status': { health: { frames } },
     '/api/inputs': [],
     '/api/me/display': {},
     '/api/learn': { project: null },
@@ -56,6 +76,7 @@ async function open(browser, base, layout) {
   await page.route('**/api/**', (r) => {
     const req = r.request();
     const path = new URL(req.url()).pathname;
+    if (embedded && isPublic(path)) return r.fulfill({ status: 401, body: 'the key is missing' });
     if (req.method() === 'PUT' && path === '/api/system/config') Object.assign(cfg, JSON.parse(req.postData() ?? '{}'));
     if (req.method() !== 'GET') return r.fulfill({ status: 200, body: '' });
     const body = typeof routes[path] === 'function' ? routes[path]() : routes[path];
@@ -65,14 +86,19 @@ async function open(browser, base, layout) {
     ws.send(JSON.stringify({ type: 'hello', channels: [{ id: 'ch1', name: 'Canal 1', projectId: null }], projects: [], timezone: 'Europe/Paris', serverTime: Date.now() }));
   });
   if (layout) await page.addInitScript((l) => localStorage.setItem('pulse.outputsLayout', JSON.stringify(l)), layout);
-  await page.goto(`${base}/outputs`);
-  await page.waitForSelector('[data-node]', { timeout: 30000 });
+  if (embedded) {
+    const core = await coreHost(`${base}/outputs?embed=1`);
+    await page.goto(core.url);
+    page.once('close', () => core.server.close());
+  } else await page.goto(`${base}/outputs`);
+  const frame = embedded ? page.frameLocator('iframe') : page;
+  await frame.locator('[data-node]').first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(500);
-  return { page, errors };
+  return { page, frame, errors };
 }
 
-const places = (page) => page.$$eval('[data-node]', (ns) => Object.fromEntries(ns.map((n) => [n.dataset.node, `${n.style.left},${n.style.top}`])));
-const wires = (page) => page.$$eval('.oc-wires path', (ps) => ps.map((p) => p.getAttribute('d')));
+const places = (page) => page.locator('[data-node]').evaluateAll((ns) => Object.fromEntries(ns.map((n) => [n.dataset.node, `${n.style.left},${n.style.top}`])));
+const wires = (page) => page.locator('.oc-wires path').evaluateAll((ps) => ps.map((p) => p.getAttribute('d')));
 const oneCurve = (d) => /^M-?[\d.]+,-?[\d.]+ C-?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+ -?[\d.]+,-?[\d.]+$/.test(d);
 
 const server = await createServer({ root, logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
@@ -124,6 +150,26 @@ try {
     const { page } = await open(browser, base, { ch1: { 'o-ndi': { x: 300, y: 500 }, 'o-str': { x: 100, y: 420 } } });
     const ds = await wires(page);
     check(ds.length > 0 && ds.every(oneCurve), `wires back to the left: one curve each (${ds.length})`);
+    await page.close();
+  }
+
+  // Inside Strata Core: each node clicked, the first one too, the page stays (no « Open Strata
+  // Graphics from Strata Core »), even while the statistics are polled.
+  {
+    const { page, frame, errors } = await open(browser, base, undefined, true);
+    const ids = await frame.locator('[data-node]').evaluateAll((ns) => ns.map((n) => n.dataset.node));
+    check(ids[0] === 'program' && ids.length === 7, `in the Core: 7 nodes, the program first (${ids.join(' ')})`);
+    for (const [i, id] of ids.entries()) {
+      await frame.locator(`[data-node="${id}"] .oc-node-head`).click();
+      await page.waitForTimeout(i ? 300 : 2500);
+      if (shots && !i) await page.screenshot({ path: `${shots}/core-flux-first-node.png` });
+      if (!i) check(!!(await frame.getByText('p50 4 ms').count()), 'in the Core, the program: its frames shown');
+      const guard = await frame.locator('.no-rights').count();
+      const sel = await frame.locator('.oc-node.sel').evaluateAll((ns) => ns.map((n) => n.dataset.node));
+      check(!guard && sel.length === 1 && sel[0] === id, `in the Core, click on ${id}: still signed in, selected`);
+      if (guard) break;
+    }
+    check(!errors.length, `no error in the page ${errors.join(' | ')}`);
     await page.close();
   }
 } finally {

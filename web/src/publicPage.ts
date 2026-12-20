@@ -13,8 +13,8 @@ export const onMosPage = location.pathname.startsWith('/mos/');
 /** The API key of the MOS plugin (`?key=`). */
 const mosKey = onMosPage ? new URLSearchParams(location.search).get('key') : null;
 
-/** Public through the relay as they are. */
-const PUBLIC = ['/api/fonts/file/', '/api/qr', '/api/v1/'];
+/** Public through the relay as they are (the relay never says who is signed in there). */
+export const PUBLIC = ['/api/fonts/file/', '/api/qr', '/api/v1/'];
 
 /** The address of an API read (`/api/…`, `/ws`) as this page may reach it. */
 export function apiUrl(url: string): string {

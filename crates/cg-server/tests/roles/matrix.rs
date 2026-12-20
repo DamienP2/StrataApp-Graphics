@@ -678,6 +678,10 @@ fn matrix_reads_for_everyone() {
         row("GET /api/v1/{channel}/status", EVERYONE, |_, c, _| {
             c.get("/api/v1/main/status")
         }),
+        row("GET /api/status", EVERYONE, |_, c, _| c.get("/api/status")),
+        row("GET /api/channels/{id}/status", EVERYONE, |_, c, _| {
+            c.get("/api/channels/main/status")
+        }),
         row("GET /api/examples", EVERYONE, |_, c, _| {
             c.get("/api/examples")
         }),
