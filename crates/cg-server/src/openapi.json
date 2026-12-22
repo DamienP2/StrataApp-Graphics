@@ -5952,6 +5952,17 @@
      },
      "slateStyle": {
       "$ref": "#/components/schemas/SlateStyle"
+     },
+     "background": {
+      "type": "string",
+      "description": "The live input under its graphics (absent = none)."
+     },
+     "graphicsOnly": {
+      "type": "array",
+      "description": "Pictures (\"main\", rendition ids) without that input: graphics only.",
+      "items": {
+       "type": "string"
+      }
      }
     }
    },

@@ -380,7 +380,7 @@ function Camera({
                 <span className="cam-badge">{tc('output', 'Off')}</span>
               ) : (
                 <>
-                  {picture?.live && picture.height > 0 && <span className="cam-badge">{`${picture.height}p${picture.fps ? Math.round(picture.fps) : ''}`}</span>}
+                  {picture?.live && picture.height > 0 && <span className="cam-badge">{`${picture.height}${picture.interlaced ? 'i' : 'p'}${picture.fps ? Math.round(picture.fps) : ''}`}</span>}
                   {alerts.map((a) => (
                     <span key={a} className="cam-badge warn">
                       <AlertTriangle size={11} />

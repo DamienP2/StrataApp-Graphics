@@ -56,16 +56,17 @@ async function coreHost(src) {
 /** `embedded`: as in Strata Core (Settings › Graphics › Output streams), an iframe of
  *  `/outputs?embed=1` on another origin, every request through the relay: a public path
  *  arrives without the person, Graphics answers 401 (no API key). */
-async function open(browser, base, layout, embedded = false) {
+async function open(browser, base, layout, embedded = false, change = () => {}) {
   const cfg = config();
+  change(cfg);
   const routes = {
     '/api/auth/state': { needsSetup: false, user, serverName: 'Graphics', publicOutputs: true, cockpit: null },
     '/api/system': () => ({ version: '0', dataDir: '/', uptimeSecs: 1, timezone: 'Europe/Paris', config: cfg }),
     '/api/outputs/status': { ch1: { 'o-ndi': { ok: true, message: '' } } },
-    '/api/core/sources': { sources: [{ key: 'ndi:cam1', label: 'Caméra 1', kind: 'ndi', settling: false, disconnected: false }] },
+    '/api/core/sources': { sources: [1, 2].map((n) => ({ key: `ndi:cam${n}`, label: `Caméra ${n}`, kind: 'ndi', settling: false, disconnected: false })) },
     '/api/core/destinations': { destinations: [{ id: 'ndi:pgm', name: 'NDI PGM', kind: 'ndi', enabled: true, source: 'x', url: '' }, { id: 'st1', name: 'Stream', kind: 'stream', enabled: true, source: '', url: 'srt://x' }] },
     '/api/channels/ch1/status': { health: { frames } },
-    '/api/inputs': [],
+    '/api/inputs': () => (cfg.live ?? []).map((id) => ({ id, name: id, kind: 'core', live: true, message: '', width: 1920, height: 1080, fps: 25 })),
     '/api/me/display': {},
     '/api/learn': { project: null },
     '/api/station': { station: null, channels: [] },
@@ -94,8 +95,31 @@ async function open(browser, base, layout, embedded = false) {
   const frame = embedded ? page.frameLocator('iframe') : page;
   await frame.locator('[data-node]').first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(500);
-  return { page, frame, errors };
+  return { page, frame, errors, cfg };
 }
+
+/** Chooses a source in the add menu, open. */
+const pickSource = async (page, label) => {
+  await page.locator('.oc-add-root').getByText('Source').first().hover();
+  await page.locator('.oc-add-menu button').filter({ hasText: label }).last().click();
+  await saved(page);
+};
+/** The change saved (250 ms after it). */
+const saved = (page) => page.waitForTimeout(700);
+/** From the output port of a node to another node, by the mouse. */
+const wireTo = async (page, from, to) => {
+  const a = await page.locator(`[data-node="${from}"] .oc-port.out`).boundingBox();
+  const b = await page.locator(`[data-node="${to}"]`).boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 60, b.y + 25, { steps: 5 });
+  await page.mouse.up();
+  await saved(page);
+};
+const under = (cfg) => {
+  const { sources, background, graphicsOnly } = cfg.channels[0];
+  return JSON.stringify({ sources, background, graphicsOnly });
+};
 
 const places = (page) => page.locator('[data-node]').evaluateAll((ns) => Object.fromEntries(ns.map((n) => [n.dataset.node, `${n.style.left},${n.style.top}`])));
 const wires = (page) => page.locator('.oc-wires path').evaluateAll((ps) => ps.map((p) => p.getAttribute('d')));
@@ -171,6 +195,92 @@ try {
     }
     check(!errors.length, `no error in the page ${errors.join(' | ')}`);
     await page.close();
+  }
+  // A source added between the program and its formats goes under the graphics, however it is
+  // added, whatever an older one left behind.
+  {
+    const none = (c) => ['sources', 'background'].forEach((k) => delete c.channels[0][k]);
+    const add = {
+      'the « + » of the program': (page) => page.locator('[data-node="program"] .oc-plus').click(),
+      'a right click on the canvas': async (page) => {
+        const p = await page.locator('[data-node="program"]').boundingBox();
+        await page.mouse.click(p.x + p.width + 30, p.y + p.height + 90, { button: 'right' });
+      },
+    };
+    const from = {
+      'nothing before': none,
+      'a source gone from the Core': (c) => Object.assign(c.channels[0], { sources: ['old'], background: 'old', graphicsOnly: ['main', 'vertical'] }),
+      'a source taken off the canvas': (c) => (none(c), Object.assign(c.channels[0], { background: 'old', graphicsOnly: ['main'] })),
+    };
+    for (const [how, press] of Object.entries(add))
+      for (const [state, change] of Object.entries(from)) {
+        const { page, cfg, errors } = await open(browser, base, undefined, false, change);
+        await press(page);
+        await pickSource(page, 'Caméra 1');
+        const ch = cfg.channels[0];
+        check(ch.background === 'input-1' && ch.sources.includes('input-1') && !ch.graphicsOnly, `${how}, ${state}: under the graphics ${under(cfg)}`);
+        const text = await page.locator('[data-node="src:input-1"]').innerText();
+        check(/Pas de signal/.test(text) && !(await page.locator('[data-node="src:input-1"].loose').count()), `${how}, ${state}: wired, its state said (${text.replace(/\n+/g, ' · ')})`);
+        check((await wires(page)).length >= 6, `${how}, ${state}: its wires are drawn`);
+        check(!errors.length, `no error in the page ${errors.join(' | ')}`);
+        await page.close();
+      }
+  }
+
+  // A second source waits until it is wired; a wire from the program puts it under; the formats
+  // fed the graphics only stay so. A source removed leaves nothing behind.
+  {
+    const { page, cfg } = await open(browser, base, undefined, false, (c) => {
+      c.channels[0].graphicsOnly = ['vertical'];
+      c.live = ['input-1'];
+    });
+    check(/Sous les graphiques/.test(await page.locator('[data-node="src:input-1"]').innerText()), 'a source with a picture: « Sous les graphiques »');
+    await page.locator('[data-node="program"] .oc-plus').click();
+    await pickSource(page, 'Caméra 2');
+    const id = cfg.channels[0].sources[1];
+    check(cfg.channels[0].background === 'input-1' && cfg.channels[0].sources.length === 2, `a second source: the first stays under ${under(cfg)}`);
+    await wireTo(page, 'program', `src:${id}`);
+    check(cfg.channels[0].background === id && String(cfg.channels[0].graphicsOnly) === 'vertical', `a wire from the program: under the graphics ${under(cfg)}`);
+    await wireTo(page, 'src:input-1', 'pic:vertical');
+    check(cfg.channels[0].background === 'input-1' && !cfg.channels[0].graphicsOnly, `a wire from a source to a format: over that source ${under(cfg)}`);
+    await wireTo(page, 'program', 'pic:vertical');
+    check(String(cfg.channels[0].graphicsOnly) === 'vertical', `a wire from the program to a format: graphics only ${under(cfg)}`);
+    await page.locator('[data-node="src:input-1"] .oc-node-head').click();
+    await page.locator('.oc-inspector, .inspector, aside').getByRole('button', { name: /Retirer|Supprimer/ }).first().click();
+    await saved(page);
+    check(under(cfg) === JSON.stringify({ sources: [id] }), `the source under removed: nothing left behind ${under(cfg)}`);
+    await page.close();
+  }
+
+  // An HTML5 page: the source in place of its transparency, not on a page with a colour of its
+  // own, nor in a format fed the graphics only.
+  {
+    const shot = await browser.newPage({ viewport: { width: 64, height: 36 } });
+    await shot.setContent('<body style="margin:0;background:rgb(180,30,30)">');
+    const jpeg = await shot.screenshot({ type: 'jpeg', quality: 95 });
+    await shot.close();
+    const mjpeg = Buffer.concat([Buffer.from(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`), jpeg, Buffer.from('\r\n')]);
+    const seen = async (path, change = {}) => {
+      const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+      await page.route('**/api/**', (r) => (r.request().url().includes('/api/inputs/input-1/live.mjpeg') ? r.fulfill({ status: 200, contentType: 'multipart/x-mixed-replace; boundary=frame', body: mjpeg }) : r.fulfill({ status: 200, contentType: 'application/json', body: '[]' })));
+      const html5 = [
+        { path: 'canal-1', picture: 'main', background: '' },
+        { path: 'canal-1/vert', picture: 'main', background: '#00b140' },
+        { path: 'canal-1/9-16', picture: 'vertical', background: '' },
+      ];
+      const ch = { id: 'ch1', name: 'Canal 1', width: 1920, height: 1080, frameRate: { num: 25, den: 1 }, projectId: null, slateStyle: 'custom', slate: '', outputs: [], html5, renditions: [{ id: 'vertical', name: '9:16', width: 1080, height: 1920, slateStyle: 'custom', slate: '' }], background: 'input-1', graphicsOnly: ['vertical'], ...change };
+      await page.routeWebSocket(/\/ws/, (ws) => ws.send(JSON.stringify({ type: 'hello', channels: [ch], projects: [], timezone: 'Europe/Paris', serverTime: Date.now() })));
+      await page.goto(`${base}/output/${path}`);
+      await page.waitForTimeout(1500);
+      const n = await page.locator('img[data-live-under]').count();
+      if (n && shots) await page.screenshot({ path: `${shots}/page-html5.png` });
+      await page.close();
+      return n;
+    };
+    check((await seen('canal-1')) === 1, 'HTML5 page: the source under the graphics');
+    check((await seen('canal-1', { background: undefined })) === 0, 'HTML5 page, no source: transparent');
+    check((await seen('canal-1/vert')) === 0, 'HTML5 page with a colour: the colour');
+    check((await seen('canal-1/9-16')) === 0, 'HTML5 page of a format fed the graphics only: transparent');
   }
 } finally {
   await browser.close();

@@ -870,6 +870,9 @@ export interface ChannelInfo {
   slateStyle?: string;
   /** Its HTML5 pages (/output/<path>): the picture each plays and its background. */
   html5?: { path: string; picture: string; background: string }[];
+  /** The live input under its graphics, but in the pictures of `graphicsOnly` ("main", rendition ids). */
+  background?: string;
+  graphicsOnly?: string[];
 }
 
 export type Role = 'admin' | 'designer' | 'operator' | 'viewer';

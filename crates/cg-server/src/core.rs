@@ -193,6 +193,14 @@ impl Core {
         Ok(v)
     }
 
+    /// Says that this plugin reads the source `key`: one in standby is woken
+    /// (received, its flow written), and stays so for 30 s after (docs/APPLIS.md
+    /// of the Core, « Sources actives et en veille »).
+    pub fn reading(&self, key: &str) -> Result<(), String> {
+        self.get(&format!("/api/sources/status?source={}", encode(key)))
+            .map(drop)
+    }
+
     pub fn source(&self, key: &str) -> Result<Source, String> {
         self.sources()?
             .sources

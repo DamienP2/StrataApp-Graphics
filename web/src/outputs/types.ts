@@ -237,6 +237,7 @@ export interface InputInfo {
   frames: number;
   /** Frames a second of the source (streams: as detected). */
   fps?: number;
+  interlaced?: boolean;
   /** A tracked camera: video frames its picture is delayed at the mixer (as set), and needed there (shown only). */
   mixerDelay?: number;
   mixerNeed?: number;

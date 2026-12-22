@@ -199,6 +199,7 @@ pub async fn serve(
     let output_status = Arc::new(state::OutputStatus::default());
     // Live inputs keep running across engine restarts.
     let inputs = Arc::new(inputs::Inputs::default());
+    inputs.keep_awake();
     let tracking = Arc::new(tracking::Tracking::default());
     let people = Arc::new(people::People::new(data_dir.clone()));
     let sweeps = Arc::new(sweep::Sweeps::default());

@@ -464,9 +464,29 @@ struct Live {
     /// Pictures a second of the source, once known.
     rate: Mutex<Option<f64>>,
     interlaced: AtomicBool,
+    /// When its picture was last asked for (`ms_now`, 0: never), and when the
+    /// Core was last told that it is read (`Inputs::keep_awake`).
+    asked: AtomicU64,
+    told: AtomicU64,
+}
+
+/// A source whose picture was asked for in the last 20 s is read.
+const READ_MS: u64 = 20_000;
+/// The Core is told so this often (it keeps a source for 30 s after).
+const TELL_MS: u64 = 8_000;
+
+/// Milliseconds on a clock of the process, never 0.
+fn ms_now() -> u64 {
+    static T: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    T.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
 }
 
 impl Live {
+    /// Its picture is asked for: under the graphics, in a Video widget, in a
+    /// preview, to cut the people out.
+    fn ask(&self) {
+        self.asked.store(ms_now(), Ordering::Relaxed);
+    }
     fn say(&self, m: impl Into<String>) {
         *self.message.lock().unwrap_or_else(|p| p.into_inner()) = m.into();
     }
@@ -574,6 +594,8 @@ impl Inputs {
                 stop: AtomicBool::new(false),
                 rate: Mutex::new(None),
                 interlaced: AtomicBool::new(false),
+                asked: AtomicU64::new(0),
+                told: AtomicU64::new(0),
             });
             let l = live.clone();
             let spawned = std::thread::Builder::new()
@@ -630,6 +652,7 @@ impl Inputs {
     pub fn latest_at(&self, id: &str) -> Option<(u64, Arc<Pixmap>, Instant)> {
         let map = self.live.read().unwrap_or_else(|p| p.into_inner());
         let l = map.get(id)?;
+        l.ask();
         let pic = l
             .picture
             .read()
@@ -643,6 +666,7 @@ impl Inputs {
     pub fn latest(&self, id: &str) -> Option<(u64, Arc<Pixmap>)> {
         let map = self.live.read().unwrap_or_else(|p| p.into_inner());
         let l = map.get(id)?;
+        l.ask();
         let pic = l
             .picture
             .read()
@@ -676,6 +700,7 @@ impl cg_render::LiveInputs for Inputs {
             .unwrap_or_else(|p| p.into_inner())
             .get(id)?
             .clone();
+        live.ask();
         let r = live.ring.lock().unwrap_or_else(|p| p.into_inner());
         r.at((at_ms * 1e6) as i128, widget_back(live.config.buffer))
     }
@@ -702,6 +727,7 @@ impl Inputs {
             .unwrap_or_else(|p| p.into_inner())
             .get(id)?
             .clone();
+        live.ask();
         let mut r = live.ring.lock().unwrap_or_else(|p| p.into_inner());
         // Kept as far back as it is held.
         let period = r.rate.1.max(1) as f64 * r.step.max(1) as f64 / r.rate.0.max(1) as f64;
@@ -716,6 +742,54 @@ impl Inputs {
 }
 
 impl Inputs {
+    /// The sources of the Core whose picture is asked for, to be told to it
+    /// at `now` (`ms_now`): those not told lately.
+    fn to_tell(&self, now: u64) -> Vec<String> {
+        let map = self.live.read().unwrap_or_else(|p| p.into_inner());
+        map.values()
+            .filter(|l| l.config.kind == InputKind::Core && !l.config.core_source.is_empty())
+            .filter(|l| {
+                let (asked, told) = (
+                    l.asked.load(Ordering::Relaxed),
+                    l.told.load(Ordering::Relaxed),
+                );
+                asked > 0
+                    && now.saturating_sub(asked) < READ_MS
+                    && (told == 0 || now.saturating_sub(told) >= TELL_MS)
+            })
+            .map(|l| {
+                l.told.store(now, Ordering::Relaxed);
+                l.config.core_source.clone()
+            })
+            .collect()
+    }
+
+    /// Tells the Core which of its sources are read. A source linked to
+    /// nothing in its routing is in standby there (not received, its MXL flow
+    /// not written) until a plugin that reads it asks for its state: reading
+    /// its flow alone never wakes it. On a thread of its own: neither the
+    /// pictures nor the outputs wait for the Core.
+    pub fn keep_awake(self: &Arc<Self>) {
+        let inputs = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new()
+            .name("cg-inputs-awake".into())
+            .spawn(move || {
+                while let Some(inputs) = inputs.upgrade() {
+                    let keys = inputs.to_tell(ms_now());
+                    drop(inputs);
+                    for key in keys {
+                        if let Err(e) = crate::core::core().reading(&key) {
+                            tracing::debug!("source {key}: {e}");
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::error!("the sources in standby are not woken: {e}");
+        }
+    }
+
     /// Stops every input (the server stops).
     pub fn stop(&self) {
         for l in self.live.read().unwrap_or_else(|p| p.into_inner()).values() {
@@ -1100,12 +1174,23 @@ fn run_core(l: &Live) {
             continue;
         };
         *l.rate.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some(video.rate.0 as f64 / video.rate.1.max(1) as f64);
+            Some(shown_rate(video.rate, video.interlaced));
         l.interlaced.store(video.interlaced, Ordering::Relaxed);
         l.say("");
         // Where the grains of MXL fall on the system clock.
         let drift = mxl.now_ns() as i128 - utc_ns(std::time::SystemTime::now());
         l.put(pm, first, reader.grain_rate(), step, drift);
+    }
+}
+
+/// The rate of a source as the pages show it, and as the channels count
+/// theirs: fields a second, interlaced (`rate`: frames, as MXL has it).
+fn shown_rate(rate: (u32, u32), interlaced: bool) -> f64 {
+    let frames = f64::from(rate.0) / f64::from(rate.1.max(1));
+    if interlaced {
+        frames * 2.0
+    } else {
+        frames
     }
 }
 
@@ -1172,6 +1257,8 @@ mod tests {
             stop: AtomicBool::new(false),
             rate: Mutex::new(None),
             interlaced: AtomicBool::new(false),
+            asked: AtomicU64::new(0),
+            told: AtomicU64::new(0),
         }
     }
 
@@ -1284,6 +1371,45 @@ mod tests {
         }
         assert_eq!(got[15], Some(1045 - 3 - 4));
         assert_eq!(l.ring.lock().unwrap().back, 4);
+    }
+
+    /// A 1080i50 source has the format of a 1080i50 channel (50 fields).
+    #[test]
+    fn an_interlaced_source_counts_its_fields() {
+        assert_eq!(shown_rate((25, 1), true), 50.0);
+        assert_eq!(shown_rate((50, 1), false), 50.0);
+        assert!((shown_rate((30000, 1001), true) - 59.94).abs() < 0.01);
+    }
+
+    /// The Core is told of the sources whose picture is asked for, again and
+    /// again while it is, and of no other (they stay in standby).
+    #[test]
+    fn the_sources_read_are_told_to_the_core() {
+        let hub = Inputs::default();
+        for (id, kind) in [
+            ("under", InputKind::Core),
+            ("idle", InputKind::Core),
+            ("cam", InputKind::Tracking),
+        ] {
+            let mut l = live(50, 2);
+            (l.config.kind, l.config.core_source) = (kind, format!("pattern/{id}"));
+            hub.live.write().unwrap().insert(id.into(), Arc::new(l));
+        }
+        let now = ms_now();
+        assert!(hub.to_tell(now).is_empty());
+        // Under the graphics, with no picture yet: asked for at each frame.
+        let mut sync = strata_mxl::FrameSync::new();
+        let at = std::time::SystemTime::now();
+        assert!(hub.synced("under", &mut sync, at, Duration::ZERO).is_none());
+        let now = ms_now();
+        assert_eq!(hub.to_tell(now), ["pattern/under"]);
+        assert!(hub.to_tell(now + 1000).is_empty(), "told a moment ago");
+        assert_eq!(hub.to_tell(now + TELL_MS), ["pattern/under"]);
+        // No longer asked for: left to sleep.
+        assert!(hub.to_tell(now + READ_MS + TELL_MS).is_empty());
+        // A preview, a Video widget.
+        assert!(hub.latest("idle").is_none());
+        assert!(hub.to_tell(ms_now()).contains(&"pattern/idle".to_string()));
     }
 
     /// An interlaced source in a channel that counts fields: both fields

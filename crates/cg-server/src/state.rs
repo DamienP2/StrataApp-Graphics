@@ -198,6 +198,12 @@ pub struct ChannelInfo {
     pub slate_style: SlateStyle,
     /// Its HTML5 pages (`/output/<path>`).
     pub html5: Vec<Html5Info>,
+    /// The live input under its graphics, but in the pictures of
+    /// `graphics_only` (the HTML5 pages show it too).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub graphics_only: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -360,6 +366,8 @@ impl ChannelRt {
                     bus: r.bus,
                 })
                 .collect(),
+            background: c.load().background.clone(),
+            graphics_only: c.load().graphics_only.clone(),
             slate: c.load().slate.clone(),
             slate_style: slate_style(c.load().slate_style, &c.load().slate),
             html5: c

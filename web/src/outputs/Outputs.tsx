@@ -17,6 +17,7 @@ import { CamerasMode } from './Cameras';
 import { useInputs } from '../engine/liveInputs';
 import { OnSwitch } from './OnSwitch';
 import { FrameCounts } from './FrameCounts';
+import { clearUnder, placeSource, putUnder, removeSource, setGraphicsOnly, underOf } from './under';
 import { PORT_Y, wirePath } from './wire';
 import './streams.css';
 
@@ -422,6 +423,7 @@ export function Outputs({ mode }: { mode: Mode }) {
   // Live inputs placed as sources (a column between the program and the formats).
   // (Not the camera tracking inputs: no picture.)
   const inputs = (cfg.inputs ?? []).filter((i) => i.kind !== 'tracking');
+  const inputIds = inputs.map((i) => i.id);
   const coreSourceOf = (i?: InputConfig) => (i ? coreSrcs.list?.find((s) => s.key === i.coreSource) : undefined);
   const coreDestOf = (o: CoreOutput) => coreDests.list?.find((x) => x.id === o.destination);
   const srcIds = ch ? (ch.sources ?? []).filter((id) => inputs.some((i) => i.id === id)) : [];
@@ -464,7 +466,8 @@ export function Outputs({ mode }: { mode: Mode }) {
   const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name;
   const liveCh = live.find((c) => c.id === ch?.id);
   type GNode = { id: string; kind: Kind; title: string; sub: string; tone: 'ok' | 'warn' | 'idle'; status: string; raw?: string; badge?: string; on?: boolean; loose?: boolean; label?: string; color?: string; icon?: typeof Play; extra?: React.ReactNode };
-  const bgInput = ch?.background && srcIds.includes(ch.background) ? inputOf(ch.background) : undefined;
+  const under = ch && underOf(ch, inputIds);
+  const bgInput = under ? inputOf(under) : undefined;
   /** What a source sends and how it sits with the program's format. */
   const srcCheck = (id: string) => {
     const i = inputLive.find((x) => x.id === id);
@@ -531,7 +534,7 @@ export function Outputs({ mode }: { mode: Mode }) {
           const st: [GNode['tone'], string] = !wired
             ? ['idle', t('Not connected: drag a wire from the program')]
             : c.state === 'none'
-              ? ['idle', t('No signal')]
+              ? ['warn', t('No signal')]
               : c.state === 'same'
                 ? ['ok', t('Under the graphics')]
                 : c.state === 'convert'
@@ -629,14 +632,16 @@ export function Outputs({ mode }: { mode: Mode }) {
     setSel(`pic:${id}`);
   };
 
-  /** Places a live input as a source (an input of the Core not placed yet, or a new one on a source of the Core); from the Program's « + », its video goes under the graphics when none does. */
-  const addSource = (pick: { input?: string; source?: CoreSource }, at?: { x: number; y: number }, under = false) => {
+  /** Places a live input as a source (an input of the Core not placed yet, or a new one on a source of the Core); its video goes under the graphics when none does. */
+  const addSource = (pick: { input?: string; source?: CoreSource }, at?: { x: number; y: number }) => {
     let id = pick.input;
     if (id) {
       const existing = id;
-      editCh((c) => {
-        c.sources = [...(c.sources ?? []), existing];
-        if (under) c.background ??= existing;
+      editCh((c, all) => {
+        const i = all.inputs?.find((x) => x.id === existing);
+        // The Core's sources are read once used (crates/cg-server/src/access.rs).
+        if (i) i.enabled = true;
+        placeSource(c, existing, inputIds);
       });
     } else if (pick.source) {
       const src = pick.source;
@@ -647,9 +652,7 @@ export function Outputs({ mode }: { mode: Mode }) {
       id = made;
       edit((c) => {
         (c.inputs ??= []).push({ id: made, name: src.label, kind: 'core', coreSource: src.key, url: '', width: 1920, height: 1080, fps: 25, buffer: 2 });
-        const cc = c.channels[chIndex];
-        cc.sources = [...(cc.sources ?? []), made];
-        if (under) cc.background ??= made;
+        placeSource(c.channels[chIndex], made, [...inputIds, made]);
       });
     } else return;
     placeAt(`src:${id}`, at);
@@ -659,11 +662,7 @@ export function Outputs({ mode }: { mode: Mode }) {
 
   const removeSelected = async () => {
     if (selSrc) {
-      editCh((c) => {
-        c.sources = (c.sources ?? []).filter((x) => x !== selSrc.id);
-        if (!c.sources.length) delete c.sources;
-        if (c.background === selSrc.id) delete c.background;
-      });
+      editCh((c) => removeSource(c, selSrc.id));
       setSel('');
       return;
     }
@@ -680,7 +679,10 @@ export function Outputs({ mode }: { mode: Mode }) {
       });
     } else if (selPic && selPic.id !== 'main') {
       if (dests(selPic).length && !(await confirmDialog({ title: t('Remove the format “{name}”?', { name: selPic.name }), message: tn(dests(selPic).length, 'Its {n} destination is removed too.', 'Its {n} destinations are removed too.'), confirm: t('Remove'), danger: true }))) return;
-      editCh((c) => void (c.renditions = (c.renditions ?? []).filter((r) => r.id !== selPic.id)));
+      editCh((c) => {
+        c.renditions = (c.renditions ?? []).filter((r) => r.id !== selPic.id);
+        setGraphicsOnly(c, selPic.id, false);
+      });
     }
     setSel('');
   };
@@ -848,14 +850,14 @@ export function Outputs({ mode }: { mode: Mode }) {
           {free.map((i) => {
             const cs = coreSourceOf(i);
             return (
-              <button key={i.id} onClick={() => addRun(() => addSource({ input: i.id }, at, !at))}>
+              <button key={i.id} onClick={() => addRun(() => addSource({ input: i.id }, at))}>
                 {cs?.logo ? <SourceLogo src={cs} size={14} /> : <ArrowRightToLine size={14} color={KIND.source.color} />} {i.name}
                 {cs && <span className="oc-add-hint">{coreKindLabel(cs.kind)}</span>}
               </button>
             );
           })}
           {more.map((s) => (
-            <button key={s.key} onClick={() => addRun(() => addSource({ source: s }, at, !at))}>
+            <button key={s.key} onClick={() => addRun(() => addSource({ source: s }, at))}>
               {s.logo ? <SourceLogo src={s} size={14} /> : <ArrowRightToLine size={14} color={KIND.source.color} />} {s.label}
               <span className="oc-add-hint">{coreKindLabel(s.kind)}</span>
             </button>
@@ -894,17 +896,16 @@ export function Outputs({ mode }: { mode: Mode }) {
       // From the program: onto a source, its video goes under the graphics;
       // onto a format, that format gets the graphics only.
       if (from === 'program') {
-        if (target?.startsWith('src:')) editCh((c) => void (c.background = target.slice(4)));
-        else if (target?.startsWith('pic:')) editCh((c) => void (c.background && (c.graphicsOnly = [...new Set([...(c.graphicsOnly ?? []), target.slice(4)])])));
+        if (target?.startsWith('src:')) editCh((c) => putUnder(c, target.slice(4), inputIds));
+        else if (target?.startsWith('pic:')) bgInput && editCh((c) => setGraphicsOnly(c, target.slice(4), true));
         return;
       }
       // From a source: onto a format, it gets the graphics over this video.
       if (from.startsWith('src:')) {
         if (target?.startsWith('pic:'))
           editCh((c) => {
-            c.background = from.slice(4);
-            c.graphicsOnly = (c.graphicsOnly ?? []).filter((x) => x !== target.slice(4));
-            if (!c.graphicsOnly.length) delete c.graphicsOnly;
+            putUnder(c, from.slice(4), inputIds);
+            setGraphicsOnly(c, target.slice(4), false);
           });
         return;
       }
@@ -1004,7 +1005,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                                 onPointerDown={(ev) => {
                                   ev.stopPropagation();
                                   if (ev.button !== 0) return;
-                                  editCh((c) => void delete c.background);
+                                  editCh(clearUnder);
                                   setSel(e.from);
                                 }}
                               >
@@ -1023,7 +1024,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                                 onPointerDown={(ev) => {
                                   ev.stopPropagation();
                                   if (ev.button !== 0) return;
-                                  editCh((c) => void (c.graphicsOnly = [...new Set([...(c.graphicsOnly ?? []), via])]));
+                                  editCh((c) => setGraphicsOnly(c, via, true));
                                   setSel(`pic:${via}`);
                                 }}
                               >
@@ -1215,7 +1216,7 @@ export function Outputs({ mode }: { mode: Mode }) {
                                 { value: 'under', label: t('Under the graphics') },
                                 { value: '', label: t('Not connected') },
                               ]}
-                              onChange={(v) => editCh((c) => void (v ? (c.background = selSrc.id) : delete c.background))}
+                              onChange={(v) => editCh((c) => (v ? putUnder(c, selSrc.id, inputIds) : clearUnder(c)))}
                             />
                           </Field>
                           {(() => {

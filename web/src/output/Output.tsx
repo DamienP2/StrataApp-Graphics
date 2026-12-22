@@ -6,6 +6,13 @@ import { Program } from './Program';
 import { OutputDebug } from './OutputDebug';
 import { useFonts } from '../engine/fonts';
 import { preloadProject } from '../engine/preload';
+import { useLiveFrame } from '../engine/liveInputs';
+
+/** The channel's source under the graphics, fitted on black as on the other outputs; nothing until its first picture. */
+function LiveUnder({ input }: { input: string }) {
+  const { url } = useLiveFrame(input, 'stream');
+  return url ? <img src={url} alt="" data-live-under="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} /> : null;
+}
 
 /**
  * HTML5 output of one channel picture: a transparent, chrome-less page meant
@@ -54,9 +61,12 @@ export function Output({ channelId: first, rendition: second, path = '' }: { cha
   const pictureId = picture === channel ? 'main' : rendition!;
   const key = [channel.name, picture.width, picture.height, channel.frameRate.num, channel.frameRate.den, picture.slateStyle].join(' ');
   const slate = channel.projectId ? '' : picture.slateStyle === 'custom' ? (picture.slate ?? '') : apiUrl(`/api/channels/${encodeURIComponent(channelId)}/slate.png?${new URLSearchParams({ picture: pictureId, v: key })}`);
+  // Its source takes the place of the transparency (a page with a colour of its own keeps it).
+  const under = bg === 'transparent' && !channel.graphicsOnly?.includes(pictureId) ? channel.background : '';
   return (
     <div style={{ position: 'fixed', inset: 0, background: bg, overflow: 'hidden' }}>
       <Viewport width={picture.width} height={picture.height} scale={scale}>
+        {under && <LiveUnder input={under} />}
         {project && <Program project={project} live={live[channelId]} width={picture.width} height={picture.height} bus={picture === channel ? 0 : ((picture as { bus?: number }).bus ?? 0)} rate={{ fps: channel.frameRate.num / (channel.frameRate.den || 1), interlaced: channel.interlaced }} />}
         {/* Filling the frame, as on the other outputs. */}
         {slate && <img src={slate} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />}

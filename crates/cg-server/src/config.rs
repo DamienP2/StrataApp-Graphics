@@ -348,6 +348,27 @@ impl ChannelConfig {
         }
     }
 
+    /// The source under the graphics is one of the channel's sources: one the
+    /// canvas does not show is placed on it, or dropped with its input
+    /// (`known`: the inputs there are). A source placed whose input is gone
+    /// stays: it comes back with it. `graphics_only` holds pictures the
+    /// channel has, and nothing without a source.
+    fn settle_background(&mut self, known: &HashSet<&str>) {
+        if let Some(b) = self.background.take() {
+            let placed = self.sources.contains(&b);
+            if placed || known.contains(b.as_str()) {
+                if !placed {
+                    self.sources.push(b.clone());
+                }
+                self.background = Some(b);
+            }
+        }
+        let renditions = &self.renditions;
+        let under = self.background.is_some();
+        self.graphics_only
+            .retain(|p| under && (p == "main" || renditions.iter().any(|r| r.id == *p)));
+    }
+
     /// Gives the destinations without one an id, and each output of its own
     /// a number no other output of the channel has.
     pub fn ensure_ids(&mut self) {
@@ -603,6 +624,10 @@ impl ServerConfig {
             ch.ensure_ids();
         }
         self.ensure_output_paths();
+        let known: HashSet<&str> = self.inputs.iter().map(|i| i.id.as_str()).collect();
+        for ch in &mut self.channels {
+            ch.settle_background(&known);
+        }
         // Inputs: `input-1`, `input-2`…, unique.
         let mut taken = HashSet::new();
         for i in &mut self.inputs {
@@ -991,5 +1016,52 @@ mod tests {
         let json = serde_json::to_value(&ch).unwrap();
         assert!(json.get("slateStyle").is_none());
         assert_eq!(json["renditions"][1]["slateStyle"], "lines");
+    }
+
+    #[test]
+    fn the_source_under_the_graphics_is_one_of_the_channel() {
+        let settle = |channel: serde_json::Value| {
+            let mut ch = serde_json::json!({"id": "a", "name": "A", "width": 1920, "height": 1080,
+                "frameRate": {"num": 50, "den": 1}, "renditions": [{"id": "v", "name": "9:16", "width": 1080, "height": 1920}]});
+            ch.as_object_mut()
+                .unwrap()
+                .extend(channel.as_object().unwrap().clone());
+            let mut c: ServerConfig = serde_json::from_value(serde_json::json!({
+                "channels": [ch], "inputs": [{"id": "cam", "name": "Cam", "coreSource": "sdi/a/1"}]
+            }))
+            .unwrap();
+            c.normalize();
+            let ch = c.channels.remove(0);
+            (ch.background, ch.sources, ch.graphics_only)
+        };
+        let some = |s: &str| Some(s.to_string());
+        let list = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // As it should be: kept, but for a picture the channel no longer has.
+        assert_eq!(
+            settle(
+                serde_json::json!({"background": "cam", "sources": ["cam"], "graphicsOnly": ["v", "gone"]})
+            ),
+            (some("cam"), list(&["cam"]), list(&["v"]))
+        );
+        // Under the graphics without being on the canvas: placed there.
+        assert_eq!(
+            settle(serde_json::json!({"background": "cam"})),
+            (some("cam"), list(&["cam"]), vec![])
+        );
+        // Neither placed nor known: dropped, with what went with it.
+        assert_eq!(
+            settle(serde_json::json!({"background": "old", "graphicsOnly": ["main"]})),
+            (None, vec![], vec![])
+        );
+        // Placed, its input gone from the Core for now: it comes back with it.
+        assert_eq!(
+            settle(serde_json::json!({"background": "old", "sources": ["old"]})),
+            (some("old"), list(&["old"]), vec![])
+        );
+        // Taken off by an older page: its formats get the next source.
+        assert_eq!(
+            settle(serde_json::json!({"sources": ["cam"], "graphicsOnly": ["main"]})),
+            (None, list(&["cam"]), vec![])
+        );
     }
 }

@@ -193,6 +193,11 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(plan(&before, &after), Plan::Restart);
+        // A source under the graphics, put or taken off.
+        let mut after = before.clone();
+        after.channels[0].background = Some("cam".into());
+        assert_eq!(plan(&before, &after), Plan::Restart);
+        assert_eq!(plan(&after, &before), Plan::Restart);
         let mut after = before.clone();
         after.name = "Other".into();
         assert_eq!(plan(&before, &after), Plan::Restart);
