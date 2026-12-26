@@ -2348,7 +2348,7 @@ fn on_air_from(actor: &crate::antenna::Actor, on_station: bool, channel: &str) -
 #[derive(Serialize)]
 struct ThisStation {
     station: Option<crate::stations::View>,
-    /// The real channels it drives (those of its rooms).
+    /// The real channels it drives.
     channels: Vec<String>,
 }
 
@@ -3448,8 +3448,8 @@ struct Viewer {
     token: Option<String>,
     /// Output pages follow one channel.
     channel: Option<String>,
-    /// The production station of its computer (the Core says); its rooms are looked at again
-    /// before each command.
+    /// The production station of its computer (the Core says); the page connects again when
+    /// the accesses change (`/strata/changed`).
     station: Option<crate::stations::View>,
 }
 

@@ -1,13 +1,14 @@
 //! Production stations: the computers whose Operator really goes on air.
 //!
-//! They are declared in Strata Core (Settings › Production › Control rooms),
-//! each in one or more control rooms. The Core's relay says which station a
-//! request comes from (`x-strata-station`, `x-strata-station-name`,
-//! `x-strata-station-rooms`); Graphics keeps which control room each of its
-//! channels is in (`rooms` of its settings, set from the same page). A
-//! person drives a real channel from a station of one of its rooms only;
-//! anywhere else, a simulation of it (see `crate::sim`). API keys, MOS,
-//! programmed takes and the Premiere panel are not concerned.
+//! They are declared in Strata Core (Settings › Operations › Stations), each
+//! with the channels it has access to. The Core's relay says which station a
+//! request comes from and its channels (`x-strata-station`,
+//! `x-strata-station-name`, `x-strata-station-outputs`). A person drives a
+//! real channel from a station that has access to it only; anywhere else, a
+//! simulation of it (see `crate::sim`). An older Core says the control rooms
+//! of the station instead (`x-strata-station-rooms`): its channels are then
+//! those of these rooms (`rooms` of the settings). API keys, MOS, programmed
+//! takes and the Premiere panel are not concerned.
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
@@ -22,8 +23,12 @@ use crate::config::ServerConfig;
 pub struct View {
     pub id: String,
     pub name: String,
-    /// Its control rooms.
+    /// Its control rooms (an older Core).
     pub rooms: Vec<String>,
+    /// The channels it has access to (`*`: all), as `/strata/outputs` names them; None: an
+    /// older Core.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<Vec<String>>,
 }
 
 fn decoded(s: &str) -> String {
@@ -35,21 +40,25 @@ impl View {
     pub fn from_headers(h: &HeaderMap) -> Option<View> {
         let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::trim);
         let id = get("x-strata-station").filter(|v| !v.is_empty())?;
-        let rooms = get("x-strata-station-rooms")
-            .unwrap_or("")
-            .split(',')
-            .map(|r| decoded(r.trim()))
-            .filter(|r| !r.is_empty())
-            .collect();
+        let list = |k: &str| -> Option<Vec<String>> {
+            let l = get(k)?.split(',').map(|r| decoded(r.trim()));
+            Some(l.filter(|r| !r.is_empty()).collect())
+        };
         Some(View {
             id: id.to_string(),
             name: decoded(get("x-strata-station-name").unwrap_or("")),
-            rooms,
+            rooms: list("x-strata-station-rooms").unwrap_or_default(),
+            outputs: list("x-strata-station-outputs"),
         })
     }
 
-    /// One of its control rooms has this real channel.
+    /// It has access to this real channel: to one of its pictures.
     pub fn covers(&self, cfg: &ServerConfig, channel: &str) -> bool {
+        if let Some(l) = &self.outputs {
+            return l.iter().any(|o| {
+                o == "*" || o == channel || o.strip_prefix(channel).is_some_and(|r| r.starts_with('/'))
+            });
+        }
         cfg.rooms
             .iter()
             .any(|r| self.rooms.contains(&r.name) && r.items.iter().any(|c| c == channel))
@@ -60,7 +69,7 @@ impl View {
 pub struct OnStation(pub Option<View>);
 
 impl OnStation {
-    /// A person here drives this real channel (one of the station's rooms has it).
+    /// A person here drives this real channel (the station has access to it).
     pub fn drives(&self, s: &crate::state::Shared, channel: &str) -> bool {
         self.0
             .as_ref()
@@ -85,7 +94,7 @@ mod tests {
     use crate::config::RoomConfig;
 
     #[test]
-    fn a_station_drives_the_channels_of_its_rooms_only() {
+    fn a_station_drives_its_channels_only() {
         let mut h = HeaderMap::new();
         assert!(View::from_headers(&h).is_none());
         h.insert("x-strata-station", "st1".parse().unwrap());
@@ -109,5 +118,15 @@ mod tests {
         assert!(v.covers(&cfg, "ch1"));
         assert!(!v.covers(&cfg, "ch2"));
         assert!(!v.covers(&cfg, "ch3"));
+        // The Core says the channels themselves: the rooms no longer count.
+        h.insert("x-strata-station-outputs", "ch2,ch4/v".parse().unwrap());
+        let v = View::from_headers(&h).unwrap();
+        assert!(!v.covers(&cfg, "ch1"));
+        assert!(v.covers(&cfg, "ch2") && v.covers(&cfg, "ch4"));
+        assert!(!v.covers(&cfg, "ch"));
+        h.insert("x-strata-station-outputs", "".parse().unwrap());
+        assert!(!View::from_headers(&h).unwrap().covers(&cfg, "ch2"));
+        h.insert("x-strata-station-outputs", "*".parse().unwrap());
+        assert!(View::from_headers(&h).unwrap().covers(&cfg, "ch1"));
     }
 }

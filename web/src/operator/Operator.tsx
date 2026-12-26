@@ -301,7 +301,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
   // A training project (Apprendre): always its simulation.
   const learning = useLearn((s) => s.project);
   const training = useApp((s) => !!learning && s.projectId === learning);
-  // On a station, a channel of one of its control rooms only (any other: a simulation of it).
+  // On a station, a channel it has access to only (any other: a simulation of it).
   const simulation = useApp((s) => s.station === null || (!!s.station && !!channelId && !s.stationChannels.includes(channelId))) || training;
   const onStation = useApp((s) => !!s.station) && !training;
   // Made again after a reconnection (the engine restarted: simulations are gone).
@@ -2478,7 +2478,7 @@ function TopControls({ channelId, onStation }: { channelId: string | null; onSta
           <Monitor size={13} /> {station}
         </span>
       )}
-      {/* Only a production station chooses the project's output (among the channels of its rooms). */}
+      {/* Only a production station chooses the project's output (among its channels). */}
       {onStation && mayOperate && <OutputSelect channelId={channelId} />}
     </div>,
     slot,
@@ -2488,7 +2488,7 @@ function TopControls({ channelId, onStation }: { channelId: string | null; onSta
 /** The output the operator takes to; another project's output is taken over after a confirmation. */
 const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: string | null }) {
   const { all, mine, projects, project, loadOnChannel } = useApp(useShallow((s) => ({ all: s.channels, mine: s.stationChannels, projects: s.projects, project: s.project, loadOnChannel: s.loadOnChannel })));
-  // The channels of this station's control rooms.
+  // The channels this station has access to.
   const channels = useMemo(() => all.filter((c) => mine.includes(c.id)), [all, mine]);
   // Read when asked, not followed: this list is not drawn again on each frame.
   const live = () => useApp.getState().live;

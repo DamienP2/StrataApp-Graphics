@@ -114,9 +114,9 @@ interface AppStore {
   auth: AuthState | null;
   /** Signed out by a sign-in of the same user on another computer. */
   elsewhere: boolean;
-  /** The production station this computer is (declared in Strata Core › Control rooms): none, the Operator drives a simulation (unknown: undefined). */
+  /** The production station this computer is (declared in Strata Core › Stations): none, the Operator drives a simulation (unknown: undefined). */
   station?: { id: string; name: string; rooms: string[] } | null;
-  /** The real channels this station drives (those of its control rooms). */
+  /** The real channels this station drives (it has access to them). */
   stationChannels: string[];
   /** Connections to the server so far (a new one: the engine may have restarted). */
   connections?: number;
@@ -392,7 +392,7 @@ export const useApp = create<AppStore>((set, get) => {
               break;
             case 'changed':
               changeEvents.dispatchEvent(new CustomEvent(msg.what));
-              // The control rooms may have changed: what this station drives.
+              // The channels may have changed: what this station drives.
               if (msg.what === 'config' && !outputChannel) loadStation();
               if (msg.what === 'sources') void useData.getState().load();
               break;

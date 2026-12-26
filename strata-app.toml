@@ -5,9 +5,10 @@ icon = "layers"
 port = 8103
 access = "/strata/access"
 settings = "/strata/settings"
+stations = ["outputs"]   # par poste (Core › Postes)
 
 [requires]
-core = ">=0.5.157, <1"
+core = ">=0.5.210, <1"
 
 [run]
 command = "bin/strata-graphics"
