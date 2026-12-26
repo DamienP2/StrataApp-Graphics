@@ -1273,7 +1273,7 @@ fn name_of(v: &Json) -> Option<String> {
 fn rate_of(v: &Json) -> Option<f64> {
     let num = f(v, &["timing", "sampleRate", "num"])?;
     let den = f(v, &["timing", "sampleRate", "denom"]).unwrap_or(1.0);
-    (num > 0.0 && den > 0.0).then(|| num / den)
+    (num > 0.0 && den > 0.0).then_some(num / den)
 }
 
 /// A camera's values as a data source shows them (B: the tracking as data).
