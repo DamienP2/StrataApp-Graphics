@@ -7,6 +7,7 @@
 //!   role: allowed → 2xx, refused → 403.
 //! - `admin`, `designer`, `operator`, `viewer`: what each role does in a
 //!   day of work, and that the result shows (a GET after the change).
+//! - `stations`: preparing and driving a channel, one station at a time.
 //! - `identity`: who the Core says comes in, the role their rights give,
 //!   `/strata/access`, cross-site requests.
 //!
@@ -25,5 +26,7 @@ mod identity;
 mod matrix;
 #[path = "roles/operator.rs"]
 mod operator;
+#[path = "roles/stations.rs"]
+mod stations;
 #[path = "roles/viewer.rs"]
 mod viewer;

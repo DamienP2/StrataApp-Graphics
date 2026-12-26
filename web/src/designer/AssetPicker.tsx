@@ -65,6 +65,7 @@ const KIND: Record<LibraryKind, { keep: (m: MediaFile) => boolean; accept: strin
 export function AssetLibrary({ title, value, onClose, onChoose, kind = 'image' }: { title: string; value: string; onClose: () => void; onChoose: (src: string) => void; kind?: LibraryKind }) {
   const projectId = useApp((s) => s.projectId);
   const toast = useApp((s) => s.toast);
+  const mayAdd = useApp((s) => s.auth?.user?.prepares !== false);
   const [lists, setLists] = useState<Record<Tab, MediaFile[]>>({ project: [], shared: [], library: [] });
   const [tab, setTab] = useState<Tab>(projectId ? 'project' : 'shared');
   const [q, setQ] = useState('');
@@ -145,7 +146,7 @@ export function AssetLibrary({ title, value, onClose, onChoose, kind = 'image' }
               <b>{lists.shared.length}</b>
             </button>
             {/* Icons, emojis, flags, illustrations: copied into the project when used. */}
-            {kind === 'image' && projectId && (
+            {kind === 'image' && projectId && mayAdd && (
               <button className={tab === 'library' ? 'on' : ''} onClick={() => setTab('library')}>
                 {t('Library')}
               </button>
@@ -177,7 +178,7 @@ export function AssetLibrary({ title, value, onClose, onChoose, kind = 'image' }
               />
             </label>
           )}
-          <label className="btn">
+          {mayAdd && <label className="btn">
             <Upload size={13} /> {busy ? t('Uploading…') : t('Upload')}
             <input
               type="file"
@@ -189,7 +190,7 @@ export function AssetLibrary({ title, value, onClose, onChoose, kind = 'image' }
                 e.target.value = '';
               }}
             />
-          </label>
+          </label>}
           <button className="btn ghost icon" title={t('Close')} onClick={onClose}>
             <X size={14} />
           </button>
@@ -203,13 +204,13 @@ export function AssetLibrary({ title, value, onClose, onChoose, kind = 'image' }
           className={`lib-b ${drag ? 'dragging' : ''}`}
           onDragOver={(e) => {
             e.preventDefault();
-            setDrag(true);
+            setDrag(mayAdd);
           }}
           onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDrag(false)}
           onDrop={(e) => {
             e.preventDefault();
             setDrag(false);
-            void upload(e.dataTransfer.files);
+            if (mayAdd) void upload(e.dataTransfer.files);
           }}
         >
           {list.length ? (

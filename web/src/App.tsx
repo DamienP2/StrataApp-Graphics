@@ -8,7 +8,7 @@ import { Output } from './output/Output';
 import { t, useLang } from './i18n';
 import { Projects } from './pages/Projects';
 import { navigate, parseRoute, projectPath, type ProjectPage, type Route } from './router';
-import { can, cockpitUrl, coreSettingsUrl, useApp } from './store';
+import { can, cockpitUrl, coreSettingsUrl, hasChannel, useApp } from './store';
 import { StatusPill } from './ui/StatusPill';
 import { UserMenu } from './ui/UserMenu';
 import { ShortcutsOverlay } from './operator/ShortcutsOverlay';
@@ -283,14 +283,15 @@ function Home({ route }: { route: Extract<Route, { page: 'projects' | 'media' | 
 /** The pages of one project: designer, operator, data and project settings. */
 function ProjectShell({ route }: { route: Extract<Route, { page: 'project' }> }) {
   // Not `live`: the shell is not drawn again on each frame of the channels.
-  const { auth, connected, projects, channels, project, openProject } = useApp(
-    useShallow((s) => ({ auth: s.auth, connected: s.connected, projects: s.projects, channels: s.channels, project: s.project, openProject: s.openProject })),
+  const { auth, connected, projects, project, openProject } = useApp(
+    useShallow((s) => ({ auth: s.auth, connected: s.connected, projects: s.projects, project: s.project, openProject: s.openProject })),
   );
-  const user = auth!.user!;
   const { projectId, sub } = route;
   const summary = projects.find((p) => p.id === projectId);
   // A training project is in no list (crate::learn).
   const training = useLearn((s) => s.project) === projectId;
+  // A training project is changed from any computer.
+  const user = training ? { ...auth!.user!, prepares: true } : auth!.user!;
   const known = !!summary || training || projectId === HOST_PROJECT || !connected || !projects.length;
 
   // The Designer sees the project's settings waiting for Publish, the Operator the published ones.
@@ -307,17 +308,18 @@ function ProjectShell({ route }: { route: Extract<Route, { page: 'project' }> })
   }, [summary?.name]);
 
   // Pages a role cannot see.
-  const allowed = (s: ProjectPage) => (s === 'operator' || s === 'social' || s === 'media' ? can.operate(user) : can.design(user));
+  const allowed = (s: ProjectPage) => (s === 'social' ? can.prepare(user) : s === 'operator' || s === 'media' ? can.operate(user) : can.design(user));
   // The project shared widgets are built in (from the main Library): no tabs of its own.
   const host = projectId === HOST_PROJECT;
   useEffect(() => {
     if (!allowed(sub)) navigate(projectPath(projectId, can.design(user) ? 'designer' : 'operator'), true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sub, projectId, user]);
+  }, [sub, projectId, auth?.user, training]);
 
   // Operator: the channel playing this project (the last one used first).
-  const own = channels.filter((c) => c.projectId === projectId);
-  const operated = sub === 'operator' ? (channels.find((c) => c.id === route.channelId) ?? null) : null;
+  const mine = useApp(useShallow((s) => s.channels.filter((c) => hasChannel(s, c.id))));
+  const own = mine.filter((c) => c.projectId === projectId);
+  const operated = sub === 'operator' ? (mine.find((c) => c.id === route.channelId) ?? null) : null;
   const station = useApp((s) => s.station);
   useEffect(() => {
     if (sub !== 'operator' || route.channelId || !own.length) return;

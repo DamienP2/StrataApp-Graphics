@@ -958,6 +958,31 @@
     }
    }
   },
+  "/api/channels/{id}/hand": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "Channel id"
+    }
+   ],
+   "post": {
+    "tags": [
+     "Channels & playout"
+    ],
+    "summary": "Take the control of a channel",
+    "description": "**Rights:** admin, designer, operator, from a station that drives the channel (never an API key). One station at a time: the first command takes a free channel, those of another station are then refused (409). Nothing changes on air (`hand` event on `/ws`).",
+    "responses": {
+     "204": {
+      "description": "Taken"
+     }
+    }
+   }
+  },
   "/api/channels/{id}/command": {
    "parameters": [
     {

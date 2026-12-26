@@ -159,6 +159,7 @@ pub fn router() -> Router<Shared> {
         .route("/api/channels", get(list_channels))
         .route("/api/channels/{id}/state", get(channel_state))
         .route("/api/channels/{id}/project", put(load_project))
+        .route("/api/channels/{id}/hand", post(take_hand))
         .route("/api/channels/{id}/command", post(channel_command))
         .route("/api/channels/{id}/warm", post(channel_warm))
         .route(
@@ -304,11 +305,14 @@ struct AuthState {
     cockpit: Option<String>,
     /// The server's time zone, for the clock of the top bar.
     timezone: String,
+    /// What belongs to no channel is changed from this computer (`crate::stations`).
+    prepares: bool,
 }
 
 async fn auth_state(
     State(s): State<Shared>,
     headers: HeaderMap,
+    OnStation(station): OnStation,
     MaybeUser(user): MaybeUser,
 ) -> Json<AuthState> {
     Json(AuthState {
@@ -324,6 +328,7 @@ async fn auth_state(
             .and_then(|v| v.to_str().ok())
             .map(str::to_string),
         timezone: server_timezone(&s),
+        prepares: station.is_none_or(|v| v.prepares_any()),
     })
 }
 
@@ -2332,6 +2337,25 @@ pub(crate) async fn authorize_drive(
     s.channel_or_sim(id).ok_or_else(|| not_found("channel"))
 }
 
+/// [`authorize_drive`] for a command that changes what is on air: the station
+/// also has the hand of the channel, or takes it when it is free (`crate::hands`).
+pub(crate) async fn authorize_air(
+    s: &Shared,
+    me: &User,
+    actor: &crate::antenna::Actor,
+    station: &OnStation,
+    id: &str,
+) -> ApiResult<std::sync::Arc<crate::state::ChannelRt>> {
+    let ch = authorize_drive(s, me, actor, station.drives(s, id), id).await?;
+    if let Some(v) = &station.0 {
+        if crate::hands::concerns(actor) && !crate::sim::is_sim(id) {
+            s.claim_hand(id, v.hand(actor))
+                .map_err(|e| (StatusCode::CONFLICT, e))?;
+        }
+    }
+    Ok(ch)
+}
+
 /// A person changes a real channel only from a production station (an API
 /// key, the MOS… are not concerned; a simulation is theirs).
 fn on_air_from(actor: &crate::antenna::Actor, on_station: bool, channel: &str) -> ApiResult<()> {
@@ -2350,28 +2374,31 @@ struct ThisStation {
     station: Option<crate::stations::View>,
     /// The real channels it drives.
     channels: Vec<String>,
+    /// The channels it prepares.
+    prep: Vec<String>,
+    /// It changes what belongs to no channel.
+    prepares: bool,
+    /// Who it is among those that have a channel (`crate::hands`).
+    hand: Option<String>,
 }
 
 /// The production station this computer is, if it is one, and the channels it drives.
 async fn this_station(
     State(s): State<Shared>,
-    CurrentUser(_me): CurrentUser,
-    OnStation(st): OnStation,
+    auth::Acting(_me, actor): auth::Acting,
+    station: OnStation,
 ) -> Json<ThisStation> {
     let cfg = s.config.load();
-    let channels = st
-        .as_ref()
-        .map(|v| {
-            cfg.channels
-                .iter()
-                .filter(|c| v.covers(&cfg, &c.id))
-                .map(|c| c.id.clone())
-                .collect()
-        })
-        .unwrap_or_default();
+    let of = |has: &dyn Fn(&str) -> bool| -> Vec<String> {
+        let ids = cfg.channels.iter().map(|c| c.id.clone());
+        ids.filter(|c| has(c)).collect()
+    };
     Json(ThisStation {
-        station: st,
-        channels,
+        channels: of(&|c| station.drives(&s, c)),
+        prep: of(&|c| station.prepares(c)),
+        prepares: station.0.as_ref().is_none_or(|v| v.prepares_any()),
+        hand: station.0.as_ref().map(|v| v.hand(&actor).id),
+        station: station.0,
     })
 }
 
@@ -2396,7 +2423,7 @@ struct SimulateReply {
 async fn simulate(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
-    OnStation(st): OnStation,
+    station: OnStation,
     Json(r): Json<SimulateRequest>,
 ) -> ApiResult<Json<SimulateReply>> {
     if let Some(c) = &r.channel_id {
@@ -2404,11 +2431,19 @@ async fn simulate(
         require(me.can_operate(c))?;
     }
     require(me.can_edit_rundown(&r.project_id))?;
-    // On a station of a room that has this channel (a project without output: any station).
+    // On a station that has this channel (a project without output: any that drives one).
     let real = match &r.channel_id {
-        Some(c) => st.as_ref().is_some_and(|v| v.covers(&s.config.load(), c)),
-        None => st.is_some(),
+        Some(c) => station.drives(&s, c),
+        None => s.channels.keys().any(|c| station.drives(&s, c)),
     };
+    // A simulation prepares the channel.
+    if let Some(c) = r
+        .channel_id
+        .as_ref()
+        .filter(|c| !real && !station.prepares(c))
+    {
+        return Err(not_prepared(c));
+    }
     if real {
         return Ok(Json(SimulateReply {
             channel_id: r.channel_id,
@@ -2425,6 +2460,29 @@ async fn simulate(
     }))
 }
 
+fn not_prepared(channel: &str) -> (StatusCode, String) {
+    (
+        StatusCode::FORBIDDEN,
+        format!("this computer does not prepare the channel {channel}"),
+    )
+}
+
+/// Takes the hand of a channel, from the station that has it if any
+/// (`crate::hands`). Nothing changes on air.
+async fn take_hand(
+    State(s): State<Shared>,
+    auth::Acting(me, actor): auth::Acting,
+    station: OnStation,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    s.channel(&id).ok_or_else(|| not_found("channel"))?;
+    let v = station.0.filter(|_| crate::hands::concerns(&actor));
+    let v = v.ok_or_else(|| bad("only a station takes the control of a channel"))?;
+    s.take_hand(&id, v.hand(&actor), &actor);
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LoadProject {
@@ -2438,7 +2496,18 @@ async fn load_project(
     Path(id): Path<String>,
     Json(l): Json<LoadProject>,
 ) -> ApiResult<StatusCode> {
-    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    // Its content: from a station that prepares it.
+    let loads = station.loads(&s, &id);
+    if !loads && station.0.is_some() && crate::hands::concerns(&actor) {
+        visible_channel(&me, &id)?;
+        require(may_drive(&me, &id))?;
+        return Err(not_prepared(&id));
+    }
+    let ch = authorize_drive(&s, &me, &actor, loads, &id).await?;
+    // Graphics are on air: loading takes them off.
+    if !ch.state.read().await.layers.is_empty() {
+        authorize_air(&s, &me, &actor, &station, &id).await?;
+    }
     if let Some(pid) = &l.project_id {
         require(me.sees_project(pid))?;
         crate::learn::check_channel(&s, &id, pid)?;
@@ -2454,7 +2523,7 @@ async fn channel_command(
     Path(id): Path<String>,
     Json(cmd): Json<cg_core::playout::Routed>,
 ) -> ApiResult<impl IntoResponse> {
-    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    authorize_air(&s, &me, &actor, &station, &id).await?;
     s.command_on(&id, cmd.command, cmd.buses, &actor)
         .await
         .map(Json)
@@ -2537,7 +2606,7 @@ async fn channel_undo(
     station: OnStation,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    authorize_air(&s, &me, &actor, &station, &id).await?;
     s.undo(&id, &actor).await.map(Json).map_err(bad)
 }
 
@@ -2559,7 +2628,7 @@ async fn take_zone(
     station: OnStation,
     Path((id, zone)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    authorize_air(&s, &me, &actor, &station, &id).await?;
     s.set_zone_lock(&id, &zone, Some(&me)).map_err(bad)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2597,7 +2666,7 @@ async fn item_command(
     Path((id, item, action)): Path<(String, String, String)>,
     body: Option<Json<ItemBody>>,
 ) -> ApiResult<impl IntoResponse> {
-    let ch = authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    let ch = authorize_air(&s, &me, &actor, &station, &id).await?;
     let pid = ch
         .project_id
         .read()
@@ -3450,7 +3519,7 @@ struct Viewer {
     channel: Option<String>,
     /// The production station of its computer (the Core says); the page connects again when
     /// the accesses change (`/strata/changed`).
-    station: Option<crate::stations::View>,
+    station: OnStation,
 }
 
 impl Viewer {
@@ -3480,6 +3549,8 @@ struct Hello {
     timezone: String,
     channels: Vec<ChannelInfo>,
     projects: Vec<ProjectSummary>,
+    /// The station that drives each channel (not for an output page).
+    hands: BTreeMap<String, crate::hands::Hand>,
 }
 
 async fn ws_upgrade(
@@ -3498,7 +3569,7 @@ async fn ws_upgrade(
         parts.headers = headers;
         (
             auth::token_from(&parts).filter(|_| !by_core),
-            crate::stations::View::from_headers(&parts.headers),
+            OnStation(crate::stations::View::from_headers(&parts.headers)),
         )
     };
     if user.is_none() && !(s.config.load().public_outputs && q.channel.is_some()) {
@@ -3578,6 +3649,12 @@ async fn ws_session_on(s: &Shared, socket: WebSocket, viewer: &Viewer, socket_id
         timezone: server_timezone(&s),
         channels: channels.clone(),
         projects,
+        hands: s
+            .hands
+            .list()
+            .into_iter()
+            .filter(|(c, _)| viewer.user.is_some() && viewer.sees_channel(c))
+            .collect(),
     };
     let Ok(json) = serde_json::to_string(&hello) else {
         return;
@@ -3648,7 +3725,12 @@ async fn ws_session_on(s: &Shared, socket: WebSocket, viewer: &Viewer, socket_id
             // Its user changed (role, scope) or can no longer sign in: closed,
             // the page reconnects with what it is allowed now (or signs in).
             id = users_changed.recv() => {
-                if id.is_ok_and(|id| viewer.user.as_ref().is_some_and(|u| u.id == id)) {
+                // « * »: the accesses changed in the Core, for everyone (an output page stays on).
+                let mine = |id: String| match &viewer.user {
+                    Some(u) => u.id == id || (id == "*" && viewer.channel.is_none()),
+                    None => false,
+                };
+                if id.is_ok_and(mine) {
                     break;
                 }
             },
@@ -3697,7 +3779,7 @@ async fn ws_session_on(s: &Shared, socket: WebSocket, viewer: &Viewer, socket_id
                             }
                     }
                     Event::Presence { .. } => viewer.user.is_some(),
-                    Event::ZoneLocks { channel_id, .. } => viewer.user.is_some() && viewer.sees_channel(channel_id),
+                    Event::ZoneLocks { channel_id, .. } | Event::Hand { channel_id, .. } => viewer.user.is_some() && viewer.sees_channel(channel_id),
                     Event::AsRun { entry } => viewer.user.as_ref().is_some_and(|u| entry.project_id.is_empty() || u.sees_project(&entry.project_id)) && viewer.sees_channel(&entry.channel_id),
                     // Signed-in users (designer, operator, settings), not output pages.
                     Event::Data { .. } | Event::Folders { .. } => viewer.user.is_some(),
@@ -3770,11 +3852,10 @@ async fn ws_session_on(s: &Shared, socket: WebSocket, viewer: &Viewer, socket_id
                                 let _ = send(&mut tx, &Event::Error { message: "login required".into() }).await;
                                 break;
                             }
-                            let here = viewer.station.as_ref().is_some_and(|v| v.covers(&s.config.load(), &channel_id));
                             match &now {
                                 Some(u) => {
                                     let actor = crate::antenna::Actor::user(u);
-                                    match authorize_drive(&s, u, &actor, here, &channel_id).await {
+                                    match authorize_air(&s, u, &actor, &viewer.station, &channel_id).await {
                                         Ok(_) => s.command_on(&channel_id, command, buses, &actor).await.err(),
                                         Err((_, e)) => Some(e),
                                     }

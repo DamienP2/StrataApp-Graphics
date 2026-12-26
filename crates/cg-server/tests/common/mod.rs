@@ -491,7 +491,14 @@ impl Client {
         let jar = self.cookies.borrow();
         // The production station of this browser: the Core says which (`x-strata-station…`).
         if let Some((id, rest)) = jar.get(STATION).and_then(|v| v.split_once('|')) {
-            let (name, rooms) = rest.split_once('|').unwrap_or((rest, ""));
+            let mut rest = rest.split('|');
+            let name = rest.next().unwrap_or_default();
+            let rooms = rest.next().unwrap_or_default();
+            for (list, header) in
+                rest.zip(["X-Strata-Station-Outputs", "X-Strata-Station-Prep-Outputs"])
+            {
+                b = b.header(header, list);
+            }
             b = b
                 .header("X-Strata-Station", id)
                 .header("X-Strata-Station-Name", percent_encode(name))
@@ -712,7 +719,8 @@ pub fn make_show(c: &Client, name: &str) -> Show {
 }
 
 /// Where the tests keep which production station a browser is (the Core keeps it for real,
-/// and sends `x-strata-station…`): `id|name|room,room`.
+/// and sends `x-strata-station…`): `id|name|room,room`, then `|outputs|prep outputs` when
+/// the Core says the channels.
 pub const STATION: &str = "test_station";
 
 /// Makes this browser a production station of the control room `name`, which has every

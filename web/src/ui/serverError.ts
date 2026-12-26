@@ -47,6 +47,10 @@ export function friendlyError(raw: string | null | undefined): string {
   if (/^HTML5 output address: letters/.test(s)) return t('Web address: letters, digits, - or _ only');
   if ((m = s.match(/^(.+) is editing this template$/))) return t('{user} is editing this template', { user: m[1] });
   if ((m = s.match(/^(.+) is editing “(.+)”$/))) return t('{user} is editing “{template}”', { user: m[1], template: m[2] });
+  if ((m = s.match(/^(.+) has control of this channel$/))) return t('{name} has control of this channel', { name: m[1] });
+  if (/^this computer is not a production station$/.test(s)) return t('This computer is not a production station');
+  if (/^this computer does not prepare the channel /.test(s)) return t('This computer does not prepare this channel');
+  if (/^this computer prepares no channel$/.test(s)) return t('This computer prepares no channel');
   return s;
 }
 

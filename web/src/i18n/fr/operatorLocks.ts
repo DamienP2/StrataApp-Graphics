@@ -10,6 +10,13 @@ export const operatorLocks: Record<string, string> = {
   'Take the zone {zone}': 'Prendre la zone {zone}',
   'free': 'libre',
   '{name} holds this zone': '{name} tient cette zone',
+  // The station that drives a channel
+  'Take control': 'Prendre la main',
+  'Station in control': 'Poste qui commande',
+  '{name} has control of this channel': '{name} a la main sur ce canal',
+  'This computer is not a production station': 'Ce poste n’est pas un poste de production',
+  'This computer does not prepare this channel': 'Ce poste ne prépare pas ce canal',
+  'This computer prepares no channel': 'Ce poste ne prépare aucun canal',
   // Undo
   'undo|Clear all': 'Tout effacer',
   'undo|Row': 'Ligne',

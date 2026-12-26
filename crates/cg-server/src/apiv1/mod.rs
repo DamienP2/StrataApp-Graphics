@@ -1214,8 +1214,8 @@ async fn channel_post(
     body: Bytes,
 ) -> ApiResult<Json<serde_json::Value>> {
     let channel = channel_id(&s, &channel, |id| me.sees_channel(id))?;
-    // A person at a production station; an API key anywhere.
-    crate::api::authorize_drive(&s, &me, &actor, station.drives(&s, &channel), &channel).await?;
+    // A person at the production station that has the channel; an API key anywhere.
+    crate::api::authorize_air(&s, &me, &actor, &station, &channel).await?;
     let extra = extra_of(q, &body).map_err(bad)?;
     let (action, opts) = parse_action(&segments(&rest), extra).map_err(|e| {
         if e.starts_with("unknown action") {

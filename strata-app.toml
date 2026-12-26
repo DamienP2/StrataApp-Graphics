@@ -6,9 +6,10 @@ port = 8103
 access = "/strata/access"
 settings = "/strata/settings"
 stations = ["outputs"]   # par poste (Core › Postes)
+prep = ["outputs"]       # la préparation à part de l'antenne
 
 [requires]
-core = ">=0.5.210, <1"
+core = ">=0.5.213, <1"
 
 [run]
 command = "bin/strata-graphics"

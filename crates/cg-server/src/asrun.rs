@@ -37,8 +37,9 @@ pub struct Entry {
     #[serde(default)]
     pub project_name: String,
     /// "take", "out", "continue", "update", "clear", "row", "widget",
-    /// "trigger", "undo", or for the engine's own steps "auto-next",
-    /// "auto-out", "auto-continue".
+    /// "trigger", "undo", "hand" (a station took the channel, from the one in
+    /// `detail`), or for the engine's own steps "auto-next", "auto-out",
+    /// "auto-continue".
     pub action: String,
     /// The graphic (rundown item or template name).
     #[serde(default)]

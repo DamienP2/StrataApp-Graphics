@@ -4,7 +4,7 @@ import { RichInput } from '../ui/RichText';
 import { paragraphField, plain, richField } from '../engine/rich';
 import { useLearn } from '../learn/store';
 import { AssetPicker } from '../designer/AssetPicker';
-import { ChevronsRight, CircleStop, Eraser, Share2, UserRound, Clock, Copy, CopyPlus, Eye, EyeOff, Radio, Database, Layers, MoreHorizontal, Pause, PenLine, Pencil, Play, Plus, RefreshCw, Repeat, RotateCcw, Rows3, SkipForward, Square, Timer, Trash2, Type, Undo2, X, Zap, GripVertical, ChevronDown, ChevronLeft, ChevronRight, ListPlus, MousePointerClick, Unplug, SlidersHorizontal, Monitor } from 'lucide-react';
+import { ChevronsRight, CircleStop, Eraser, Share2, UserRound, Clock, Copy, CopyPlus, Eye, EyeOff, Radio, Database, Layers, MoreHorizontal, Pause, PenLine, Pencil, Play, Plus, RefreshCw, Repeat, RotateCcw, Rows3, SkipForward, Square, Timer, Trash2, Type, Undo2, X, Zap, GripVertical, ChevronDown, ChevronLeft, ChevronRight, ListPlus, MousePointerClick, Unplug, SlidersHorizontal, Monitor, Hand } from 'lucide-react';
 import { busItems, busOf } from '../engine/buses';
 import { useShallow } from 'zustand/react/shallow';
 import { createPortal } from 'react-dom';
@@ -21,7 +21,8 @@ import { CentreModeContext } from '../widgets/kit';
 import { Centre, OperatorBound, StartStatus } from '../widgets/centre';
 import { LiveTime, useTicker } from '../engine/LiveTime';
 import { formatFor, inFormat, projectFormats } from '../engine/formats';
-import { api, can, thumbnailUrl, useApp, type Live } from '../store';
+import { api, can, hasChannel, preparesChannel, thumbnailUrl, useApp, type Live } from '../store';
+import { friendlyError } from '../ui/serverError';
 import { Placed, Program } from '../output/Program';
 import { ColorField, NumberField, Segmented, TextInput } from '../ui/fields';
 import { KeyScope, SliderNum } from '../widgets/kit';
@@ -301,8 +302,8 @@ export function Operator({ channelId }: { channelId: string | null }) {
   // A training project (Apprendre): always its simulation.
   const learning = useLearn((s) => s.project);
   const training = useApp((s) => !!learning && s.projectId === learning);
-  // On a station, a channel it has access to only (any other: a simulation of it).
-  const simulation = useApp((s) => s.station === null || (!!s.station && !!channelId && !s.stationChannels.includes(channelId))) || training;
+  // On a station, a channel it drives only (any other, or without output on one that drives none: a simulation of it).
+  const simulation = useApp((s) => s.station === null || (!!s.station && (channelId ? !s.stationChannels.includes(channelId) : !s.stationChannels.length))) || training;
   const onStation = useApp((s) => !!s.station) && !training;
   // Made again after a reconnection (the engine restarted: simulations are gone).
   const connections = useApp((s) => s.connections);
@@ -322,9 +323,13 @@ export function Operator({ channelId }: { channelId: string | null }) {
   const driven = simulation ? simId : channelId;
   const liveState = useApp((s) => (driven ? s.live[driven] : undefined));
   const allLayers = liveState?.state.layers ?? {};
-  // Editing the rundown needs the rights; going on air also needs an output.
-  const canEdit = can.operate(auth?.user);
-  const operate = canEdit && !!driven;
+  // Editing the rundown needs the rights, from a computer that prepares the channel; going on air needs an output.
+  const prepares = useApp((s) => (channelId ? preparesChannel(s, channelId) : s.auth?.user?.prepares !== false)) || training;
+  const canEdit = mayOperate && prepares;
+  const mayAir = mayOperate && !!driven;
+  // Another station has the hand of the channel: nothing goes on air from here until it is taken.
+  const held = useApp((s) => !simulation && !!channelId && !!s.hands[channelId] && s.hands[channelId].id !== s.handId);
+  const operate = mayAir && !held;
   const command: typeof send = (cmd0) => {
     if (!operate) return;
     // On the output the controls show (a take: where its playlist says, on the server; clearing all: everywhere).
@@ -379,7 +384,9 @@ export function Operator({ channelId }: { channelId: string | null }) {
   const monitorFps = channelRate && channelRate.fps > MONITOR_FPS ? undefined : MONITOR_FPS;
   const sceneRef = useRef<HTMLDivElement>(null);
   // Zones held by other operators: their graphics are locked here.
-  const zoneLocks = useZoneLocks(simulation ? null : channelId, project);
+  const allLocks = useZoneLocks(simulation ? null : channelId, project);
+  // Taking the hand of the channel frees them: until then it says it all.
+  const zoneLocks = held ? { ...allLocks, other: () => undefined } : allLocks;
 
   const rundown = project?.rundown ?? [];
   const playlists = project?.playlists ?? [];
@@ -453,10 +460,13 @@ export function Operator({ channelId }: { channelId: string | null }) {
   // The draft follows the selected item; its data on selection is what Revert restores.
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  // Without the preparation, what is typed goes with the take only: kept here, by item, not in the rundown.
+  const typed = useRef<Record<string, Record<string, string>>>({});
+  const valuesOf = (r: RundownItem) => ({ ...r.data, ...typed.current[r.id] });
   const pending = useRef<{ id: string; data: Record<string, string>; name?: string } | null>(null);
   useEffect(() => {
     if (!item || !template) return;
-    const fresh = { ...defaultData(template), ...item.data };
+    const fresh = { ...defaultData(template), ...valuesOf(item) };
     draftRef.current = fresh;
     setDraft(fresh);
     original.current = { id: item.id, data: structuredClone(item.data) };
@@ -465,7 +475,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
   // Changed elsewhere (another operator, MOS, the API) or new fields after a publish: follow, unless an edit is on its way.
   useEffect(() => {
     if (!item || !template || pending.current?.id === item.id) return;
-    const fresh = { ...defaultData(template), ...item.data };
+    const fresh = { ...defaultData(template), ...valuesOf(item) };
     if (JSON.stringify(fresh) === JSON.stringify(draftRef.current)) return;
     draftRef.current = fresh;
     setDraft(fresh);
@@ -499,6 +509,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
     const next = { ...before, ...patch };
     draftRef.current = next;
     setDraft(next);
+    if (!canEdit) return void (typed.current[item.id] = { ...typed.current[item.id], ...patch });
     saveData(item.id, next, template ? followName(template, item.named, before, next) : undefined);
   };
   const setItem = (id: string, patch: Partial<RundownItem>) => {
@@ -532,7 +543,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
   const zoneOf = (r: RundownItem) => project?.zones.find((z) => z.id === r.zone) ?? project?.zones.find((z) => z.id === project.templates.find((t) => t.id === r.templateId)?.zone);
   const dataOf = (r: RundownItem) => {
     const t = project?.templates.find((x) => x.id === r.templateId);
-    return { ...(t ? defaultData(t) : {}), ...(r.id === item?.id ? draft : r.data) };
+    return { ...(t ? defaultData(t) : {}), ...(r.id === item?.id ? draft : valuesOf(r)) };
   };
   const takeItem = (r: RundownItem, extra?: Record<string, string>) => {
     const tpl = project?.templates.find((x) => x.id === r.templateId);
@@ -559,7 +570,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
   /** NEXT: takes the cued graphic (the one after it when it is already on air), then cues the following one. */
   const nextTarget = item && onAirByItem.get(item.id) ? after(item) : (item ?? undefined);
   const take = () => {
-    if (!nextTarget) return;
+    if (!nextTarget || held) return;
     takeItem(nextTarget);
     const n = after(nextTarget);
     if (n) setCued(n.id);
@@ -675,7 +686,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
     <div className="opl-page">
     {channelId && !simulation && <ZonesButton project={project} channelId={channelId} locks={zoneLocks.locks} operate={operate} />}
     <OperatorTop channelId={driven} operate={operate} />
-    <TopControls channelId={channelId} onStation={onStation} />
+    <TopControls channelId={channelId} onStation={onStation} mayTake={mayAir && !simulation} />
     {!simulation && <ScheduleTop channelId={channelId} project={project} />}
     <TakenNotice />
     <div className="opx" style={{ gridTemplateColumns: `${layout.left}px 1px minmax(0, 1fr) 1px ${layout.right}px` }}>
@@ -749,7 +760,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
                 lockedBy={lockOf(r)}
                 takeOver={lockOf(r) && channelId ? <TakeOver channelId={channelId} lock={lockOf(r)!} operate={operate} /> : undefined}
                 schedule={(editAt, onClose) => <ScheduleCell channelId={channelId} project={project} item={r} editAt={editAt} onClose={onClose} />}
-                canSchedule={!!channelId && operate && !simulation && !lockOf(r)}
+                canSchedule={!!channelId && mayAir && !simulation && !lockOf(r)}
                 editable={canEdit}
                 onSelect={() => setCued(r.id)}
                 onTake={() => takeItem(r)}
@@ -2464,8 +2475,28 @@ function MonitorToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) 
   );
 }
 
+/** Next to the output: the station that drives it, and the way to take it over. */
+function InControl({ channelId, mayTake }: { channelId: string; mayTake: boolean }) {
+  const hand = useApp((s) => s.hands[channelId]);
+  const mine = useApp((s) => !!hand && hand.id === s.handId);
+  if (!hand) return null;
+  const take = () => api('POST', `/api/channels/${encodeURIComponent(channelId)}/hand`).catch((e) => useApp.getState().toast(friendlyError((e as Error).message), 'error'));
+  return (
+    <>
+      <span className="opx-station" title={mine ? hand.name : t('Station in control')}>
+        <Hand size={13} /> {!mine && hand.name}
+      </span>
+      {!mine && mayTake && (
+        <button className="opl-mini" onClick={() => void take()}>
+          {t('Take control')}
+        </button>
+      )}
+    </>
+  );
+}
+
 /** In the project's top bar: the output and its web page. */
-function TopControls({ channelId, onStation }: { channelId: string | null; onStation: boolean }) {
+function TopControls({ channelId, onStation, mayTake }: { channelId: string | null; onStation: boolean; mayTake: boolean }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const mayOperate = useApp((s) => can.operate(s.auth?.user));
   const station = useApp((s) => s.station?.name);
@@ -2480,6 +2511,7 @@ function TopControls({ channelId, onStation }: { channelId: string | null; onSta
       )}
       {/* Only a production station chooses the project's output (among its channels). */}
       {onStation && mayOperate && <OutputSelect channelId={channelId} />}
+      {onStation && channelId && <InControl channelId={channelId} mayTake={mayTake} />}
     </div>,
     slot,
   );
@@ -2487,9 +2519,11 @@ function TopControls({ channelId, onStation }: { channelId: string | null; onSta
 
 /** The output the operator takes to; another project's output is taken over after a confirmation. */
 const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: string | null }) {
-  const { all, mine, projects, project, loadOnChannel } = useApp(useShallow((s) => ({ all: s.channels, mine: s.stationChannels, projects: s.projects, project: s.project, loadOnChannel: s.loadOnChannel })));
-  // The channels this station has access to.
-  const channels = useMemo(() => all.filter((c) => mine.includes(c.id)), [all, mine]);
+  const { projects, project, loadOnChannel } = useApp(useShallow((s) => ({ projects: s.projects, project: s.project, loadOnChannel: s.loadOnChannel })));
+  // The channels this station drives or prepares; loading a project on one is preparing it.
+  const channels = useApp(useShallow((s) => s.channels.filter((c) => hasChannel(s, c.id))));
+  const prepared = useApp(useShallow((s) => channels.filter((c) => preparesChannel(s, c.id))));
+  const drives = useApp((s) => s.stationChannels);
   // Read when asked, not followed: this list is not drawn again on each frame.
   const live = () => useApp.getState().live;
   const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name ?? t('another project');
@@ -2497,7 +2531,7 @@ const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: stri
     if (!project) return;
     if (!id) {
       // No output: the channel it had is unloaded (it shows its picture without project).
-      const cur = channels.find((x) => x.id === channelId && x.projectId === project.id);
+      const cur = prepared.find((x) => x.id === channelId && x.projectId === project.id);
       if (cur) {
         const onAir = Object.keys(live()[cur.id]?.state.layers ?? {}).length;
         if (onAir && !(await confirmDialog({ title: t('Unload {channel}?', { channel: cur.name }), message: tn(onAir, 'The {n} graphic on air on {channel} is cleared.', 'The {n} graphics on air on {channel} are cleared.', { channel: cur.name }), confirm: t('Unload'), danger: true }))) return;
@@ -2533,12 +2567,12 @@ const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: stri
   const kinds = (c: ChannelInfo) => [...new Set(c.outputs.map((o) => o.split(' · ')[0]))].join(' · ') || t('No destination');
   // A channel whose camera is in trouble says so in the list.
   const alerts = useCameraAlerts(channels);
-  const item = (c: ChannelInfo, group: string, sub: string): DropOption<string> => ({ value: c.id, label: c.name, sub: alerts[c.id] ? `⚠ ${alerts[c.id]}` : sub, icon: dot(c), note: format(c), detail: format(c), group });
+  const item = (c: ChannelInfo, group: string, sub: string): DropOption<string> => ({ value: c.id, label: c.name, sub: alerts[c.id] ? `⚠ ${alerts[c.id]}` : sub, icon: dot(c), note: format(c), detail: format(c), group, disabled: c.projectId !== project?.id && airOf(c) > 0 && !drives.includes(c.id) });
   const options: DropOption<string>[] = [
     { value: '', label: t('No output'), sub: t('Preview only'), icon: dot() },
     ...channels.filter((c) => c.projectId === project?.id).map((c) => item(c, t('This project'), kinds(c))),
-    ...channels.filter((c) => !c.projectId).map((c) => item(c, tc('channels', 'Free'), kinds(c))),
-    ...channels
+    ...prepared.filter((c) => !c.projectId).map((c) => item(c, tc('channels', 'Free'), kinds(c))),
+    ...prepared
       .filter((c) => c.projectId && c.projectId !== project?.id)
       .map((c) => item(c, t('Used by another project'), [`« ${projectName(c.projectId)} »`, ...(airOf(c) ? [tn(airOf(c), '{n} on air', '{n} on air')] : [])].join(' · '))),
   ];

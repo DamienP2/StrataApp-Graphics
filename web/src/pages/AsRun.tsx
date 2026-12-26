@@ -31,7 +31,7 @@ export interface AsRunEntry {
 type Period = 'hour' | 'today' | 'yesterday' | 'week' | 'custom';
 
 /** Groups of actions, as filtered and shown (labels translated where shown). */
-const GROUPS = ['take', 'out', 'update', 'continue', 'auto', 'undo', 'clear', 'trigger', 'row', 'widget', 'camera'] as const;
+const GROUPS = ['take', 'out', 'update', 'continue', 'auto', 'undo', 'clear', 'trigger', 'row', 'widget', 'camera', 'hand'] as const;
 type Group = (typeof GROUPS)[number];
 const ALWAYS: Group[] = ['take', 'out', 'update', 'continue', 'auto', 'undo'];
 /** The channel's cameras (Operator): their tracking, their cut out (another camera: older versions). */
@@ -68,6 +68,9 @@ function badge(g: Group): string {
       return 'WIDGET';
     case 'camera':
       return 'CAMERA';
+    // A station took the channel (from the one in its detail).
+    case 'hand':
+      return tc('asrun', 'CONTROL');
   }
 }
 

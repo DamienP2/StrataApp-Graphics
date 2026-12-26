@@ -57,6 +57,12 @@ pub enum Event {
         locks: Vec<crate::antenna::ZoneLock>,
         taken_from: Option<String>,
     },
+    /// The station that drives a channel changed (`crate::hands`).
+    #[serde(rename_all = "camelCase")]
+    Hand {
+        channel_id: String,
+        hand: crate::hands::Hand,
+    },
     /// A template's edit lock changed (taken, renewed after a take over,
     /// released). `takenFrom` is the designer tab that lost it.
     #[serde(rename_all = "camelCase")]
@@ -401,6 +407,8 @@ pub struct AppState {
     pub auth: Arc<Auth>,
     /// What the Operator drives elsewhere (`crate::sim`).
     pub sims: crate::sim::Sims,
+    /// The station that drives each channel (kept across engine restarts).
+    pub hands: Arc<crate::hands::Hands>,
     /// Running orders received from the newsroom system (MOS).
     pub mos: Arc<crate::mos::Store>,
     /// Data connectors and their latest values.
@@ -1459,6 +1467,7 @@ pub(crate) fn test_state(
         saving: Default::default(),
         auth: Arc::new(crate::auth::Auth::load(dir)),
         sims: Default::default(),
+        hands: Default::default(),
         mos: Arc::new(crate::mos::Store::load(dir)),
         data: Arc::new(crate::datasources::Hub::load(dir)),
         social: Arc::new(crate::social::Hub::load(dir)),

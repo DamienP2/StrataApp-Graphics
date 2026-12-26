@@ -36,6 +36,7 @@ export const asrun: Record<string, string> = {
   'automatic continue': 'continue automatique',
   '{n} action': '{n} action',
   '{n} actions': '{n} actions',
+  'asrun|CONTROL': 'MAIN',
   // Print (PDF)
   'Period: {value}': 'Période : {value}',
   'Channel: {value}': 'Canal : {value}',

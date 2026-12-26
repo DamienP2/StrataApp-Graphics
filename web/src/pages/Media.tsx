@@ -134,7 +134,7 @@ const nothing = (k: Kind | 'all') => (k === 'image' ? t('No image') : k === 'vid
 export function MediaLibrary({ projectId }: { projectId?: string }) {
   const { auth, toast } = useApp();
   const user = auth?.user;
-  const canUpload = !!user && user.role !== 'viewer';
+  const canUpload = can.prepare(user);
   const canDelete = can.design(user);
   // What every project shares: designers who see them all.
   const canShared = canDelete && (can.admin(user) || !user?.projects);

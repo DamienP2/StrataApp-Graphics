@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { receiveCameras, type TimedSample } from './engine/tracking';
 import { locale, setLang, t } from './i18n';
 import { setTheme } from './theme';
+import { friendlyError } from './ui/serverError';
 import { create } from 'zustand';
 import { useData } from './data/dataStore';
 import { designTemplates } from './engine/drafts';
@@ -10,7 +11,7 @@ import { setDefaultTz } from './engine/expr';
 import { designView, type ChannelInfo, type ChannelState, type Command, type DataStatus, type Project, type ProjectSummary, type RundownItem, type Template, type User, type WidgetDef, type Zone } from './engine/types';
 
 type ServerEvent =
-  | { type: 'hello'; user: User | null; serverName: string; serverTime: number; timezone: string; channels: ChannelInfo[]; projects: ProjectSummary[] }
+  | { type: 'hello'; user: User | null; serverName: string; serverTime: number; timezone: string; channels: ChannelInfo[]; projects: ProjectSummary[]; hands?: Record<string, Hand> }
   | { type: 'project'; project: Project }
   /** A project saved with only this template (or draft) changed or added. */
   | { type: 'projectTemplate'; projectId: string; draft: boolean; template: Template }
@@ -23,6 +24,7 @@ type ServerEvent =
   | { type: 'changed'; what: string }
   | { type: 'presence'; present: Present[] }
   | { type: 'zoneLocks'; channelId: string; locks: ZoneLock[]; takenFrom: string | null }
+  | { type: 'hand'; channelId: string; hand: Hand }
   | { type: 'error'; message: string }
   | { type: 'sessionEnded' }
   | { type: 'cameras'; cameras: Record<string, TimedSample[]>; serverTime: number };
@@ -40,6 +42,12 @@ export interface ZoneLock {
   userId: string;
   userName: string;
   since: number;
+}
+
+/** The station that drives a channel, alone (crates/cg-server/src/hands.rs). */
+export interface Hand {
+  id: string;
+  name: string;
 }
 
 /** Folders of the project list (one level) and the folder of each project. */
@@ -62,6 +70,7 @@ export interface AuthState {
   /** Strata Core as the browser sees it (back, sign out); none outside the Core. */
   cockpit?: string | null;
   timezone?: string;
+  prepares?: boolean;
 }
 
 /** The Core's address, with `?logout=1` (the Core closes its session) or as it is. */
@@ -118,6 +127,11 @@ interface AppStore {
   station?: { id: string; name: string; rooms: string[] } | null;
   /** The real channels this station drives (it has access to them). */
   stationChannels: string[];
+  /** The channels it prepares (null: not known yet). */
+  stationPrep: string[] | null;
+  /** The station that drives each channel (none: free), and who this one is among them. */
+  hands: Record<string, Hand>;
+  handId: string | null;
   /** Connections to the server so far (a new one: the engine may have restarted). */
   connections?: number;
   /** The Designer is open: `project` is as it designs it (settings waiting for Publish). */
@@ -275,7 +289,12 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const errText = (e: unknown) => friendlyError(e instanceof Error ? e.message : String(e));
+
+/** This computer prepares the channel. */
+export const preparesChannel = (s: AppStore, id: string) => !s.stationPrep || s.stationPrep.includes(id);
+/** This computer prepares or drives the channel: else it is not offered. */
+export const hasChannel = (s: AppStore, id: string) => preparesChannel(s, id) || s.stationChannels.includes(id);
 
 export const useApp = create<AppStore>((set, get) => {
   /** Keeps `project` in sync with the cache and the selection. */
@@ -286,8 +305,12 @@ export const useApp = create<AppStore>((set, get) => {
   };
   /** The production station of this computer (the Core says) and the channels it drives. */
   const loadStation = () =>
-    api<{ station: AppStore['station']; channels: string[] }>('GET', '/api/station').then(
-      (r) => set({ station: r.station, stationChannels: r.channels ?? [] }),
+    api<{ station: AppStore['station']; channels: string[]; prep?: string[]; prepares?: boolean; hand?: string | null }>('GET', '/api/station').then(
+      (r) => {
+        set({ station: r.station, stationChannels: r.channels ?? [], stationPrep: r.prep ?? null, handId: r.hand ?? null });
+        const { auth } = get();
+        if (auth?.user && auth.user.prepares !== r.prepares) set({ auth: { ...auth, user: { ...auth.user, prepares: r.prepares } } });
+      },
       () => {},
     );
 
@@ -304,6 +327,9 @@ export const useApp = create<AppStore>((set, get) => {
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     channels: [],
     stationChannels: [],
+    stationPrep: null,
+    hands: {},
+    handId: null,
     projects: [],
     folders: { folders: [], assign: {} },
     full: {},
@@ -318,6 +344,7 @@ export const useApp = create<AppStore>((set, get) => {
     async init() {
       try {
         const auth = await api<AuthState>('GET', '/api/auth/state');
+        if (auth.user) auth.user.prepares = auth.prepares;
         // The user's language before anything is drawn.
         setLang(auth.user?.lang);
         // …and their colour theme (the browser's copy only paints the first frame).
@@ -357,7 +384,7 @@ export const useApp = create<AppStore>((set, get) => {
               setDefaultTz(msg.timezone);
               set({ channels: msg.channels, timezone: msg.timezone, serverOffset: clockOffset(msg.serverTime, now), connections: (get().connections ?? 0) + 1 });
               if (!outputChannel) {
-                set({ projects: msg.projects });
+                set({ projects: msg.projects, hands: msg.hands ?? {} });
                 api<Folders>('GET', '/api/folders').then((folders) => set({ folders }), () => {});
                 loadStation();
               }
@@ -419,8 +446,11 @@ export const useApp = create<AppStore>((set, get) => {
               set({ zoneLocks: { ...get().zoneLocks, [msg.channelId]: msg.locks } });
               serverEvents.dispatchEvent(new CustomEvent('zoneLocks', { detail: msg }));
               break;
+            case 'hand':
+              set({ hands: { ...get().hands, [msg.channelId]: msg.hand } });
+              break;
             case 'error':
-              get().toast(msg.message, 'error');
+              get().toast(friendlyError(msg.message), 'error');
               break;
             case 'cameras': {
               const offset = clockOffset(msg.serverTime, now);
@@ -631,8 +661,10 @@ export async function importAfterEffects(projectId: string, file: File, layersOn
 }
 
 /** Rights, mirroring crates/cg-server/src/auth.rs. */
-export const can = {
-  design: (u: User | null | undefined) => u?.role === 'admin' || u?.role === 'designer',
+export const can: Record<'design' | 'prepare' | 'operate' | 'admin', (u: User | null | undefined) => boolean> = {
+  design: (u: User | null | undefined) => (u?.role === 'admin' || u?.role === 'designer') && u.prepares !== false,
+  /** An operator's edits (rundown, media, social), from a computer that prepares a channel. */
+  prepare: (u: User | null | undefined) => can.operate(u) && u?.prepares !== false,
   operate: (u: User | null | undefined) => u?.role === 'admin' || u?.role === 'designer' || u?.role === 'operator',
   admin: (u: User | null | undefined) => u?.role === 'admin',
 };

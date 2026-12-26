@@ -893,6 +893,8 @@ export interface User {
   sso?: boolean;
   /** The role stays as an admin set it (the directory's groups do not change it). */
   roleFixed?: boolean;
+  /** False: this computer prepares no channel (Strata Core › Stations): no project, template or media is changed from it. */
+  prepares?: boolean;
 }
 
 /** Layer types whose text is styled with a FontStyle. */

@@ -16901,6 +16901,19 @@ button.ux1-pill.lost:hover {
   color: var(--text-2);
   white-space: nowrap;
 }
+.opx-top > :is(.opx-station, .opl-mini):last-child {
+  margin-right: 8px;
+}
+/* On a station, the project's name leaves the middle to the output and who drives it. */
+@media (max-width: 2200px) {
+  .topbar:has(.opx-station) .gx-title {
+    position: static;
+    transform: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: 20px;
+  }
+}
 /* The bottom bar: Fade / Cut and Update, after Out. */
 .opx-tsep {
   width: 1px;

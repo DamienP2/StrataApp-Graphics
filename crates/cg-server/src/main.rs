@@ -18,6 +18,7 @@ mod engine;
 mod examples;
 mod freed;
 mod guard;
+mod hands;
 mod iconlib;
 mod import;
 mod inputs;
@@ -205,6 +206,7 @@ pub async fn serve(
     let sweeps = Arc::new(sweep::Sweeps::default());
     let ptz = Arc::new(ptz::Heads::default());
     let perf = Arc::new(perf::Perf::default());
+    let hands = Arc::new(hands::Hands::default());
     // Each iteration is one engine "cycle"; settings changes end the cycle
     // and the loop rebuilds everything with the new configuration.
     loop {
@@ -250,6 +252,7 @@ pub async fn serve(
             saving: Default::default(),
             auth: auth.clone(),
             sims: Default::default(),
+            hands: hands.clone(),
             mos: mos_store.clone(),
             data: data_hub.clone(),
             social: social_hub.clone(),
@@ -327,6 +330,11 @@ pub async fn serve(
             None => app.fallback(web::embedded),
         };
         let app = app
+            // A station that prepares no channel does not change the shared content.
+            .layer(axum::middleware::from_fn_with_state(
+                shared.clone(),
+                stations::guard,
+            ))
             // JSON and text gzipped for clients that take it (web.rs).
             .layer(axum::middleware::from_fn(web::compress))
             // Pages of other sites never act with a user's cookie.
