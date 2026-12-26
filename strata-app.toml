@@ -27,6 +27,7 @@ key = "/strata/mos/key"
 [outputs]
 name = "Sorties"
 channels = "/strata/outputs"
+live = "/strata/live"   # à l'antenne ou non, pour Multiview
 
 # Ses entrées : l'image de chaque caméra suivie, une source du Core (Réglages › Graphics › Flux).
 [inputs]

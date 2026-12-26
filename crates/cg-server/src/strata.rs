@@ -18,6 +18,7 @@ use axum::{
     routing::{get, post, put},
     Json, Router,
 };
+use cg_core::{ChannelState, Phase};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -37,6 +38,7 @@ pub fn routes() -> Router<Shared> {
         .route("/strata/ai", post(crate::people_ai::notify))
         .route("/strata/ai/test", post(crate::people_ai::test))
         .route("/strata/outputs", get(outputs))
+        .route("/strata/live", get(live))
         .route("/strata/inputs", get(inputs))
         .route("/strata/inputs/{id}", put(set_input))
         .route("/strata/mos/objects", get(mos_objects))
@@ -163,6 +165,37 @@ async fn changed(State(s): State<Shared>) -> StatusCode {
 /// there (read by the Core, from the machine).
 async fn outputs(State(s): State<Shared>) -> Json<Value> {
     Json(json!({ "channels": crate::dests::channels(&s.config.load()) }))
+}
+
+/// Whether a channel has a graphic on air (coming in or held; not one only
+/// going out).
+fn on_air(st: &ChannelState) -> bool {
+    st.layers
+        .values()
+        .any(|it| !matches!(it.phase, Phase::Out | Phase::OutHold))
+}
+
+/// What is on each picture of each channel (`[outputs] live`: Multiview
+/// reads its tally there, several times a second).
+async fn live(State(s): State<Shared>) -> Json<Value> {
+    let mut on = std::collections::HashSet::new();
+    for ch in s.channels.values() {
+        if on_air(&*ch.state.read().await) {
+            on.insert(ch.config.load().id.clone());
+        }
+    }
+    let cfg = s.config.load_full();
+    let channels: Vec<Value> = cfg
+        .channels
+        .iter()
+        .flat_map(|ch| {
+            let tally = if on.contains(&ch.id) { "pgm" } else { "" };
+            ch.pictures().into_iter().map(move |(picture, ..)| {
+                json!({ "id": crate::dests::channel_of(&ch.id, picture), "tally": tally })
+            })
+        })
+        .collect();
+    Json(json!({ "channels": channels }))
 }
 
 /// The tracked cameras, each with the source of the Core its picture comes
