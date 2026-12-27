@@ -4,7 +4,8 @@ import { connectionState, useSocialSources, type SocialInfo } from '../data/Soci
 import { locale, t, tc, tn } from '../i18n';
 import { Dropdown } from '../ui/Dropdown';
 import { Segmented } from '../ui/fields';
-import { useApp } from '../store';
+import { can, useApp } from '../store';
+import { Locked } from '../ui/Locked';
 import { PlatformBadge } from './PlatformBadge';
 import { act, airName, airText, save, useSocial, type Card, type Desk, type Leave, type NameMode, type Order, type Tag } from './socialStore';
 
@@ -99,6 +100,7 @@ const has = (c: Card, kind: Kind) => (kind === 'photo' ? !!c.message.photos?.len
 
 export function Moderation({ projectId, desk, onConnections }: { projectId: string; desk: Desk; onConnections: () => void }) {
   const connections = useSocial((s) => s.connections);
+  const moderates = useApp((s) => can.social(s.auth?.user));
   const [sel, setSel] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   // Filters: connections (none: all), kinds (none: all), hidden statuses.
@@ -153,7 +155,7 @@ export function Moderation({ projectId, desk, onConnections }: { projectId: stri
     const k = e.key.toLowerCase();
     if (e.key === 'ArrowDown') move(1);
     else if (e.key === 'ArrowUp') move(-1);
-    else if (!sel) return;
+    else if (!sel || !moderates) return;
     else if (k === 'a' && isIncoming(sel)) {
       void act(projectId, 'approve', { id: sel });
       after();
@@ -230,7 +232,9 @@ export function Moderation({ projectId, desk, onConnections }: { projectId: stri
       <Pool projectId={projectId} desk={desk} sel={sel} onSelect={setSel} />
       {selected && (
         <section className="mod-col">
-          <EditPanel key={`${selected.message.id}-${editing}`} projectId={projectId} card={selected} desk={desk} focus={editing > 0} onClose={() => setSel(null)} />
+          <Locked when={!moderates}>
+            <EditPanel key={`${selected.message.id}-${editing}`} projectId={projectId} card={selected} desk={desk} focus={editing > 0} onClose={() => setSel(null)} />
+          </Locked>
         </section>
       )}
     </div>
@@ -252,6 +256,7 @@ function Tags({ tags, words }: { tags: Tag[]; words?: string[] }) {
 function IncomingCard({ card: c, selected, onSelect, onEdit, projectId }: { card: Card; selected: boolean; onSelect: () => void; onEdit: () => void; projectId: string }) {
   const m = c.message;
   const n = m.photos?.length ?? 0;
+  const moderates = useApp((s) => can.social(s.auth?.user));
   return (
     <div className={`mod-msg ${selected ? 'sel' : ''} ${c.status}`} onClick={onSelect}>
       <PlatformBadge platform={m.platform} size={20} />
@@ -269,7 +274,7 @@ function IncomingCard({ card: c, selected, onSelect, onEdit, projectId }: { card
         </div>
         <Tags tags={c.tags} words={c.words} />
       </div>
-      <div className="mod-qa" onClick={(e) => e.stopPropagation()}>
+      {moderates && <div className="mod-qa" onClick={(e) => e.stopPropagation()}>
         <button className="yes" title={t('Approve (A)')} onClick={() => act(projectId, 'approve', { id: m.id })}>
           <Check size={13} />
         </button>
@@ -282,7 +287,7 @@ function IncomingCard({ card: c, selected, onSelect, onEdit, projectId }: { card
         <button className={c.starred ? 'star' : ''} title={t('Star (S)')} onClick={() => act(projectId, 'star', { id: m.id })}>
           <Star size={12} fill={c.starred ? 'currentColor' : 'none'} />
         </button>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -317,6 +322,8 @@ function Pool({ projectId, desk, sel, onSelect }: { projectId: string; desk: Des
   const [over, setOver] = useState<number | null>(null);
   const [gone, setGone] = useState(false);
   const d = desk.display;
+  const user = useApp((s) => s.auth?.user);
+  const moderates = can.social(user);
   const now = useNow();
   const drop = (at: number) => {
     if (!drag) return;
@@ -339,12 +346,15 @@ function Pool({ projectId, desk, sel, onSelect }: { projectId: string; desk: Des
         <b>{t('Pool on air')}</b>
         <span className="mod-count">{desk.approved.length + (desk.onAir ? 1 : 0)}</span>
         <span className="spacer" />
+        <Locked when={!moderates}>
         <NumChip label={t('Rotation')} value={d.rotationSecs} unit={t('s')} min={2} title={t('One message every N seconds')} onChange={(n) => act(projectId, 'rotation', { on: d.rotation, secs: n })} />
         <label className="switch" title={t('Rotation')}>
           <input type="checkbox" checked={d.rotation} onChange={(e) => act(projectId, 'rotation', { on: e.target.checked, secs: d.rotationSecs })} />
         </label>
+        </Locked>
       </header>
       <div className="mod-filters">
+        <Locked when={!can.socialRules(user)}>
         <Dropdown
           className="mod-set"
           title={t('Order')}
@@ -371,13 +381,14 @@ function Pool({ projectId, desk, sel, onSelect }: { projectId: string; desk: Des
         {kind === 'minutes' && <NumChip value={d.leave.minutes} unit={t('min')} min={1} onChange={(n) => display({ leave: leaveOf('minutes', n) })} />}
         <span className="spacer" />
         <NumChip label={t('At most')} value={d.max} unit={t('messages')} min={0} title={t('Most messages in the pool (0: no limit)')} onChange={(n) => display({ max: n })} />
+        </Locked>
       </div>
       <div className="mod-list mod-queue" onDragOver={(e) => e.preventDefault()} onDrop={() => drop(desk.approved.length)}>
         {desk.onAir && <QueueCard card={desk.onAir} badge="air" left={left} now={now} selected={sel === desk.onAir.message.id} onSelect={() => onSelect(desk.onAir!.message.id)} projectId={projectId} desk={desk} />}
         {desk.approved.map((c, i) => (
           <div
             key={c.message.id}
-            draggable
+            draggable={moderates}
             className={`mod-drag ${drag === c.message.id ? 'dragging' : ''} ${over === i && drag ? 'over' : ''}`}
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = 'move';
@@ -466,6 +477,7 @@ function QueueCard({ card: c, badge, left, now, selected, onSelect, projectId, d
   const name = airName(c, c.nameMode ?? desk.display.nameMode);
   const rule = c.leave ?? desk.display.leave;
   const own = !!c.leave;
+  const moderates = useApp((s) => can.social(s.auth?.user));
   const passes = rule.airs > 0 ? `${c.airs ?? 0} / ${rule.airs}` : String(c.airs ?? 0);
   return (
     <div className={`mod-qcard ${badge === 'air' ? 'air' : ''} ${badge === 'gone' ? 'gone' : ''} ${selected ? 'sel' : ''}`} onClick={onSelect}>
@@ -514,7 +526,7 @@ function QueueCard({ card: c, badge, left, now, selected, onSelect, projectId, d
       <div className="mod-qside" onClick={(e) => e.stopPropagation()}>
         {badge === 'air' && <span className="mod-badge air">{tc('queue', 'ON AIR')}</span>}
         {badge === 'next' && <span className="mod-badge next">{t('NEXT')}</span>}
-        <div className="mod-qa">
+        {moderates && <div className="mod-qa">
           {badge === 'gone' ? (
             <button className="take" title={t('Back in the pool')} onClick={() => act(projectId, 'restore', { id: m.id })}>
               <RotateCcw size={12} />
@@ -537,7 +549,7 @@ function QueueCard({ card: c, badge, left, now, selected, onSelect, projectId, d
               </button>
             </>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 //! Who comes in: the person Strata Core says (its `X-Strata-*` headers),
-//! the role their rights give, what the Core asks Graphics
+//! their rights, what the Core asks Graphics
 //! (`/strata/access`), and requests from other sites.
 
 use serde_json::json;
@@ -19,14 +19,14 @@ fn the_core_says_who_comes_in() {
         .expect(401, "anonymous write");
     assert!(anon.whoami().is_none());
 
-    // Through the Core: the person it says, with the role of their rights.
+    // Through the Core: the person it says, with their rights.
     for role in ROLES {
         let st = w.client(role).get_json("/api/auth/state");
         assert_eq!(st["needsSetup"], false, "{st}");
         assert_eq!(st["user"]["id"], w.id(role), "{st}");
         assert_eq!(st["user"]["username"], role, "{st}");
         assert_eq!(st["user"]["displayName"], display_name(role), "{st}");
-        assert_eq!(st["user"]["role"], role, "{st}");
+        assert_eq!(st["user"]["rights"], json!(Person::rights_of(role)), "{st}");
     }
 
     // Names come percent-encoded; language and theme are the Core's.
@@ -42,11 +42,12 @@ fn the_core_says_who_comes_in() {
     );
     assert!(st["cockpit"].is_null());
 
-    // An admin of the servers is an admin of Graphics, whatever the rights.
+    // An admin of the servers has every right, whatever the header says.
     let mut boss = Person::new("u-boss", "boss", "Boss", &[]);
     boss.core_admin = true;
     let boss = w.server.relay(boss);
-    assert_eq!(boss.get_json("/api/auth/state")["user"]["role"], "admin");
+    let rights = boss.get_json("/api/auth/state")["user"]["rights"].clone();
+    assert_eq!(rights.as_array().unwrap().len(), RIGHTS.len(), "{rights}");
     boss.get("/strata/settings").expect(200, "a Core admin");
     assert!(boss.get_json("/api/system")["config"].is_object());
 
@@ -152,7 +153,10 @@ fn rights_changed_in_the_core_apply_at_once() {
         .expect(403, "operators do not create projects");
     // Made a designer in the Core: the same browser gets the new rights.
     op.set_rights(Some(Person::rights_of("designer")));
-    assert_eq!(op.get_json("/api/auth/state")["user"]["role"], "designer");
+    assert_eq!(
+        op.get_json("/api/auth/state")["user"]["rights"],
+        json!(Person::rights_of("designer"))
+    );
     op.post("/api/projects", json!({ "name": "Mine" }))
         .expect(200, "a designer now");
     // A viewer: refused at once.

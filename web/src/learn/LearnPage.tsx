@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Check, Lightbulb, Play, Radio, PenTool, Server } from 'lucide-react';
-import { api, can, useApp } from '../store';
+import { api, can, has, useApp } from '../store';
 import { lang, t, useLang } from '../i18n';
 import { Segmented } from '../ui/fields';
 import type { Cat } from './types';
+import type { User } from '../engine/types';
 import { CAT_NAMES, CHAPTERS } from './chapters';
 import { LESSONS } from './lessons';
 import { TIPS } from './tips';
@@ -25,18 +26,16 @@ const keyName = (k: string) => (lang() === 'en' ? (EN_KEYS[k] ?? k) : k);
 
 const ICON: Record<Cat, React.ReactNode> = { admin: <Server size={15} />, designer: <PenTool size={15} />, operator: <Radio size={15} /> };
 
-/** The parts a role sees: Administration for admins, Designer for designers, Operator for all. */
-export function partsFor(role: string | undefined): Cat[] {
-  if (role === 'admin') return ['admin', 'designer', 'operator'];
-  if (role === 'designer') return ['designer', 'operator'];
-  return ['operator'];
+/** The parts one sees: Administration and Designer with their right, Operator for all. */
+export function partsFor(u: User | null | undefined): Cat[] {
+  return [...(can.admin(u) ? (['admin'] as const) : []), ...(has(u, 'design') ? (['designer'] as const) : []), 'operator'];
 }
 
-/** « Apprendre »: the lessons of one's role, the examples, the tips. */
+/** « Apprendre »: the lessons of one's rights, the examples, the tips. */
 export function LearnPage() {
   useLang((s) => s.lang);
   const user = useApp((s) => s.auth?.user);
-  const parts = partsFor(user?.role);
+  const parts = partsFor(user);
   const [tab, setTab] = useState<'lessons' | 'examples' | 'tips'>('lessons');
   const [part, setPart] = useState<Cat>(parts.includes('designer') ? 'designer' : parts[0]);
   const done = useDone();

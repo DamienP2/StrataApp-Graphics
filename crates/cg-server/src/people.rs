@@ -1646,7 +1646,7 @@ pub async fn try_cut(
     UrlPath(id): UrlPath<String>,
     Json(cut): Json<Cut>,
 ) -> StatusCode {
-    if !me.is_admin() {
+    if !me.has(crate::rights::CAMERAS) {
         return StatusCode::FORBIDDEN;
     }
     if s.people.try_cut(&id, cut) {
@@ -1665,7 +1665,7 @@ pub async fn plate(
     UrlPath(id): UrlPath<String>,
     Json(body): Json<PlateBody>,
 ) -> StatusCode {
-    if !me.is_admin() {
+    if !me.has(crate::rights::CAMERAS) {
         return StatusCode::FORBIDDEN;
     }
     let people = s.people.clone();
@@ -1697,7 +1697,7 @@ pub async fn plate_cover(
     CurrentUser(me): CurrentUser,
     UrlPath(id): UrlPath<String>,
 ) -> Response {
-    if !me.is_admin() {
+    if !me.has(crate::rights::CAMERAS) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let people = s.people.clone();

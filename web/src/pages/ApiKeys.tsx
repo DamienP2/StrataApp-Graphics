@@ -2,7 +2,7 @@ import { Copy, Eye, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { User } from '../engine/types';
 import { locale, t } from '../i18n';
-import { api, can, useApp } from '../store';
+import { api, can, levelOf, useApp } from '../store';
 import { confirmDialog, promptDialog } from '../ui/dialogs';
 import { Dropdown } from '../ui/Dropdown';
 
@@ -21,14 +21,14 @@ const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString(locale()) 
 export function ApiKeys({ keys, reload }: { keys: ApiKey[]; reload: () => void }) {
   const { auth, toast } = useApp();
   const me = auth?.user;
-  const admin = can.admin(me);
+  const manages = can.keys(me);
   const [users, setUsers] = useState<User[]>([]);
   const [name, setName] = useState('');
   const [owner, setOwner] = useState(me?.id ?? '');
   const [secret, setSecret] = useState<{ name: string; value: string; again?: boolean } | null>(null);
   useEffect(() => {
-    if (admin) api<User[]>('GET', '/api/users').then(setUsers).catch(() => {});
-  }, [admin]);
+    if (manages) api<User[]>('GET', '/api/users').then(setUsers).catch(() => {});
+  }, [manages]);
   const userName = (id: string) => (id === me?.id ? me.username : (users.find((u) => u.id === id)?.username ?? id));
 
   const create = async (e: React.FormEvent) => {
@@ -42,8 +42,7 @@ export function ApiKeys({ keys, reload }: { keys: ApiKey[]; reload: () => void }
       toast((err as Error).message, 'error');
     }
   };
-  const canCreate = admin;
-  // An admin sees a key again after typing their password.
+  // Who manages the keys sees a key again after typing their password.
   const reveal = async (k: ApiKey) => {
     const password = await promptDialog({ title: t('Show the key “{name}”', { name: k.name }), label: t('Your password'), password: true, confirm: t('Show') });
     if (!password) return;
@@ -79,13 +78,11 @@ export function ApiKeys({ keys, reload }: { keys: ApiKey[]; reload: () => void }
           </div>
         </div>
       )}
-      {canCreate && (
+      {manages && (
         <form className="key-form" onSubmit={create}>
           <KeyRound size={16} className="key-form-icon" />
           <input value={name} placeholder={t('Name')} onChange={(e) => setName(e.target.value)} />
-          {admin && (
-            <Dropdown className="key-owner" value={owner} title={t('The key acts as this user')} options={users.map((u) => ({ value: u.id, label: t('as {user} ({role})', { user: u.username, role: t(u.role) }) }))} onChange={setOwner} />
-          )}
+          <Dropdown className="key-owner" value={owner} title={t('The key acts as this user')} options={users.map((u) => ({ value: u.id, label: t('as {user} ({role})', { user: u.username, role: t(levelOf(u)) }) }))} onChange={setOwner} />
           <button className="btn primary" disabled={!name.trim()}>
             <Plus size={14} /> {t('Create key')}
           </button>
@@ -100,7 +97,7 @@ export function ApiKeys({ keys, reload }: { keys: ApiKey[]; reload: () => void }
                   <KeyRound size={15} />
                 </span>
                 <strong>{k.name}</strong>
-                {admin && (
+                {manages && (
                   <button className="icon-btn ghost" title={t('Show the key')} onClick={() => void reveal(k)}>
                     <Eye size={14} />
                   </button>

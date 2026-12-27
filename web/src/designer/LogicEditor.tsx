@@ -2138,7 +2138,7 @@ function LogicCanvas({ onClose }: { onClose: () => void }) {
           }}
         />
       )}
-      {modal?.kind === 'save' && <SaveFlowModal name={modal.name} canShare={can.design(user)} onClose={() => setModal(null)} onSave={(n, sc) => void saveFlow(n, sc)} />}
+      {modal?.kind === 'save' && <SaveFlowModal name={modal.name} canShare={can.shared(user)} onClose={() => setModal(null)} onSave={(n, sc) => void saveFlow(n, sc)} />}
       {modal?.kind === 'insert' && (
         <InsertModal
           name={modal.name}

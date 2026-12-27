@@ -61,12 +61,33 @@ Un projet s'ouvre dans son propre onglet du navigateur et a ses pages : **Design
 
 Les comptes et les groupes sont ceux de Strata Core ; les droits de Graphics se donnent aux groupes dans **Strata Core › Applications › Graphics › Droits**.
 
-| Droit | Rôle | Peut |
+Chaque droit se donne seul : aucun n'en contient un autre (qui modifie les modèles ne pilote pas l'antenne pour autant). Un administrateur du Core les a tous.
+
+| Groupe | Droit | Peut |
 | --- | --- | --- |
-| admin du Core ou `graphics.admin` | **Admin** | tout : chaînes, sorties, entrées, clés d'API |
-| `graphics.design` | **Designer** | créer et modifier les projets et les modèles, modérer, opérer |
-| `graphics.operate` | **Operator** | charger un projet sur une chaîne, jouer les habillages, modérer, modifier le conducteur et ses données |
-| `graphics.access` | **Viewer** | consulter les projets et les moniteurs programme |
+| Accès | `graphics.access` | ouvrir Graphics, consulter les projets et les moniteurs programme (les autres droits n'ont pas d'effet sans lui) |
+| Antenne | `graphics.operate` | lancer, continuer, retirer, annuler ; prendre la main et les zones ; simuler |
+| | `graphics.load` | charger un projet sur une chaîne, ou l'en retirer |
+| | `graphics.schedule` | programmer, suspendre et retirer un lancement |
+| | `graphics.asrun` | lire et exporter le journal d'antenne |
+| Conducteur | `graphics.rundown` | le conducteur, ses textes et ses playlists ; envoyer une valeur à une source |
+| | `graphics.upload` | ajouter des médias et les ranger |
+| | `graphics.render` | exporter un modèle en vidéo |
+| | `graphics.social` | modérer les messages des réseaux sociaux |
+| | `graphics.social.rules` | les comptes suivis par le projet, les règles, les hashtags et l'ordre de passage |
+| Habillage | `graphics.design` | les modèles et les réglages d'un projet (zones, formats, couleurs, logique, widgets, médias retirés) |
+| | `graphics.publish` | publier dans l'Opérateur, restaurer une version |
+| | `graphics.projects` | créer, dupliquer, importer et ranger des projets |
+| | `graphics.projects.delete` | supprimer des projets |
+| | `graphics.export` | exporter un projet |
+| | `graphics.shared` | les éléments communs à tous les projets : médias, polices, palettes, logiques, widgets, modèles |
+| | `graphics.data` | créer et modifier les sources de données |
+| | `graphics.social.accounts` | les connexions aux réseaux sociaux |
+| Réglages | `graphics.cameras` | les caméras suivies et leur incrustation |
+| | `graphics.keys` | les clés d'API |
+| | `graphics.admin` | chaînes, sorties, surfaces de contrôle et autres réglages |
+
+Les projets visibles et les postes de production limitent toujours où ces droits s'exercent. Le détail par route est dans l'API (`/api/openapi.json`) ; la liste, dans `crates/cg-server/src/rights.rs`, suit `strata-app.toml`.
 
 La langue et le thème viennent du compte du Core.
 
@@ -312,11 +333,11 @@ Quand aucun projet n'est chargé, la chaîne envoie une **mire** (ou du transpar
 - **Vitesse calée** (Designer, *Défilement*) : la vitesse d'un défilant est ramenée au nombre entier de pixels par image de la chaîne le plus proche (le champ montre la vitesse réelle) ; le texte est aussi net à chaque image. Activée pour les nouveaux défilements.
 - **Entrelacé** : *Anti-scintillement* (panneau du programme, activé par défaut) mélange chaque ligne avec ses voisines ; un détail d'une ligne ne clignote plus.
 - **Mesures** (panneau du programme, et `health.frames` de `GET /api/v1/{chaîne}/status`) : temps de rendu et leur histogramme, images glissées, images d'avance, décalage d'écriture.
-- **Mire de fluidité** (panneau du programme, administrateurs) : posée sur les images de la chaîne, à l'antenne ; une barre avance d'un pas constant et chaque image porte son numéro (chiffres et carrés). Sur un enregistrement de la sortie, le numéro monte de 1 à chaque image.
+- **Mire de fluidité** (panneau du programme, `graphics.admin`) : posée sur les images de la chaîne, à l'antenne ; une barre avance d'un pas constant et chaque image porte son numéro (chiffres et carrés). Sur un enregistrement de la sortie, le numéro monte de 1 à chaque image.
 
 ### 9.2 Entrées
 
-Les **entrées** alimentent le widget *Vidéo* : une source du Core (SDI, ST 2110, NDI, flux réseau, mire…), lue en MXL image par image (à l'instant de chaque image de la chaîne, quelques images derrière : le *lissage* de l'entrée) et mise à la taille de la chaîne. Les caméras suivies se règlent dans la page **Caméras** de Graphics (administrateurs) : l'image (une source du Core, choisie seulement dans le Core, *Flux › Gestion des flux*, `/strata/inputs` ; la page la montre, un lien vers sa ligne), le type de caméra et le pilotage de la tourelle (joystick, zoom, position de repos ; VISCA over IP, sinon les commandes web Sony avec les identifiants de la caméra, état de la connexion mesuré), le tracking (OpenTrackIO ou FreeD, retour en direct) et le **masque** : la découpe des personnes (aucune, auto, IA, plateau) est un réglage de la caméra, pour tous les projets qui la suivent. Dans le Designer, *Tous les modèles › Tracking* garde la caméra suivie et ce que font les calques derrière les personnes sans découpe.
+Les **entrées** alimentent le widget *Vidéo* : une source du Core (SDI, ST 2110, NDI, flux réseau, mire…), lue en MXL image par image (à l'instant de chaque image de la chaîne, quelques images derrière : le *lissage* de l'entrée) et mise à la taille de la chaîne. Les caméras suivies se règlent dans la page **Caméras** de Graphics (`graphics.cameras`) : l'image (une source du Core, choisie seulement dans le Core, *Flux › Gestion des flux*, `/strata/inputs` ; la page la montre, un lien vers sa ligne), le type de caméra et le pilotage de la tourelle (joystick, zoom, position de repos ; VISCA over IP, sinon les commandes web Sony avec les identifiants de la caméra, état de la connexion mesuré), le tracking (OpenTrackIO ou FreeD, retour en direct) et le **masque** : la découpe des personnes (aucune, auto, IA, plateau) est un réglage de la caméra, pour tous les projets qui la suivent. Dans le Designer, *Tous les modèles › Tracking* garde la caméra suivie et ce que font les calques derrière les personnes sans découpe.
 
 ---
 
@@ -328,7 +349,7 @@ Chaque action à l'antenne est journalisée : quoi, qui, quand, sur quelle chaî
 
 ### 10.2 Postes et clés d'API
 
-Les **postes de production** (ordinateurs d'opérateurs) et les **clés d'API** (`pcg_…`, avec leur propre rôle) se gèrent ici.
+Les **postes de production** (ordinateurs d'opérateurs) et les **clés d'API** (`pcg_…`, chacune avec son niveau : Operator pour l'automation) se gèrent ici.
 
 ---
 

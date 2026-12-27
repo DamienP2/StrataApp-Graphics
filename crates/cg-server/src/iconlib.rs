@@ -23,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json_;
 
 use crate::api::{bad, internal, require, visible_project, ApiResult};
-use crate::auth::{CurrentUser, Role};
+use crate::auth::CurrentUser;
+use crate::rights;
 use crate::state::Shared;
 
 /// Pictures per page.
@@ -524,7 +525,7 @@ async fn use_picture(
     Json(b): Json<UseBody>,
 ) -> ApiResult<Json<crate::media::MediaFile>> {
     visible_project(&s, &me, &id).await?;
-    require(me.role != Role::Viewer)?;
+    require(me.has(rights::UPLOAD))?;
     let q = SvgQuery {
         set: b.set.clone(),
         name: b.name.clone(),
@@ -764,7 +765,7 @@ async fn check_now(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
 ) -> ApiResult<Json<Libraries>> {
-    require(me.role == Role::Admin)?;
+    require(me.is_admin())?;
     let data = s.data_dir.clone();
     tokio::task::spawn_blocking(move || {
         check(&data);
@@ -780,7 +781,7 @@ async fn update_one(
     CurrentUser(me): CurrentUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Libraries>> {
-    require(me.role == Role::Admin)?;
+    require(me.is_admin())?;
     let data = s.data_dir.clone();
     tokio::task::spawn_blocking(move || install(&data, &id).map(|_| list(&data)))
         .await

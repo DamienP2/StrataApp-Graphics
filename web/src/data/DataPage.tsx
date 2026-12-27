@@ -52,7 +52,7 @@ function ProjectData({ projectId }: { projectId: string }) {
   const sources = all.filter((s) => s.project === projectId);
   const shared = all.filter((s) => !s.project && s.type !== 'tracking');
   const user = useApp((s) => s.auth?.user);
-  const edit = can.design(user);
+  const edit = can.data(user);
   const [sel, setSel] = useState<string | null>(null);
   const [draft, setDraft] = useState<DataSource | null>(null);
   const current = [...sources, ...shared].find((s) => s.id === sel) ?? null;
@@ -337,7 +337,7 @@ function SourceEditor({ source, info, isNew, editable, onSaved, onCancel, onDele
                   <div className="push-help">
                     <pre>{curl}</pre>
                     <div className="row">
-                      {me && me.role !== 'viewer' && !pushKey && (
+                      {can.keys(me) && !pushKey && (
                         <button className="btn small" onClick={newKey}>
                           <KeyRound size={13} /> {t('Create a key')}
                         </button>

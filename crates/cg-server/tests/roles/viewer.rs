@@ -47,7 +47,7 @@ fn a_viewer_watches_everything_and_changes_nothing() {
         .contains(".strata.json"));
     assert!(v.get_json("/api/system")["config"].is_null(), "no settings");
     let me = v.get_json("/api/auth/state");
-    assert_eq!(me["user"]["role"], "viewer");
+    assert_eq!(me["user"]["rights"], json!(Person::rights_of("viewer")));
 
     let before_project = w.admin.get_json(&format!("/api/projects/{pid}"));
     let before_state = on_air(&w.admin.get_json("/api/channels/main/state"));

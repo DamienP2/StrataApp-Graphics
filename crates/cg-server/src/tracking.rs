@@ -1320,7 +1320,7 @@ pub async fn discover(
     axum::extract::State(s): axum::extract::State<crate::state::Shared>,
     crate::auth::CurrentUser(me): crate::auth::CurrentUser,
 ) -> Result<axum::Json<Vec<Found>>, axum::http::StatusCode> {
-    if !me.is_admin() {
+    if !me.has(crate::rights::CAMERAS) {
         return Err(axum::http::StatusCode::FORBIDDEN);
     }
     let t = s.tracking.clone();

@@ -34,7 +34,7 @@ const config = () => ({
     },
   ],
 });
-const user = { id: 'u1', username: 'admin', displayName: 'Admin', role: 'admin', projects: null, channels: null, disabled: false, lang: 'fr', theme: 'dark' };
+const user = { id: 'u1', username: 'admin', displayName: 'Admin', rights: [...manifest.matchAll(/^id = "(graphics\.[a-z.]+)"/gm)].map((m) => m[1]), projects: null, channels: null, disabled: false, lang: 'fr', theme: 'dark' };
 const frames = { rendered: 1000, renderedLate: 0, renderP50Us: 4000, renderP99Us: 9000, sent: 1000, repeated: 0, skipped: 0, outLateP50Us: 100, outLateP99Us: 300, slipped: 0, queue: 2, renderHistogramMs: [2, 4, 8], renderHistogram: [10, 900, 90, 0], writeOffset: 0, writeOffsetMax: 0, testPattern: false };
 
 let failures = 0;

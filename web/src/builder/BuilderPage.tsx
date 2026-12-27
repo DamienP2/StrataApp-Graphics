@@ -4,7 +4,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, History, Puzzle, Share2, X } from 'lucide-react';
 import { t, tn, useLang } from '../i18n';
-import { useApp } from '../store';
+import { can, has, useApp } from '../store';
 import { closeBuilder, builderTemplate, defOf, openedFromTemplate, publishBuilt, unpublished } from '../designer/builder';
 import { useBuilderUi } from '../designer/builderUi';
 import { useDesigner } from '../designer/designerStore';
@@ -41,6 +41,9 @@ export function BuilderPage({ widgetId }: { widgetId: string }) {
   const working = useMemo(() => (base ? defOf(base) : null), [base]);
   const pending = useMemo(() => !!stored && !!working && unpublished(stored, draftOf(working)), [stored, working]);
   const isProject = !!own && project?.id !== HOST_PROJECT;
+  // Un widget commun se modifie avec le droit des éléments communs.
+  const user = useApp((s) => s.auth?.user);
+  const mayEdit = isProject ? has(user, 'design') : can.sharedAll(user);
   const Icon = BUILT_ICONS[working?.icon ?? stored?.icon ?? ''] ?? Puzzle;
   const rev = stored?.rev ?? 0;
 
@@ -75,14 +78,14 @@ export function BuilderPage({ widgetId }: { widgetId: string }) {
           className="wb-name"
           aria-label={t('Name of the widget')}
           value={base?.name ?? stored?.name ?? ''}
-          disabled={!ready}
+          disabled={!ready || !mayEdit}
           onChange={(e) => useDesigner.getState().update((d) => void (d.name = e.target.value), 'builder-name')}
         />
         <span className={`wb-kept-chip ${isProject ? '' : 'shared'}`} title={isProject ? t('Only in this project') : t('Every project can use it')}>
           {isProject ? project?.name : t('Kept in: shared')}
           {rev ? ` · v${rev}` : ''}
         </span>
-        {isProject && (
+        {isProject && can.sharedAll(user) && (
           <button className="icon-btn ghost" title={t('Share with every project')} onClick={() => void shareWidget(widgetId)}>
             <Share2 size={14} />
           </button>
@@ -99,7 +102,7 @@ export function BuilderPage({ widgetId }: { widgetId: string }) {
         <button className="btn small" disabled={!ready} onClick={() => setVersions(true)}>
           <History size={13} /> {t('Versions')}
         </button>
-        <button className="btn small primary" disabled={!ready || !pending || publishing} onClick={() => void publish()} title={t('The templates using the widget get this version')}>
+        <button className="btn small primary" disabled={!ready || !mayEdit || !pending || publishing} onClick={() => void publish()} title={t('The templates using the widget get this version')}>
           {t('Publish version {n}', { n: rev + 1 })}
         </button>
       </div>

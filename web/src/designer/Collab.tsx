@@ -2,7 +2,8 @@ import { Check, Lock, RotateCcw, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { draftOf, publishState } from '../engine/drafts';
 import { designView, type ChannelState, type Project } from '../engine/types';
-import { api, clientId, lockEvents, useApp, type EditLock } from '../store';
+import { api, clientId, has, lockEvents, useApp, type EditLock } from '../store';
+import { HOST_PROJECT } from '../widgetLibrary';
 import { useDesigner } from './designerStore';
 import { confirmDialog } from '../ui/dialogs';
 import { t } from '../i18n';
@@ -72,8 +73,12 @@ export function useEditLock(project: Project | null, templateId: string | undefi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pid, templateId]);
 
+  // Un widget commun demande le droit des éléments communs, le reste celui des modèles.
+  const widget = useDesigner((s) => s.builder?.defId);
+  const shared = !!widget && (pid === HOST_PROJECT || !project?.widgets?.some((d) => d.id === widget));
+  const mayEdit = useApp((s) => has(s.auth?.user, shared ? 'shared' : 'design'));
   // Read only while someone else edits; follow their saves.
-  const readOnly = state.status === 'held';
+  const readOnly = state.status === 'held' || !mayEdit;
   useEffect(() => {
     useDesigner.setState({ readOnly });
   }, [readOnly]);
@@ -226,6 +231,7 @@ export function TemplatePublish({ project, id }: { project: Project; id: string 
 export function TopPublish({ project, saving, readOnly }: { project: Project; saving: boolean; readOnly: boolean }) {
   const saveTemplate = useApp((s) => s.saveTemplate);
   const toast = useApp((s) => s.toast);
+  const publishes = useApp((s) => has(s.auth?.user, 'publish'));
   const [busy, setBusy] = useState(false);
   const u = unpublished(project);
   const url = `/api/projects/${encodeURIComponent(project.id)}/publish`;
@@ -272,7 +278,7 @@ export function TopPublish({ project, saving, readOnly }: { project: Project; sa
         </button>
       )}
       {/* Changes waiting: Publish pulses lightly. */}
-      <button className={`btn small primary ux2-publish ${u.count && !readOnly && !busy ? 'pending' : ''}`} disabled={busy || readOnly || !u.count} title={u.count ? t('Not yet in the Operator: {list}', { list: [...u.templates.map((x) => `${x.name} (${x.state})`), ...u.settings].join(', ') }) : t('Publish to the Operator')} onClick={publish}>
+      <button className={`btn small primary ux2-publish ${u.count && publishes && !readOnly && !busy ? 'pending' : ''}`} disabled={busy || readOnly || !publishes || !u.count} title={u.count ? t('Not yet in the Operator: {list}', { list: [...u.templates.map((x) => `${x.name} (${x.state})`), ...u.settings].join(', ') }) : t('Publish to the Operator')} onClick={publish}>
         <Upload size={13} /> {busy ? t('Publishing…') : t('Publish')}
       </button>
     </>
@@ -284,6 +290,7 @@ export function PublishButton({ project, readOnly }: { project: Project; readOnl
   const base = useDesigner((s) => s.base);
   const saveTemplate = useApp((s) => s.saveTemplate);
   const toast = useApp((s) => s.toast);
+  const publishes = useApp((s) => has(s.auth?.user, 'publish'));
   const [busy, setBusy] = useState(false);
   if (!base) return null;
   const { published, draft } = publishState(project, base.id);
@@ -321,7 +328,7 @@ export function PublishButton({ project, readOnly }: { project: Project; readOnl
           <RotateCcw size={13} />
         </button>
       )}
-      <button className="btn small primary" disabled={busy || readOnly} title={published ? t('The Operator uses v{rev} until you publish', { rev: published.revision || 1 }) : t('New template: the Operator does not see it until you publish')} onClick={publish}>
+      <button className="btn small primary" disabled={busy || readOnly || !publishes} title={published ? t('The Operator uses v{rev} until you publish', { rev: published.revision || 1 }) : t('New template: the Operator does not see it until you publish')} onClick={publish}>
         <Upload size={13} /> {published ? t('Publish to Operator') : t('Publish (new)')}
       </button>
     </div>

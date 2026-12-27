@@ -161,7 +161,7 @@ mod tests {
 
     fn user(id: &str) -> User {
         serde_json::from_value(serde_json::json!({
-            "id": id, "username": id, "displayName": id.to_uppercase(), "role": "designer", "passwordHash": ""
+            "id": id, "username": id, "displayName": id.to_uppercase(), "rights": ["graphics.design"]
         }))
         .unwrap()
     }

@@ -660,14 +660,56 @@ export async function importAfterEffects(projectId: string, file: File, layersOn
   return res.json();
 }
 
-/** Rights, mirroring crates/cg-server/src/auth.rs. */
-export const can: Record<'design' | 'prepare' | 'operate' | 'admin', (u: User | null | undefined) => boolean> = {
-  design: (u: User | null | undefined) => (u?.role === 'admin' || u?.role === 'designer') && u.prepares !== false,
-  /** An operator's edits (rundown, media, social), from a computer that prepares a channel. */
-  prepare: (u: User | null | undefined) => can.operate(u) && u?.prepares !== false,
-  operate: (u: User | null | undefined) => u?.role === 'admin' || u?.role === 'designer' || u?.role === 'operator',
-  admin: (u: User | null | undefined) => u?.role === 'admin',
+type Who = User | null | undefined;
+
+/** Le droit `right` de cette personne (`strata-app.toml` ; un administrateur de Strata les a tous). */
+export const has = (u: Who, right: string) => !!u?.rights?.includes(`graphics.${right}`);
+
+/** Un droit qui change le contenu : depuis un poste qui prépare un canal. */
+const prepares = (right: string) => (u: Who) => has(u, right) && u?.prepares !== false;
+const right = (id: string) => (u: Who) => has(u, id);
+
+/** Chaque geste a son droit (crates/cg-server/src/rights.rs), qui n'en donne aucun autre. */
+export const can = {
+  // Antenne
+  operate: right('operate'),
+  load: right('load'),
+  schedule: right('schedule'),
+  asrun: right('asrun'),
+  // Conducteur
+  rundown: prepares('rundown'),
+  upload: prepares('upload'),
+  social: prepares('social'),
+  socialRules: prepares('social.rules'),
+  // Habillage
+  design: prepares('design'),
+  publish: prepares('publish'),
+  projects: prepares('projects'),
+  projectsDelete: prepares('projects.delete'),
+  export: right('export'),
+  shared: prepares('shared'),
+  /** Palettes, médias, widgets et modèles communs : qui voit tous les projets. */
+  sharedAll: (u: Who): boolean => can.shared(u) && (can.admin(u) || !u?.projects),
+  data: prepares('data'),
+  socialAccounts: prepares('social.accounts'),
+  // Réglages
+  cameras: right('cameras'),
+  keys: right('keys'),
+  admin: right('admin'),
+} satisfies Record<string, (u: Who) => boolean>;
+
+/** Les pages où la personne a au moins un geste à faire. */
+export const opens = {
+  operator: (u: Who) => can.operate(u) || can.load(u) || can.schedule(u) || can.rundown(u),
+  social: (u: Who) => can.social(u) || can.socialRules(u),
+  media: (u: Who): boolean => opens.operator(u) || can.upload(u) || can.design(u) || can.shared(u),
+  widgets: (u: Who) => can.design(u) || can.shared(u),
+  /** Les sources de données, et les connexions aux réseaux sociaux. */
+  data: (u: Who) => can.data(u) || can.socialAccounts(u),
 };
+
+/** Le mot sous son nom, d'après ce qu'elle peut faire de plus large (n'ouvre rien). */
+export const levelOf = (u: Who) => (can.admin(u) ? 'admin' : has(u, 'design') ? 'designer' : has(u, 'operate') || has(u, 'rundown') ? 'operator' : 'viewer');
 
 /** A short hash of a text (FNV-1a), for versions in addresses. */
 const hashText = (s: string) => {

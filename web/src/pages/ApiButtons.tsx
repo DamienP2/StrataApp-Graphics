@@ -219,7 +219,7 @@ export function ApiButtons({ keys, onCreateKey, head }: { keys: ApiKey[]; onCrea
           <span className="btn1-label">{t('API key')}</span>
           <Dropdown value={key?.id ?? ''} title={t('API key')} placeholder={t('No API key')} options={keys.map((k) => ({ value: k.id, label: k.name, detail: `${k.prefix}…` }))} onChange={setKeyId} />
         </label>
-        {admin && key && !secrets[key.id] && (
+        {can.keys(auth?.user) && key && !secrets[key.id] && (
           <button className="btn small" onClick={() => void reveal()} title={t('Show the key')}>
             <Eye size={13} /> {t('Show the key')}
           </button>

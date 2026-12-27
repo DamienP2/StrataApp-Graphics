@@ -20,7 +20,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use crate::antenna::{Actor, ActorKind};
-use crate::api::{internal, ApiResult};
+use crate::api::{internal, require, ApiResult};
 use crate::auth::{CurrentUser, User};
 use crate::state::{AppState, Event, Shared};
 
@@ -346,6 +346,7 @@ const LIMIT: usize = 5_000;
 const MAX: usize = 200_000;
 
 async fn query(s: &Shared, me: User, f: Filter, limit: usize) -> ApiResult<Vec<Entry>> {
+    require(me.has(crate::rights::ASRUN))?;
     let data_dir = s.data_dir.clone();
     tokio::task::spawn_blocking(move || {
         flush();

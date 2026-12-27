@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::api::{bad, internal, not_found, require, visible_project, ApiResult};
 use crate::auth::CurrentUser;
+use crate::rights;
 use crate::state::Shared;
 
 /// The project the Builder of a shared widget opens in from the main page:
@@ -144,7 +145,7 @@ async fn project_widgets(s: &Shared, me: &crate::auth::User) -> Vec<ProjectWidge
                 name: p.name.clone(),
                 widgets: p.widgets.clone(),
                 uses,
-                can_edit: me.can_design(&p.id),
+                can_edit: me.may(rights::DESIGN, &p.id),
             }
         })
         .collect()
@@ -249,15 +250,15 @@ async fn kept_revs(dir: &std::path::Path) -> Vec<u64> {
     out
 }
 
-/// The user may see the widget `wid`'s versions: a shared one (designers), or one of a project they design.
+/// The user may see the widget `wid`'s versions: a shared one they may change, or one of a project they design.
 async fn may_see(s: &Shared, me: &crate::auth::User, wid: &str) -> ApiResult<()> {
     if load(s).await.iter().any(|d| d.id == wid) {
-        return require(me.can_create_projects());
+        return require(me.has(rights::SHARED));
     }
     let lib = s.library.read().await;
     let owner = lib.list().find(|p| p.widgets.iter().any(|w| w.id == wid));
     match owner {
-        Some(p) => require(me.can_design(&p.id)),
+        Some(p) => require(me.may(rights::DESIGN, &p.id)),
         None => Err(not_found("widget")),
     }
 }
@@ -363,7 +364,7 @@ pub async fn share(
     CurrentUser(me): CurrentUser,
     Path((id, wid)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    require(me.can_edit_shared() && me.can_design(&id))?;
+    require(me.can_edit_shared() && me.may(rights::DESIGN, &id))?;
     let _edit = s.edits.lock().await;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     let at = p

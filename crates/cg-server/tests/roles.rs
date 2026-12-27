@@ -8,7 +8,9 @@
 //! - `admin`, `designer`, `operator`, `viewer`: what each role does in a
 //!   day of work, and that the result shows (a GET after the change).
 //! - `stations`: preparing and driving a channel, one station at a time.
-//! - `identity`: who the Core says comes in, the role their rights give,
+//! - `rights`: each right alone opens its gestures; every other right
+//!   without it does not.
+//! - `identity`: who the Core says comes in, their rights,
 //!   `/strata/access`, cross-site requests.
 //!
 //! A check that fails because the server does something it should not is
@@ -26,6 +28,8 @@ mod identity;
 mod matrix;
 #[path = "roles/operator.rs"]
 mod operator;
+#[path = "roles/rights.rs"]
+mod rights;
 #[path = "roles/stations.rs"]
 mod stations;
 #[path = "roles/viewer.rs"]

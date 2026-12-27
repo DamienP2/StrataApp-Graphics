@@ -8,7 +8,7 @@ import { Output } from './output/Output';
 import { t, useLang } from './i18n';
 import { Projects } from './pages/Projects';
 import { navigate, parseRoute, projectPath, type ProjectPage, type Route } from './router';
-import { can, cockpitUrl, coreSettingsUrl, hasChannel, useApp } from './store';
+import { can, cockpitUrl, coreSettingsUrl, hasChannel, opens, useApp } from './store';
 import { StatusPill } from './ui/StatusPill';
 import { UserMenu } from './ui/UserMenu';
 import { ShortcutsOverlay } from './operator/ShortcutsOverlay';
@@ -105,7 +105,8 @@ function Studio({ route }: { route: Exclude<Route, { page: 'output' | 'mosPlugin
   // Pre-0.10 links (/designer/…, /operator/…) and pages a role cannot see.
   useEffect(() => {
     if (!user) return;
-    if ((route.page === 'outputs' || route.page === 'inputs' || route.page === 'cameras') && !can.admin(user)) return navigate('/projects', true);
+    if ((route.page === 'outputs' || route.page === 'inputs') && !can.admin(user)) return navigate('/projects', true);
+    if (route.page === 'cameras' && !can.cameras(user)) return navigate('/projects', true);
     // The Cameras page's older address.
     if (route.page === 'cameras' && location.pathname.startsWith('/tracking')) return navigate(location.pathname.replace(/^\/tracking/, '/cameras'), true);
     // The sources are chosen in the Core (Graphics › Access).
@@ -207,10 +208,10 @@ function MainRail({ current }: { current: Route['page'] }) {
   return (
     <aside className="gx-rail" aria-label="Pages">
       {tab('projects', '/projects', FolderOpen, t('Projects'))}
-      {can.design(user) && tab('widgets', '/widgets', Blocks, t('Widget Builder'))}
+      {opens.widgets(user) && tab('widgets', '/widgets', Blocks, t('Widget Builder'))}
       {tab('media', '/media', LibraryIcon, t('Library'))}
-      {can.design(user) && tab('data', '/data', Database, t('Data'))}
-      {can.admin(user) && (
+      {opens.data(user) && tab('data', '/data', Database, t('Data'))}
+      {can.cameras(user) && (
         <>
           <span className="gx-rail-sep" />
           {tab('cameras', '/cameras', Camera, t('Cameras'))}
@@ -248,7 +249,7 @@ function Home({ route }: { route: Extract<Route, { page: 'projects' | 'media' | 
     document.title = route.page === 'widgets' ? 'Widget Builder · Strata Graphics' : 'Strata Graphics';
   }, [route.page]);
   useEffect(() => {
-    if (route.page === 'widgets' && !can.design(user)) navigate('/projects', true);
+    if (route.page === 'widgets' && !opens.widgets(user)) navigate('/projects', true);
   }, [route.page, user]);
   return (
     <>
@@ -307,8 +308,13 @@ function ProjectShell({ route }: { route: Extract<Route, { page: 'project' }> })
     document.title = summary ? `${summary.name} · Strata Graphics` : 'Strata Graphics';
   }, [summary?.name]);
 
-  // Pages a role cannot see.
-  const allowed = (s: ProjectPage) => (s === 'social' ? can.prepare(user) : s === 'operator' || s === 'media' ? can.operate(user) : can.design(user));
+  // The pages this person has something to do in.
+  const allowed = (s: ProjectPage) => {
+    if (s === 'operator' || s === 'social' || s === 'media') return opens[s](user);
+    if (s === 'data') return can.data(user);
+    if (s === 'builder' && projectId === HOST_PROJECT) return can.sharedAll(user);
+    return can.design(user);
+  };
   // The project shared widgets are built in (from the main Library): no tabs of its own.
   const host = projectId === HOST_PROJECT;
   useEffect(() => {

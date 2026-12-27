@@ -18,7 +18,8 @@ type Pick = { id: string } | { platform: Platform };
 export function Connections({ projectId, desk }: { projectId: string; desk: Desk }) {
   const list = useSocialSources();
   const user = useApp((s) => s.auth?.user);
-  const edit = can.design(user);
+  const edit = can.socialAccounts(user);
+  const follows = can.socialRules(user);
   const [pick, setPick] = useState<Pick | null>(null);
   const picked = pick && 'id' in pick ? pick.id : null;
   // The one picked is gone (deleted): nothing shown.
@@ -47,7 +48,7 @@ export function Connections({ projectId, desk }: { projectId: string; desk: Desk
                     <PlatformBadge platform={s.platform} />
                     <strong>{s.name}</strong>
                     <label className="switch" title={on ? t('Followed by this project') : t('Follow in this project')} onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={on} onChange={(e) => follow(s.id, e.target.checked)} />
+                      <input type="checkbox" checked={on} disabled={!follows} onChange={(e) => follow(s.id, e.target.checked)} />
                     </label>
                   </div>
                   <div className="soc-card-state" title={st.raw ?? st.text}>
@@ -70,7 +71,7 @@ export function Connections({ projectId, desk }: { projectId: string; desk: Desk
             editable={edit}
             onSaved={(id) => {
               // Made here: followed here.
-              if (!('id' in pick) && !desk.sources.includes(id)) follow(id, true);
+              if (follows && !('id' in pick) && !desk.sources.includes(id)) follow(id, true);
               setPick({ id });
             }}
             onClose={() => setPick(null)}

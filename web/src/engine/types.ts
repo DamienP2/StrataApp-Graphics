@@ -875,13 +875,12 @@ export interface ChannelInfo {
   graphicsOnly?: string[];
 }
 
-export type Role = 'admin' | 'designer' | 'operator' | 'viewer';
-
 export interface User {
   id: string;
   username: string;
   displayName: string;
-  role: Role;
+  /** Its rights in Strata Core (`graphics.*`), one by one: none holds another. */
+  rights: string[];
   projects: string[] | null;
   channels: string[] | null;
   disabled: boolean;
@@ -891,8 +890,6 @@ export interface User {
   theme?: string;
   /** Signs in through the company's directory (SSO). */
   sso?: boolean;
-  /** The role stays as an admin set it (the directory's groups do not change it). */
-  roleFixed?: boolean;
   /** False: this computer prepares no channel (Strata Core › Stations): no project, template or media is changed from it. */
   prepares?: boolean;
 }

@@ -3,7 +3,7 @@
  "info": {
   "title": "Strata Graphics API",
   "version": "0.0.0",
-  "description": "Everything the web app does goes through this API: automation systems (Companion / Stream Deck, newsroom MOS gateways, sports data feeds) have the same power as the UI.\n\n**Authentication**: `Authorization: Bearer <API key>` (an admin creates one in *Automation › API keys*), or the identity Strata Core gives the web app.\n\n**Real time**: `GET /ws` (WebSocket) pushes `hello`, `project`, `projectDeleted`, `channels` and `channel` events, and accepts `{\"type\":\"command\",\"channelId\":\"main\",\"command\":{…}}`. `/ws?channel=<id>` follows one channel (HTML5 output pages; public when *public outputs* is on).\n\nUnits: frames are project frames; times are Unix milliseconds.\n\nPages embedded in other applications (newsroom MOS plugin `/mos/plugin`) may pass an API key as `?key=pcg_…`."
+  "description": "Everything the web app does goes through this API: automation systems (Companion / Stream Deck, newsroom MOS gateways, sports data feeds) have the same power as the UI.\n\n**Authentication**: `Authorization: Bearer <API key>` (made in *Automation › API keys*), or the identity Strata Core gives the web app.\n\n**Real time**: `GET /ws` (WebSocket) pushes `hello`, `project`, `projectDeleted`, `channels` and `channel` events, and accepts `{\"type\":\"command\",\"channelId\":\"main\",\"command\":{…}}`. `/ws?channel=<id>` follows one channel (HTML5 output pages; public when *public outputs* is on).\n\nUnits: frames are project frames; times are Unix milliseconds.\n\nPages embedded in other applications (newsroom MOS plugin `/mos/plugin`) may pass an API key as `?key=pcg_…`."
  },
  "servers": [
   {
@@ -60,7 +60,7 @@
   },
   {
    "name": "Control surfaces (v1)",
-   "description": "Short paths for Bitfocus Buttons / Companion, Stream Deck and scripts: a channel by id or name, a graphic of the rundown by id, name or 1-based position, a zone or a template by id or name. The same actions over OSC (UDP, `/strata/{channel}/…`) and a TCP text protocol (`{channel} take 2`), when enabled in the settings. Rights: admin, designer, operator of the channel."
+   "description": "Short paths for Bitfocus Buttons / Companion, Stream Deck and scripts: a channel by id or name, a graphic of the rundown by id, name or 1-based position, a zone or a template by id or name. The same actions over OSC (UDP, `/strata/{channel}/…`) and a TCP text protocol (`{channel} take 2`), when enabled in the settings. Rights: `graphics.operate`, on the channel."
   }
  ],
  "paths": {
@@ -113,7 +113,7 @@
      "Users & API keys"
     ],
     "summary": "List API keys",
-    "description": "Admins see every key, others their own.",
+    "description": "With `graphics.keys`, every key; else one's own.",
     "responses": {
      "200": {
       "description": "OK",
@@ -135,7 +135,7 @@
      "Users & API keys"
     ],
     "summary": "Create an API key",
-    "description": "The `secret` is returned **once**: use it as `Authorization: Bearer pcg_…`. The key acts with the rights of its user (create a dedicated operator account for automation).\n\n**Rights:** admin (for any user). A key goes on air without a production station.",
+    "description": "The `secret` is returned **once**: use it as `Authorization: Bearer pcg_…`. Its `role` says what it may do: `operator` (the default: on air, the rundown, media, clips, moderation), `viewer` (reads), `designer` or `admin`.\n\n**Rights:** `graphics.keys`; a `designer` or `admin` key, all the rights it gives. A key goes on air without a production station.",
     "requestBody": {
      "required": true,
      "content": {
@@ -152,6 +152,9 @@
          },
          "userId": {
           "type": "string"
+         },
+         "role": {
+          "$ref": "#/components/schemas/Role"
          }
         }
        }
@@ -196,7 +199,7 @@
      "Users & API keys"
     ],
     "summary": "Revoke an API key",
-    "description": "**Rights:** admin or the key's user.",
+    "description": "**Rights:** `graphics.keys`, or the key's user.",
     "responses": {
      "204": {
       "description": "Done"
@@ -232,7 +235,7 @@
      "Projects"
     ],
     "summary": "Create a project",
-    "description": "With `from`, duplicates an existing project.\n\n**Rights:** admin, designer.",
+    "description": "With `from`, duplicates an existing project.\n\n**Rights:** `graphics.projects`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -286,7 +289,7 @@
      "Projects"
     ],
     "summary": "Import a project",
-    "description": "**Rights:** admin, designer.",
+    "description": "**Rights:** `graphics.projects`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -398,7 +401,7 @@
      "Projects"
     ],
     "summary": "Create a project from an example",
-    "description": "Adds a copy of the example to the projects, and creates the shared data sources its fields read (with a sample value) when they do not exist yet.\n\n**Rights:** admin, designer.",
+    "description": "Adds a copy of the example to the projects, and creates the shared data sources its fields read (with a sample value) when they do not exist yet.\n\n**Rights:** `graphics.projects`.",
     "responses": {
      "200": {
       "description": "OK",
@@ -476,7 +479,7 @@
      "Projects"
     ],
     "summary": "Edit name, description and format",
-    "description": "**Rights:** admin, designer.",
+    "description": "**Rights:** `graphics.design`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -519,7 +522,7 @@
      "Projects"
     ],
     "summary": "Delete a project",
-    "description": "Unloads it from the channels showing it.\n\n**Rights:** admin, designer.",
+    "description": "Unloads it from the channels showing it.\n\n**Rights:** `graphics.projects.delete`.",
     "responses": {
      "204": {
       "description": "Done"
@@ -575,7 +578,7 @@
      "Projects"
     ],
     "summary": "Replace the rundown",
-    "description": "Either the whole rundown (an array), or `{ \"base\": [...], \"rundown\": [...] }`: the rundown the client started from and the one it wants. Only that change (items removed, edited, added, moved) is applied over the rundown as it is now, so operators editing at the same time keep each other's changes.\n\n**Rights:** admin, designer, operator.",
+    "description": "Either the whole rundown (an array), or `{ \"base\": [...], \"rundown\": [...] }`: the rundown the client started from and the one it wants. Only that change (items removed, edited, added, moved) is applied over the rundown as it is now, so operators editing at the same time keep each other's changes.\n\n**Rights:** `graphics.rundown`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -638,7 +641,7 @@
      "Projects"
     ],
     "summary": "Replace the zones",
-    "description": "Zones still used by templates or rundown items cannot be removed. Graphics on air follow their zone when its stacking order changes.\n\n**Rights:** admin, designer.",
+    "description": "Zones still used by templates or rundown items cannot be removed. Graphics on air follow their zone when its stacking order changes.\n\n**Rights:** `graphics.design`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -685,7 +688,7 @@
      "Projects"
     ],
     "summary": "Save a widget built with the Builder",
-    "description": "Its elements, variables, options and controls. Templates using it get its new elements in their drafts (on air at Publish).\n\n**Rights:** admin, designer.",
+    "description": "Its elements, variables, options and controls. Templates using it get its new elements in their drafts (on air at Publish).\n\n**Rights:** `graphics.design`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -707,7 +710,7 @@
      "Projects"
     ],
     "summary": "Remove a widget built with the Builder",
-    "description": "Only when no template uses it.\n\n**Rights:** admin, designer.",
+    "description": "Only when no template uses it.\n\n**Rights:** `graphics.design`.",
     "responses": {
      "204": {
       "description": "Done"
@@ -741,7 +744,7 @@
      "Projects"
     ],
     "summary": "Save a template draft",
-    "description": "Saves the designer's working copy (draft). The Operator, outputs and playout keep using the published version until it is published (`POST …/publish`), or pass `?publish=true` to publish at once.\n\nA designer tab sends its `X-Strata-Client` id: the save is refused (409) when another tab holds the template's edit lock. Requests without that header (automation, API keys) are not locked out.\n\n**Rights:** admin, designer.",
+    "description": "Saves the designer's working copy (draft). The Operator, outputs and playout keep using the published version until it is published (`POST …/publish`), or pass `?publish=true` to publish at once.\n\nA designer tab sends its `X-Strata-Client` id: the save is refused (409) when another tab holds the template's edit lock. Requests without that header (automation, API keys) are not locked out.\n\n**Rights:** `graphics.design`; with `publish=true`, `graphics.publish` too.",
     "requestBody": {
      "required": true,
      "content": {
@@ -786,7 +789,7 @@
      "Projects"
     ],
     "summary": "Delete a template",
-    "description": "Also removes its draft and rundown items. The last template of a project cannot be deleted (409).\n\n**Rights:** admin, designer.",
+    "description": "Also removes its draft and rundown items. The last template of a project cannot be deleted (409).\n\n**Rights:** `graphics.design`.",
     "responses": {
      "204": {
       "description": "Done"
@@ -932,7 +935,7 @@
      "Channels & playout"
     ],
     "summary": "Load a project on the channel",
-    "description": "Clears what is on air. `null` unloads.\n\n**Rights:** admin, designer, operator.",
+    "description": "Clears what is on air. `null` unloads.\n\n**Rights:** `graphics.load`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -975,7 +978,7 @@
      "Channels & playout"
     ],
     "summary": "Take the control of a channel",
-    "description": "**Rights:** admin, designer, operator, from a station that drives the channel (never an API key). One station at a time: the first command takes a free channel, those of another station are then refused (409). Nothing changes on air (`hand` event on `/ws`).",
+    "description": "**Rights:** `graphics.operate`, from a station that drives the channel (never an API key). One station at a time: the first command takes a free channel, those of another station are then refused (409). Nothing changes on air (`hand` event on `/ws`).",
     "responses": {
      "204": {
       "description": "Taken"
@@ -1000,7 +1003,7 @@
      "Channels & playout"
     ],
     "summary": "Playout command",
-    "description": "**Rights:** admin, designer, operator.",
+    "description": "**Rights:** `graphics.operate`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -1329,7 +1332,7 @@
      "Channels & playout"
     ],
     "summary": "Play a rundown item",
-    "description": "The simplest call for buttons (Stream Deck / Companion) and newsroom systems: the item's template, zone and data come from the project loaded on the channel. An optional body overrides data for `take` and `update`.\n\n**Rights:** admin, designer, operator.",
+    "description": "The simplest call for buttons (Stream Deck / Companion) and newsroom systems: the item's template, zone and data come from the project loaded on the channel. An optional body overrides data for `take` and `update`.\n\n**Rights:** `graphics.operate`.",
     "requestBody": {
      "required": false,
      "content": {
@@ -1592,7 +1595,7 @@
      "Assets"
     ],
     "summary": "Upload a media file",
-    "description": "Raw body. Letters, digits, `.`, `-`, `_`.\n\n**Rights:** everyone but viewers.",
+    "description": "Raw body. Letters, digits, `.`, `-`, `_`.\n\n**Rights:** `graphics.upload`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -1669,7 +1672,7 @@
      "System"
     ],
     "summary": "Server information",
-    "description": "`config` is only filled for admins.",
+    "description": "`config` is only filled with `graphics.admin` or `graphics.cameras`.",
     "responses": {
      "200": {
       "description": "OK",
@@ -1691,7 +1694,7 @@
      "System"
     ],
     "summary": "Save settings and restart the engine",
-    "description": "**Rights:** admin.",
+    "description": "**Rights:** `graphics.cameras` for the cameras, `graphics.admin` for the rest.",
     "requestBody": {
      "required": true,
      "content": {
@@ -1725,7 +1728,7 @@
      "Projects"
     ],
     "summary": "Replace the playlists (rundown sections)",
-    "description": "Items of a removed playlist move to the first one.\n\n**Rights:** admin, designer, operator.",
+    "description": "Items of a removed playlist move to the first one.\n\n**Rights:** `graphics.rundown`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -1762,7 +1765,7 @@
      "Projects"
     ],
     "summary": "Set the project's tracking",
-    "description": "On or off for every template, the tracked camera they all follow, and what the layers behind the people do while they cannot be found (`uncut`: hide, the default, or front). How the people are cut out is the camera's (the Cameras page). Waits for Publish, like the other project settings.\n\n**Rights:** admin, designer.",
+    "description": "On or off for every template, the tracked camera they all follow, and what the layers behind the people do while they cannot be found (`uncut`: hide, the default, or front). How the people are cut out is the camera's (the Cameras page). Waits for Publish, like the other project settings.\n\n**Rights:** `graphics.design`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -1811,7 +1814,7 @@
      "Projects"
     ],
     "summary": "Replace the alternative formats",
-    "description": "Removing a format drops its layer overrides. The web designer lays every template out automatically when a format is added.\n\n**Rights:** admin, designer.",
+    "description": "Removing a format drops its layer overrides. The web designer lays every template out automatically when a format is added.\n\n**Rights:** `graphics.design`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -1873,7 +1876,7 @@
      "Post-production"
     ],
     "summary": "Render a graphic to a video file with alpha",
-    "description": "QuickTime (.mov), PNG codec with alpha (Premiere, After Effects, Resolve, Avid). The clip plays the template like on air: animation in, `hold` seconds on air, then the out animation (`includeOut`), or the clip timeline given by `timing`. The project format closest to width × height is used (9:16 sequences get the 9:16 layout). The values given win over the data sources (read now otherwise). At most 300 s.\n\n**Rights:** everyone but viewers.",
+    "description": "QuickTime (.mov), PNG codec with alpha (Premiere, After Effects, Resolve, Avid). The clip plays the template like on air: animation in, `hold` seconds on air, then the out animation (`includeOut`), or the clip timeline given by `timing`. The project format closest to width × height is used (9:16 sequences get the 9:16 layout). The values given win over the data sources (read now otherwise). At most 300 s.\n\n**Rights:** `graphics.render`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -2016,7 +2019,7 @@
      "Assets"
     ],
     "summary": "Replace the shared colour palettes",
-    "description": "Designers. Layers using a colour whose value changed (same id) take the new value in every project.",
+    "description": "**Rights:** `graphics.shared` (every project). Layers using a colour whose value changed (same id) take the new value in every project.",
     "requestBody": {
      "required": true,
      "content": {
@@ -2142,7 +2145,7 @@
      "Assets"
     ],
     "summary": "Add a font (.ttf, .otf, .woff, .woff2)",
-    "description": "Raw body. Renderers pick it up without restart.\n\n**Rights:** admin, designer.",
+    "description": "Raw body. Renderers pick it up without restart.\n\n**Rights:** `graphics.shared`.",
     "responses": {
      "200": {
       "description": "OK"
@@ -2156,7 +2159,7 @@
      "Projects"
     ],
     "summary": "Import an After Effects composition",
-    "description": "Creates a template from an After Effects composition exported with the Bodymovin or LottieFiles extension: the `.json`, a `.zip` with `data.json` and `images/`, or a `.lottie`. Rectangles, ellipses, solids, texts (each becomes a data field), images, null objects, parenting, precomps, transforms and keyframes with their easing are converted; markers named “pause” / “on air” / “out” become playout markers. Unsupported features are listed in `warnings`. A `.mogrt` is refused with an explanation: it wraps a binary After Effects project.\n\n**Rights:** admin, designer.",
+    "description": "Creates a template from an After Effects composition exported with the Bodymovin or LottieFiles extension: the `.json`, a `.zip` with `data.json` and `images/`, or a `.lottie`. Rectangles, ellipses, solids, texts (each becomes a data field), images, null objects, parenting, precomps, transforms and keyframes with their easing are converted; markers named “pause” / “on air” / “out” become playout markers. Unsupported features are listed in `warnings`. A `.mogrt` is refused with an explanation: it wraps a binary After Effects project.\n\n**Rights:** `graphics.design`.",
     "parameters": [
      {
       "name": "id",
@@ -2291,7 +2294,7 @@
      "Data"
     ],
     "summary": "Create a data source",
-    "description": "**Rights:** admin, designer.",
+    "description": "**Rights:** `graphics.data`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -2332,7 +2335,7 @@
      "Data"
     ],
     "summary": "Replace a data source",
-    "description": "**Rights:** admin, designer.",
+    "description": "**Rights:** `graphics.data`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -2354,7 +2357,7 @@
      "Data"
     ],
     "summary": "Delete a data source",
-    "description": "Bound fields keep their last value. **Rights:** admin, designer.",
+    "description": "Bound fields keep their last value. **Rights:** `graphics.data`.",
     "responses": {
      "204": {
       "description": "Done"
@@ -2395,7 +2398,7 @@
      "Data"
     ],
     "summary": "Push the value of a push source",
-    "description": "Body in the source format (JSON, CSV or XML). Graphics on air bound to it update at once.\n\n**Rights:** admin, designer, operator (or an API key).",
+    "description": "Body in the source format (JSON, CSV or XML). Graphics on air bound to it update at once.\n\n**Rights:** `graphics.rundown` or `graphics.data` (or an API key that has one).",
     "requestBody": {
      "required": true,
      "content": {
@@ -2561,7 +2564,7 @@
      "Projects"
     ],
     "summary": "Publish a template to the Operator",
-    "description": "Makes the draft the version used by the Operator, outputs and playout, and increments its revision.\n\n**Rights:** admin, designer.",
+    "description": "Makes the draft the version used by the Operator, outputs and playout, and increments its revision.\n\n**Rights:** `graphics.publish`.",
     "responses": {
      "200": {
       "description": "Published",
@@ -2610,7 +2613,7 @@
      "Projects"
     ],
     "summary": "Discard a template's draft",
-    "description": "Goes back to the published version. Refused for a template that was never published.\n\n**Rights:** admin, designer.",
+    "description": "Goes back to the published version. Refused for a template that was never published.\n\n**Rights:** `graphics.design`.",
     "responses": {
      "204": {
       "description": "Done"
@@ -2644,7 +2647,7 @@
      "Projects"
     ],
     "summary": "Take or renew a template's edit lock",
-    "description": "One designer tab at a time edits a template. The lock lapses when not renewed for 45 s. `force` takes it over: the previous holder is told by a `lock` WebSocket event and switches to read only.\n\n**Rights:** admin, designer.",
+    "description": "One designer tab at a time edits a template. The lock lapses when not renewed for 45 s. `force` takes it over: the previous holder is told by a `lock` WebSocket event and switches to read only.\n\n**Rights:** `graphics.design`.",
     "parameters": [
      {
       "name": "X-Strata-Client",
@@ -2697,7 +2700,7 @@
      "Projects"
     ],
     "summary": "Release a template's edit lock",
-    "description": "Only the holding tab releases it.\n\n**Rights:** admin, designer.",
+    "description": "Only the holding tab releases it.\n\n**Rights:** `graphics.design`.",
     "parameters": [
      {
       "name": "X-Strata-Client",
@@ -2792,7 +2795,7 @@
      "Media"
     ],
     "summary": "Upload a shared media file",
-    "description": "Replaces a file of the same name. Up to 2 GB.\n\n**Rights:** admin, designer, operator.",
+    "description": "Replaces a file of the same name. Up to 2 GB.\n\n**Rights:** `graphics.upload`; `graphics.shared` too to replace a file.",
     "requestBody": {
      "required": true,
      "content": {
@@ -2822,7 +2825,7 @@
      "Media"
     ],
     "summary": "Delete a shared media file",
-    "description": "**Rights:** admin, designer.",
+    "description": "**Rights:** `graphics.shared`.",
     "responses": {
      "204": {
       "description": "Done"
@@ -2891,7 +2894,7 @@
      "Media"
     ],
     "summary": "Upload a project media file",
-    "description": "Up to 2 GB.\n\n**Rights:** admin, designer, operator of the project.",
+    "description": "Up to 2 GB.\n\n**Rights:** `graphics.upload`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -2921,7 +2924,7 @@
      "Media"
     ],
     "summary": "Delete a project media file",
-    "description": "**Rights:** admin, designer.",
+    "description": "**Rights:** `graphics.design`.",
     "responses": {
      "204": {
       "description": "Done"
@@ -2953,7 +2956,7 @@
      "Projects"
     ],
     "summary": "Replace the folders",
-    "description": "Folder names and the folder of each project (one level). A `folders` WebSocket event tells every client.\n\n**Rights:** admin, designer.",
+    "description": "Folder names and the folder of each project (one level). A `folders` WebSocket event tells every client.\n\n**Rights:** `graphics.projects`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -4063,7 +4066,7 @@
      "Channels & playout"
     ],
     "summary": "Undo the last action",
-    "description": "**Rights:** admin, designer, operator. Only the zone of the action goes back; refused (409) when another operator holds it.",
+    "description": "**Rights:** `graphics.operate`. Only the zone of the action goes back; refused (409) when another operator holds it.",
     "responses": {
      "200": {
       "description": "OK",
@@ -4141,7 +4144,7 @@
      "Channels & playout"
     ],
     "summary": "Take a zone",
-    "description": "**Rights:** admin, designer, operator. Taken from whoever held it, who is told (`zoneLocks` event). Other people's commands on it are then refused (409). A person taking a graphic on a free zone holds it too; the zones of someone who closes the Operator are freed after 15 s.",
+    "description": "**Rights:** `graphics.operate`. Taken from whoever held it, who is told (`zoneLocks` event). Other people's commands on it are then refused (409). A person taking a graphic on a free zone holds it too; the zones of someone who closes the Operator are freed after 15 s.",
     "responses": {
      "204": {
       "description": "Taken"
@@ -4153,7 +4156,7 @@
      "Channels & playout"
     ],
     "summary": "Free a zone",
-    "description": "Its holder or an admin.",
+    "description": "**Rights:** `graphics.operate`. Its holder, or `graphics.admin`.",
     "responses": {
      "204": {
       "description": "Freed"
@@ -4199,7 +4202,7 @@
      "Channels & playout"
     ],
     "summary": "Schedule a take or an out",
-    "description": "**Rights:** admin, designer, operator.",
+    "description": "**Rights:** `graphics.schedule`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -4285,7 +4288,7 @@
      "Channels & playout"
     ],
     "summary": "Turn a scheduled entry on or off",
-    "description": "**Rights:** admin, designer, operator.",
+    "description": "**Rights:** `graphics.schedule`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -4315,7 +4318,7 @@
      "Channels & playout"
     ],
     "summary": "Delete a scheduled entry",
-    "description": "**Rights:** admin, designer, operator.",
+    "description": "**Rights:** `graphics.schedule`.",
     "responses": {
      "204": {
       "description": "Deleted"
@@ -4464,7 +4467,7 @@
      "Social networks"
     ],
     "summary": "Create or replace a connection",
-    "description": "A secret sent back as “••••” (or left out) keeps the saved one. A webhook connection (tiktok, whatsapp, sms) gets a `hookToken` when it has none. **Rights:** admin, designer.",
+    "description": "A secret sent back as “••••” (or left out) keeps the saved one. A webhook connection (tiktok, whatsapp, sms) gets a `hookToken` when it has none. **Rights:** `graphics.social.accounts`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -4493,7 +4496,7 @@
      "Social networks"
     ],
     "summary": "Delete a connection",
-    "description": "**Rights:** admin, designer.",
+    "description": "**Rights:** `graphics.social.accounts`.",
     "responses": {
      "204": {
       "description": "Done"
@@ -4562,7 +4565,7 @@
      "Social networks"
     ],
     "summary": "Test a connection: read its platform now",
-    "description": "A connection reads its platform only while a project follows it (`projects` > 0), or while a test runs; otherwise it is `idle`. The test runs the connector for 20 s (a connection already running is just read), and answers as soon as it is connected, fails, or brings a message in, or after 8 s. A webhook connection (tiktok, whatsapp, sms) cannot be fetched: its state and the last messages received are given at once. **Rights:** admin, designer.",
+    "description": "A connection reads its platform only while a project follows it (`projects` > 0), or while a test runs; otherwise it is `idle`. The test runs the connector for 20 s (a connection already running is just read), and answers as soon as it is connected, fails, or brings a message in, or after 8 s. A webhook connection (tiktok, whatsapp, sms) cannot be fetched: its state and the last messages received are given at once. **Rights:** `graphics.social.accounts`.",
     "responses": {
      "200": {
       "description": "The outcome",
@@ -4755,7 +4758,7 @@
      "Social networks"
     ],
     "summary": "Choose the shared connections followed",
-    "description": "Their last messages come in; the incoming ones of connections left go. The data source `social-<project id>` is created the first time.\n\n**Rights:** admin, designer, operator who see the project.",
+    "description": "Their last messages come in; the incoming ones of connections left go. The data source `social-<project id>` is created the first time.\n\n**Rights:** `graphics.social.rules`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -4801,7 +4804,7 @@
      "Social networks"
     ],
     "summary": "Replace the moderation rules",
-    "description": "The incoming messages are read again with them.\n\n**Rights:** admin, designer, operator who see the project.",
+    "description": "The incoming messages are read again with them.\n\n**Rights:** `graphics.social.rules`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -4836,7 +4839,7 @@
      "Social networks"
     ],
     "summary": "Replace the hashtags counted",
-    "description": "Counts of tags kept are kept.\n\n**Rights:** admin, designer, operator who see the project.",
+    "description": "Counts of tags kept are kept.\n\n**Rights:** `graphics.social.rules`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -4885,7 +4888,7 @@
      "Social networks"
     ],
     "summary": "The pool on air: rotation, order, how messages leave it, name mode",
-    "description": "**Rights:** admin, designer, operator who see the project.",
+    "description": "**Rights:** `graphics.social.rules`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -4942,7 +4945,7 @@
      "Social networks"
     ],
     "summary": "Moderate, or drive the pool on air",
-    "description": "Idempotent by message id: `approve` (into the pool; the first goes on air by itself), `reject`, `remove` (back with the incoming ones), `star` (`on`), `edit` (`text`, `nameMode`) take `id`; `reorder` takes `ids` (the pool in order). `next` (`from`: only while this one is on air) goes to the next message of the pool; `retire` (`id`) takes a message out of the pool, `restore` (`id`) puts it back; `rule` (`id`, then `airs` / `minutes`, or `common: true`) gives a message its own rule to leave the pool. `rotation` (`on`, `secs`): next by itself. `reset` (`tag`): a hashtag from zero. The desk never touches a channel: the project data source `social-<project id>` (« Modération ») carries the message on air, the next one and the pool, and the Operator takes the graphics reading it.\n\n**Rights:** admin, designer, operator who see the project.",
+    "description": "Idempotent by message id: `approve` (into the pool; the first goes on air by itself), `reject`, `remove` (back with the incoming ones), `star` (`on`), `edit` (`text`, `nameMode`) take `id`; `reorder` takes `ids` (the pool in order). `next` (`from`: only while this one is on air) goes to the next message of the pool; `retire` (`id`) takes a message out of the pool, `restore` (`id`) puts it back; `rule` (`id`, then `airs` / `minutes`, or `common: true`) gives a message its own rule to leave the pool. `rotation` (`on`, `secs`): next by itself. `reset` (`tag`): a hashtag from zero. The desk never touches a channel: the project data source `social-<project id>` (« Modération ») carries the message on air, the next one and the pool, and the Operator takes the graphics reading it.\n\n**Rights:** `graphics.social`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -5019,7 +5022,7 @@
      "Projects"
     ],
     "summary": "The project the Builder of shared widgets opens in",
-    "description": "Made at first use; in no list.\n\n**Rights:** admin, designer (every project).",
+    "description": "Made at first use; in no list.\n\n**Rights:** `graphics.shared` (every project).",
     "responses": {
      "200": {
       "description": "`{ id }`",
@@ -5082,7 +5085,7 @@
      "Projects"
     ],
     "summary": "Save a shared widget",
-    "description": "Its elements, variables, options and controls.\n\n**Rights:** admin, designer (every project).",
+    "description": "Its elements, variables, options and controls.\n\n**Rights:** `graphics.shared` (every project).",
     "requestBody": {
      "required": true,
      "content": {
@@ -5104,7 +5107,7 @@
      "Projects"
     ],
     "summary": "Remove a shared widget",
-    "description": "Only when no project uses it.\n\n**Rights:** admin, designer (every project).",
+    "description": "Only when no project uses it.\n\n**Rights:** `graphics.shared` (every project).",
     "responses": {
      "204": {
       "description": "Done"
@@ -5138,7 +5141,7 @@
      "Projects"
     ],
     "summary": "Share a project's widget with every project",
-    "description": "It moves to the shared widgets; the templates using it keep it.\n\n**Rights:** admin, designer (every project).",
+    "description": "It moves to the shared widgets; the templates using it keep it.\n\n**Rights:** `graphics.shared` (every project) and `graphics.design`.",
     "responses": {
      "204": {
       "description": "Done"
@@ -5152,7 +5155,7 @@
      "Post-production"
     ],
     "summary": "Values of a clip",
-    "description": "The values a clip of the template shows now (defaults, data sets on their row, data sources), the rows of its data sets (one line each) and the server's time: what a client keeps so that the clip renders the same again.\n\n**Rights:** everyone but viewers.",
+    "description": "The values a clip of the template shows now (defaults, data sets on their row, data sources), the rows of its data sets (one line each) and the server's time: what a client keeps so that the clip renders the same again.\n\n**Rights:** `graphics.render`.",
     "requestBody": {
      "required": true,
      "content": {
@@ -5229,7 +5232,7 @@
      "Post-production"
     ],
     "summary": "Start rendering a clip",
-    "description": "The request of `POST /api/render`; the clip renders in the background (one at a time), its progress at `GET /api/render/jobs/{id}`, the file at `GET /api/render/jobs/{id}/file`.\n\n**Rights:** everyone but viewers.",
+    "description": "The request of `POST /api/render`; the clip renders in the background (one at a time), its progress at `GET /api/render/jobs/{id}`, the file at `GET /api/render/jobs/{id}/file`.\n\n**Rights:** `graphics.render`.",
     "requestBody": {
      "$ref": "#/paths/~1api~1render/post/requestBody"
     },
@@ -5473,8 +5476,16 @@
      "displayName": {
       "type": "string"
      },
-     "role": {
-      "$ref": "#/components/schemas/Role"
+     "rights": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "What the person may do (`graphics.*`), as Strata Core gives it; no right gives another one.",
+      "example": [
+       "graphics.access",
+       "graphics.operate"
+      ]
      },
      "projects": {
       "type": [

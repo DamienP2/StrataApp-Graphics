@@ -636,7 +636,7 @@ pub async fn status(
     CurrentUser(me): CurrentUser,
     UrlPath(id): UrlPath<String>,
 ) -> Response {
-    if !me.is_admin() {
+    if !me.has(crate::rights::CAMERAS) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(c) = camera(&s, &id) else {
@@ -673,7 +673,7 @@ pub async fn drive(
     UrlPath(id): UrlPath<String>,
     Json(ask): Json<Ask>,
 ) -> Response {
-    if !me.is_admin() {
+    if !me.has(crate::rights::CAMERAS) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(c) = camera(&s, &id) else {

@@ -9,7 +9,7 @@ stations = ["outputs"]   # par poste (Core › Postes)
 prep = ["outputs"]       # la préparation à part de l'antenne
 
 [requires]
-core = ">=0.5.213, <1"
+core = ">=0.5.222, <1"
 
 [run]
 command = "bin/strata-graphics"
@@ -53,24 +53,129 @@ usage = "/strata/storage/media"
 
 [[rights]]
 id = "graphics.access"
-group = "Graphics"
 name = "Accès"
 default = true
 
 [[rights]]
 id = "graphics.operate"
-group = "Graphics"
-name = "Piloter l'antenne"
+group = "Antenne"
+name = "Lancer, continuer et retirer"
+was = ["graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.load"
+group = "Antenne"
+name = "Changer le projet d'un canal"
+was = ["graphics.operate", "graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.schedule"
+group = "Antenne"
+name = "Programmer des passages"
+was = ["graphics.operate", "graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.asrun"
+group = "Antenne"
+name = "Voir et exporter le journal d'antenne"
+default = true
+was = ["*"]
+
+[[rights]]
+id = "graphics.rundown"
+group = "Conducteur"
+name = "Modifier le conducteur et les textes"
+was = ["graphics.operate", "graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.upload"
+group = "Conducteur"
+name = "Ajouter des images et des vidéos"
+was = ["graphics.operate", "graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.render"
+group = "Conducteur"
+name = "Exporter en vidéo"
+was = ["graphics.operate", "graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.social"
+group = "Conducteur"
+name = "Modérer les réseaux sociaux"
+was = ["graphics.operate", "graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.social.rules"
+group = "Conducteur"
+name = "Régler les règles et les comptes suivis"
+was = ["graphics.operate", "graphics.design", "graphics.admin"]
 
 [[rights]]
 id = "graphics.design"
-group = "Graphics"
-name = "Créer les habillages"
+group = "Habillage"
+name = "Modifier les modèles"
+was = ["graphics.admin"]
+
+[[rights]]
+id = "graphics.publish"
+group = "Habillage"
+name = "Publier à l'antenne et restaurer une version"
+was = ["graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.projects"
+group = "Habillage"
+name = "Créer et importer des projets"
+was = ["graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.projects.delete"
+group = "Habillage"
+name = "Supprimer des projets"
+was = ["graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.export"
+group = "Habillage"
+name = "Exporter un projet"
+default = true
+was = ["*"]
+
+[[rights]]
+id = "graphics.shared"
+group = "Habillage"
+name = "Modifier les éléments communs (médias, polices, couleurs)"
+was = ["graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.data"
+group = "Habillage"
+name = "Gérer les sources de données"
+was = ["graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.social.accounts"
+group = "Habillage"
+name = "Gérer les connexions aux réseaux sociaux"
+was = ["graphics.design", "graphics.admin"]
+
+[[rights]]
+id = "graphics.cameras"
+group = "Réglages"
+name = "Régler les caméras et l'incrustation"
+was = ["graphics.admin"]
+
+[[rights]]
+id = "graphics.keys"
+group = "Réglages"
+name = "Gérer les clés d'API"
+was = ["graphics.admin"]
 
 [[rights]]
 id = "graphics.admin"
-group = "Graphics"
-name = "Administrer"
+group = "Réglages"
+name = "Régler le système"
 
 [scopes]
 app_sources = true

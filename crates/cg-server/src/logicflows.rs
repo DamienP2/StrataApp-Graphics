@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use crate::api::{bad, internal, require, visible_project, ApiResult};
 use crate::auth::CurrentUser;
+use crate::rights;
 use crate::state::Shared;
 
 fn file(s: &Shared) -> std::path::PathBuf {
@@ -42,7 +43,7 @@ pub async fn put(
     CurrentUser(me): CurrentUser,
     Json(flows): Json<Vec<LogicFlow>>,
 ) -> ApiResult<StatusCode> {
-    require(me.can_create_projects())?;
+    require(me.has(rights::SHARED))?;
     check(&flows)?;
     let _edit = s.edits.lock().await;
     let bytes = serde_json::to_vec_pretty(&flows).map_err(internal)?;
@@ -63,7 +64,7 @@ pub async fn put_project(
     Path(id): Path<String>,
     Json(body): Json<ProjectFlows>,
 ) -> ApiResult<StatusCode> {
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     check(&body.flows)?;
     let _edit = s.edits.lock().await;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();

@@ -42,6 +42,7 @@ mod premiere;
 mod ptz;
 mod reconfig;
 mod render;
+mod rights;
 mod rt;
 mod schedule;
 mod sim;

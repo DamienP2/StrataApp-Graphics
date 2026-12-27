@@ -29,6 +29,7 @@ use super::rules::{self, Rules, Status, Tag};
 use super::{Author, Message, Platform};
 use crate::api::{bad, not_found, require, visible_project, ApiResult};
 use crate::auth::{Acting, CurrentUser, User};
+use crate::rights;
 use crate::state::{now_ms, Event, Shared};
 
 /// Incoming messages kept per project.
@@ -1157,10 +1158,16 @@ pub fn router() -> Router<Shared> {
         .route("/api/projects/{id}/social/{action}", post(post_action))
 }
 
-/// Moderators: who sees the project and may operate.
-async fn moderator(s: &Shared, me: &User, project: &str) -> ApiResult<std::sync::Arc<Project>> {
+/// Who sees the project and has this right: the messages (`SOCIAL`), or the
+/// rules, accounts and display (`SOCIAL_RULES`).
+async fn moderator(
+    s: &Shared,
+    me: &User,
+    project: &str,
+    right: &str,
+) -> ApiResult<std::sync::Arc<Project>> {
     let p = visible_project(s, me, project).await?;
-    require(me.can_edit_rundown(project))?;
+    require(me.has(right))?;
     Ok(p)
 }
 
@@ -1190,7 +1197,7 @@ async fn put_follow(
     UrlPath(id): UrlPath<String>,
     Json(f): Json<Follow>,
 ) -> ApiResult<StatusCode> {
-    moderator(&s, &me, &id).await?;
+    moderator(&s, &me, &id, rights::SOCIAL_RULES).await?;
     let mut sources: Vec<String> = Vec::new();
     for src in f.sources {
         if s.social.get(&src).is_none() {
@@ -1241,7 +1248,7 @@ async fn put_rules(
     UrlPath(id): UrlPath<String>,
     Json(mut rules): Json<Rules>,
 ) -> ApiResult<StatusCode> {
-    moderator(&s, &me, &id).await?;
+    moderator(&s, &me, &id, rights::SOCIAL_RULES).await?;
     rules.normalize();
     let settings = s.moderation.edit(&id, |d| {
         d.saved.rules = rules;
@@ -1276,7 +1283,7 @@ async fn put_hashtags(
     UrlPath(id): UrlPath<String>,
     Json(list): Json<Vec<HashtagIn>>,
 ) -> ApiResult<StatusCode> {
-    moderator(&s, &me, &id).await?;
+    moderator(&s, &me, &id, rights::SOCIAL_RULES).await?;
     let now = now_ms();
     let views = s.moderation.edit(&id, |d| {
         let mut old = std::mem::take(&mut d.saved.hashtags);
@@ -1314,7 +1321,7 @@ async fn put_display(
     UrlPath(id): UrlPath<String>,
     Json(mut display): Json<Display>,
 ) -> ApiResult<StatusCode> {
-    moderator(&s, &me, &id).await?;
+    moderator(&s, &me, &id, rights::SOCIAL_RULES).await?;
     display.rotation_secs = display.rotation_secs.clamp(2, 3600);
     display.max = display.max.min(10_000);
     let now = now_ms();
@@ -1359,7 +1366,7 @@ async fn post_action(
     UrlPath((id, action)): UrlPath<(String, String)>,
     Json(a): Json<ActionIn>,
 ) -> ApiResult<StatusCode> {
-    moderator(&s, &me, &id).await?;
+    moderator(&s, &me, &id, rights::SOCIAL).await?;
     let msg = || a.id.clone().ok_or_else(|| bad("which message (id)?"));
     let now = now_ms();
     match action.as_str() {

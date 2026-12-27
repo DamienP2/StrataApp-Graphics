@@ -172,11 +172,11 @@ fn production_stations_go_on_air_with_the_channels_of_their_rooms() {
 #[test]
 fn api_keys_act_with_their_role() {
     let w = World::new();
-    // Keys go on air from anywhere: only an admin makes them, for anyone.
+    // Keys go on air from anywhere: only who has the right makes them, for anyone.
     for role in ["viewer", "operator", "designer"] {
         w.client(role)
             .post("/api/keys", json!({ "name": "Mine" }))
-            .expect(403, "only admins make keys");
+            .expect(403, "graphics.keys only");
     }
     let r = w.admin.post(
         "/api/keys",
@@ -229,7 +229,8 @@ fn api_keys_act_with_their_role() {
         .expect(403, "the key creates no project");
     deck.get("/strata/settings")
         .expect(403, "the key is no admin");
-    assert_eq!(deck.get_json("/api/auth/state")["user"]["role"], "operator");
+    let rights = deck.get_json("/api/auth/state")["user"]["rights"].to_string();
+    assert!(rights.contains("graphics.operate") && !rights.contains("graphics.design"));
     // An automation is not a person at a computer: it goes on air without a
     // production station (and in another site's page, `?key=` works).
     declare_station(&w.admin, "Gallery");

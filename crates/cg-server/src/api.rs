@@ -1,6 +1,7 @@
 //! REST + WebSocket API used by the web app and by automation systems
 //! (Companion / Stream Deck, newsroom MOS gateways, sports data feeds...).
-//! Every route checks the caller's role and project / channel scope.
+//! Every route checks the caller's right for this gesture (`crate::rights`)
+//! and project / channel scope.
 
 use std::collections::BTreeMap;
 
@@ -16,9 +17,10 @@ use cg_render::slate::{Slate, SlateStyle};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{self, CurrentUser, MaybeUser, PublicUser, Role, User};
+use crate::auth::{self, CurrentUser, KeyRole, MaybeUser, PublicUser, User};
 use crate::config::ServerConfig;
 use crate::library::{valid_id, ProjectSummary};
+use crate::rights;
 use crate::state::{now_ms, ChannelInfo, ClientMessage, Event, Shared};
 use crate::stations::OnStation;
 
@@ -342,7 +344,7 @@ async fn list_keys(
         s.auth
             .api_keys()
             .into_iter()
-            .filter(|k| me.is_admin() || k.user_id == me.id)
+            .filter(|k| me.has(rights::KEYS) || k.user_id == me.id)
             .collect(),
     )
 }
@@ -351,12 +353,12 @@ async fn list_keys(
 #[serde(rename_all = "camelCase")]
 struct NewKey {
     name: String,
-    /// Admins can create keys for any user (e.g. a service account).
+    /// The key can be anyone's (e.g. a service account).
     #[serde(default)]
     user_id: Option<String>,
     /// What the automation may do (Operator by default).
     #[serde(default)]
-    role: Option<Role>,
+    role: Option<KeyRole>,
 }
 
 #[derive(Serialize)]
@@ -371,13 +373,17 @@ async fn create_key(
     CurrentUser(me): CurrentUser,
     Json(n): Json<NewKey>,
 ) -> ApiResult<Json<CreatedKey>> {
-    // Keys go on air from anywhere: only an admin makes them (for anyone).
-    require(me.is_admin())?;
+    // Keys go on air from anywhere: made by those who manage them (for anyone).
+    require(me.has(rights::KEYS))?;
+    // Une clé qui modifie ou règle Graphics ne donne pas à son auteur des
+    // droits qu'il n'a pas.
+    let role = n.role.unwrap_or(KeyRole::Operator);
+    require(
+        matches!(role, KeyRole::Viewer | KeyRole::Operator)
+            || role.rights().iter().all(|r| me.has(r)),
+    )?;
     let owner = n.user_id.unwrap_or_else(|| me.id.clone());
-    let (secret, key) = s
-        .auth
-        .create_api_key(&owner, &n.name, n.role.unwrap_or(Role::Operator))
-        .map_err(bad)?;
+    let (secret, key) = s.auth.create_api_key(&owner, &n.name, role).map_err(bad)?;
     tracing::info!(by = me.username, key = key.name, "API key created");
     Ok(Json(CreatedKey { key, secret }))
 }
@@ -393,7 +399,7 @@ async fn delete_key(
         .into_iter()
         .find(|k| k.id == id)
         .ok_or_else(|| not_found("key"))?;
-    require(me.is_admin() || key.user_id == me.id)?;
+    require(me.has(rights::KEYS) || key.user_id == me.id)?;
     s.auth.delete_api_key(&id).map_err(bad)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -482,7 +488,7 @@ async fn create_project(
     Json(n): Json<NewProject>,
 ) -> ApiResult<Json<ProjectSummary>> {
     let _edit = s.edits.lock().await;
-    require(me.can_create_projects())?;
+    require(me.has(rights::PROJECTS))?;
     if n.name.trim().is_empty() {
         return Err(bad("a project needs a name"));
     }
@@ -589,7 +595,7 @@ async fn create_from_example(
     Path(id): Path<String>,
 ) -> ApiResult<Json<ProjectSummary>> {
     let _edit = s.edits.lock().await;
-    require(me.can_create_projects())?;
+    require(me.has(rights::PROJECTS))?;
     let new_id = cg_core::new_id();
     let (mut p, sources) =
         crate::examples::project(&id, &new_id).ok_or_else(|| not_found("example"))?;
@@ -702,7 +708,7 @@ async fn import_project(
     Json(mut p): Json<Project>,
 ) -> ApiResult<Json<ProjectSummary>> {
     let _edit = s.edits.lock().await;
-    require(me.can_create_projects())?;
+    require(me.has(rights::PROJECTS))?;
     check_format(p.width, p.height, p.frame_rate)?;
     if !valid_id(&p.id) || s.project(&p.id).await.is_some() {
         p.id = cg_core::new_id();
@@ -720,7 +726,7 @@ async fn import_archive(
     CurrentUser(me): CurrentUser,
     body: Bytes,
 ) -> ApiResult<Json<ProjectSummary>> {
-    require(me.can_create_projects())?;
+    require(me.has(rights::PROJECTS))?;
     let u = tokio::task::spawn_blocking(move || crate::archive::unpack(&body))
         .await
         .map_err(internal)?
@@ -791,7 +797,8 @@ async fn import_analyze(
     Query(q): Query<AnalyzeQuery>,
     body: Bytes,
 ) -> ApiResult<Json<Analysis>> {
-    require(me.can_create_projects())?;
+    // Pour un nouveau projet, ou pour un projet ouvert dans le Designer.
+    require(me.has(rights::PROJECTS) || me.has(rights::DESIGN))?;
     let st = s.clone();
     let fonts = tokio::task::spawn_blocking(move || {
         st.renderer
@@ -874,7 +881,7 @@ async fn import_create(
     Json(c): Json<ImportCreate>,
 ) -> ApiResult<Json<ProjectSummary>> {
     let _edit = s.edits.lock().await;
-    require(me.can_create_projects())?;
+    require(me.has(rights::PROJECTS))?;
     check_format(c.width, c.height, c.frame_rate)?;
     if c.name.trim().is_empty() {
         return Err(bad("a project needs a name"));
@@ -967,7 +974,7 @@ async fn import_into(
     Json(c): Json<ImportInto>,
 ) -> ApiResult<Json<Vec<String>>> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     if c.templates.is_empty() {
         return Err(bad("nothing to import"));
     }
@@ -1042,6 +1049,7 @@ async fn export_project(
     Path(id): Path<String>,
     Query(q): Query<ExportQuery>,
 ) -> ApiResult<Response> {
+    require(me.has(rights::EXPORT))?;
     let p = mine(&visible_project(&s, &me, &id).await?, &me);
     let name: String = p
         .name
@@ -1102,7 +1110,7 @@ async fn put_project_meta(
     Json(m): Json<ProjectMeta>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     check_format(m.width, m.height, m.frame_rate)?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     p.name = m.name.trim().to_string();
@@ -1130,7 +1138,7 @@ async fn delete_project(
     CurrentUser(me): CurrentUser,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    require(me.can_design(&id))?;
+    require(me.may(rights::PROJECTS_DELETE, &id))?;
     remove_project(&s, &id).await
 }
 
@@ -1182,7 +1190,9 @@ async fn put_template(
     Json(t): Json<Template>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
+    // Publier d'un coup est un autre geste.
+    require(!q.publish || me.has(rights::PUBLISH))?;
     if t.id != tid {
         return Err(bad("template id mismatch"));
     }
@@ -1234,7 +1244,7 @@ async fn lock_template(
     headers: HeaderMap,
     body: Option<Json<LockRequest>>,
 ) -> ApiResult<Json<LockReply>> {
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     visible_project(&s, &me, &id).await?;
     let client = client_id(&headers).ok_or_else(|| bad("missing X-Strata-Client header"))?;
     let force = body.is_some_and(|b| b.force);
@@ -1267,7 +1277,7 @@ async fn unlock_template(
     Path((id, tid)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let client = client_id(&headers).ok_or_else(|| bad("missing X-Strata-Client header"))?;
     if s.locks.release(&id, &tid, &me, client) {
         let _ = s.events.send(Event::Lock {
@@ -1297,7 +1307,7 @@ async fn publish_template(
     Path((id, tid)): Path<(String, String)>,
 ) -> ApiResult<Json<BTreeMap<&'static str, u32>>> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::PUBLISH, &id))?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     let rev = match p.publish(&tid) {
         Some(r) => r,
@@ -1330,7 +1340,7 @@ async fn publish_project(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Vec<Published>>> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::PUBLISH, &id))?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     if !p.has_unpublished() {
         return Ok(Json(Vec::new()));
@@ -1418,7 +1428,7 @@ async fn create_version(
     Path(id): Path<String>,
     Json(n): Json<NewVersion>,
 ) -> ApiResult<Json<crate::library::VersionInfo>> {
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let p = visible_project(&s, &me, &id).await?;
     let note = if n.note.trim().is_empty() {
         "Saved by hand".to_string()
@@ -1443,7 +1453,7 @@ async fn restore_version(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::PUBLISH, &id))?;
     // Not while someone else edits a template (their saves would undo it).
     if let Some((tid, l)) = s.locks.held_by_other(&id, None, &me, client_id(&headers)) {
         let name = s
@@ -1512,7 +1522,7 @@ async fn discard_draft(
     Path((id, tid)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     if p.template(&tid).is_none() {
         return Err(bad("this template was never published: delete it instead"));
@@ -1550,7 +1560,7 @@ async fn import_after_effects(
     body: Bytes,
 ) -> ApiResult<Json<ImportResult>> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     let opts = cg_core::lottie::Options {
         width: p.width as f64,
@@ -1610,7 +1620,7 @@ async fn delete_template(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     // Not while someone else edits it (their next save would bring it back).
     if let Some((_, l)) = s
         .locks
@@ -1659,7 +1669,7 @@ async fn keep_template(
     Path((id, tid)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     p.edit_pending(|d| d.removed.retain(|x| x != &tid));
     s.save_project(p).await.map_err(internal)?;
@@ -1674,7 +1684,7 @@ async fn discard_project(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     // Templates never published stay (as drafts): they are no one's change.
     p.drafts
@@ -1703,7 +1713,7 @@ async fn put_rundown(
     Json(r): Json<RundownPut>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_edit_rundown(&id))?;
+    require(me.may(rights::RUNDOWN, &id))?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     // Playlists this user does not see: their graphics stay as they are,
     // and none of theirs goes there.
@@ -1746,7 +1756,7 @@ async fn put_widget(
     Json(def): Json<cg_core::built::Def>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     if def.id != wid {
         return Err(bad("the widget id does not match the address"));
     }
@@ -1771,7 +1781,7 @@ async fn delete_widget(
     Path((id, wid)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     let used = p.templates.iter().chain(&p.drafts).find(|t| {
         t.layers
@@ -1795,7 +1805,7 @@ async fn put_zones(
     Json(zones): Json<Vec<cg_core::Zone>>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     Project::validate_zones(&zones).map_err(bad)?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     // Only zones removed now count: a draft already pointing to an unknown
@@ -1844,7 +1854,7 @@ async fn put_playlists(
     Json(lists): Json<Vec<cg_core::Playlist>>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_edit_rundown(&id))?;
+    require(me.may(rights::RUNDOWN, &id))?;
     let mut ids = std::collections::HashSet::new();
     if lists
         .iter()
@@ -1916,7 +1926,7 @@ async fn put_guides(
     Json(g): Json<cg_core::Guides>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let frac = |v: f64| v.is_finite() && (-0.5..=1.5).contains(&v);
     if !g.vertical.iter().chain(&g.horizontal).all(|v| frac(*v))
         || !(0.0..0.5).contains(&g.action_safe)
@@ -1947,7 +1957,7 @@ async fn put_logic(
     Json(logic): Json<cg_core::logic::Logic>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     if logic.nodes.len() > 2000 {
         return Err(bad("too many nodes"));
     }
@@ -1966,7 +1976,7 @@ async fn put_design_order(
     Json(order): Json<Vec<String>>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();
     let known = |t: &String| p.templates.iter().chain(&p.drafts).any(|x| &x.id == t);
     let mut seen = std::collections::HashSet::new();
@@ -1985,7 +1995,7 @@ async fn put_formats(
     Json(formats): Json<Vec<cg_core::Format>>,
 ) -> ApiResult<StatusCode> {
     let _edit = s.edits.lock().await;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let mut ids = std::collections::HashSet::from([cg_core::MAIN_FORMAT.to_string()]);
     for f in &formats {
         if !valid_id(&f.id) || !ids.insert(f.id.clone()) || f.name.trim().is_empty() {
@@ -2126,7 +2136,7 @@ async fn render_video(
     CurrentUser(me): CurrentUser,
     Json(req): Json<crate::render::RenderRequest>,
 ) -> ApiResult<Response> {
-    require(me.role != Role::Viewer)?;
+    require(me.has(rights::RENDER))?;
     let p = visible_project(&s, &me, &req.project_id).await?;
     let name: String = p
         .template(&req.template_id)
@@ -2179,7 +2189,7 @@ async fn render_values(
     CurrentUser(me): CurrentUser,
     Json(q): Json<ValuesQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    require(me.role != Role::Viewer)?;
+    require(me.has(rights::RENDER))?;
     let p = visible_project(&s, &me, &q.project_id).await?;
     let t = p
         .template(&q.template_id)
@@ -2200,7 +2210,7 @@ async fn start_render(
     CurrentUser(me): CurrentUser,
     Json(req): Json<crate::render::RenderRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    require(me.role != Role::Viewer)?;
+    require(me.has(rights::RENDER))?;
     let p = visible_project(&s, &me, &req.project_id).await?;
     let name = p
         .template(&req.template_id)
@@ -2310,17 +2320,18 @@ async fn channel_state(
 
 // ---------- production stations, simulations ----------
 
-/// May `me` drive this channel, or simulation (one without output: an operator's role).
-pub(crate) fn may_drive(me: &User, id: &str) -> bool {
-    match crate::sim::real(id) {
-        crate::sim::NO_OUTPUT => matches!(me.role, Role::Admin | Role::Designer | Role::Operator),
-        c => me.can_operate(c),
-    }
+/// May `me` do this (`right`) on this channel, or simulation (one without output: the right alone).
+fn may_drive(me: &User, id: &str, right: &str) -> bool {
+    me.has(right)
+        && match crate::sim::real(id) {
+            crate::sim::NO_OUTPUT => true,
+            c => me.sees_channel(c),
+        }
 }
 
 /// Whether `me` (acting as `actor`, from a production station or not) may
-/// drive this channel or their simulation now: it is theirs to see, their
-/// role allows it, a person is at a production station for a real channel,
+/// drive this channel or their simulation now: it is theirs to see, they
+/// have the right of this gesture (`right`), a person is at a production station for a real channel,
 /// and the project loaded there is one they see. Every way of driving a
 /// channel (HTTP, WebSocket, programmed takes, `/api/v1`) asks this.
 pub(crate) async fn authorize_drive(
@@ -2329,9 +2340,10 @@ pub(crate) async fn authorize_drive(
     actor: &crate::antenna::Actor,
     on_station: bool,
     id: &str,
+    right: &str,
 ) -> ApiResult<std::sync::Arc<crate::state::ChannelRt>> {
     visible_channel(me, id)?;
-    require(may_drive(me, id))?;
+    require(may_drive(me, id, right))?;
     on_air_from(actor, on_station, id)?;
     sees_loaded(s, me, id).await?;
     s.channel_or_sim(id).ok_or_else(|| not_found("channel"))
@@ -2345,8 +2357,9 @@ pub(crate) async fn authorize_air(
     actor: &crate::antenna::Actor,
     station: &OnStation,
     id: &str,
+    right: &str,
 ) -> ApiResult<std::sync::Arc<crate::state::ChannelRt>> {
-    let ch = authorize_drive(s, me, actor, station.drives(s, id), id).await?;
+    let ch = authorize_drive(s, me, actor, station.drives(s, id), id, right).await?;
     if let Some(v) = &station.0 {
         if crate::hands::concerns(actor) && !crate::sim::is_sim(id) {
             s.claim_hand(id, v.hand(actor))
@@ -2428,9 +2441,8 @@ async fn simulate(
 ) -> ApiResult<Json<SimulateReply>> {
     if let Some(c) = &r.channel_id {
         visible_channel(&me, c)?;
-        require(me.can_operate(c))?;
     }
-    require(me.can_edit_rundown(&r.project_id))?;
+    require(me.may(rights::OPERATE, &r.project_id))?;
     // On a station that has this channel (a project without output: any that drives one).
     let real = match &r.channel_id {
         Some(c) => station.drives(&s, c),
@@ -2475,7 +2487,15 @@ async fn take_hand(
     station: OnStation,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    authorize_drive(
+        &s,
+        &me,
+        &actor,
+        station.drives(&s, &id),
+        &id,
+        rights::OPERATE,
+    )
+    .await?;
     s.channel(&id).ok_or_else(|| not_found("channel"))?;
     let v = station.0.filter(|_| crate::hands::concerns(&actor));
     let v = v.ok_or_else(|| bad("only a station takes the control of a channel"))?;
@@ -2500,13 +2520,13 @@ async fn load_project(
     let loads = station.loads(&s, &id);
     if !loads && station.0.is_some() && crate::hands::concerns(&actor) {
         visible_channel(&me, &id)?;
-        require(may_drive(&me, &id))?;
+        require(may_drive(&me, &id, rights::LOAD))?;
         return Err(not_prepared(&id));
     }
-    let ch = authorize_drive(&s, &me, &actor, loads, &id).await?;
+    let ch = authorize_drive(&s, &me, &actor, loads, &id, rights::LOAD).await?;
     // Graphics are on air: loading takes them off.
     if !ch.state.read().await.layers.is_empty() {
-        authorize_air(&s, &me, &actor, &station, &id).await?;
+        authorize_air(&s, &me, &actor, &station, &id, rights::LOAD).await?;
     }
     if let Some(pid) = &l.project_id {
         require(me.sees_project(pid))?;
@@ -2523,7 +2543,7 @@ async fn channel_command(
     Path(id): Path<String>,
     Json(cmd): Json<cg_core::playout::Routed>,
 ) -> ApiResult<impl IntoResponse> {
-    authorize_air(&s, &me, &actor, &station, &id).await?;
+    authorize_air(&s, &me, &actor, &station, &id, rights::OPERATE).await?;
     s.command_on(&id, cmd.command, cmd.buses, &actor)
         .await
         .map(Json)
@@ -2540,7 +2560,15 @@ async fn channel_warm(
     Path(id): Path<String>,
     Json(cmd): Json<cg_core::playout::Routed>,
 ) -> ApiResult<impl IntoResponse> {
-    authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    authorize_drive(
+        &s,
+        &me,
+        &actor,
+        station.drives(&s, &id),
+        &id,
+        rights::OPERATE,
+    )
+    .await?;
     if let Some(p) = s.channel(&id).and_then(|ch| ch.loaded.get()) {
         crate::warm::take(&s, &id, &p, cmd.command);
     }
@@ -2606,7 +2634,7 @@ async fn channel_undo(
     station: OnStation,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    authorize_air(&s, &me, &actor, &station, &id).await?;
+    authorize_air(&s, &me, &actor, &station, &id, rights::OPERATE).await?;
     s.undo(&id, &actor).await.map(Json).map_err(bad)
 }
 
@@ -2628,7 +2656,7 @@ async fn take_zone(
     station: OnStation,
     Path((id, zone)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    authorize_air(&s, &me, &actor, &station, &id).await?;
+    authorize_air(&s, &me, &actor, &station, &id, rights::OPERATE).await?;
     s.set_zone_lock(&id, &zone, Some(&me)).map_err(bad)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2640,9 +2668,17 @@ async fn free_zone(
     station: OnStation,
     Path((id, zone)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    let ch = authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    let ch = authorize_drive(
+        &s,
+        &me,
+        &actor,
+        station.drives(&s, &id),
+        &id,
+        rights::OPERATE,
+    )
+    .await?;
     let holder = ch.ops.locks().into_iter().find(|l| l.zone == zone);
-    require(holder.is_none_or(|l| l.user_id == me.id || me.role == Role::Admin))?;
+    require(holder.is_none_or(|l| l.user_id == me.id || me.is_admin()))?;
     s.set_zone_lock(&id, &zone, None).map_err(bad)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2666,7 +2702,7 @@ async fn item_command(
     Path((id, item, action)): Path<(String, String, String)>,
     body: Option<Json<ItemBody>>,
 ) -> ApiResult<impl IntoResponse> {
-    let ch = authorize_air(&s, &me, &actor, &station, &id).await?;
+    let ch = authorize_air(&s, &me, &actor, &station, &id, rights::OPERATE).await?;
     let pid = ch
         .project_id
         .read()
@@ -2913,7 +2949,7 @@ async fn upload_font(
     Path(name): Path<String>,
     body: Bytes,
 ) -> ApiResult<Json<serde_json::Value>> {
-    require(matches!(me.role, Role::Admin | Role::Designer))?;
+    require(me.has(rights::SHARED))?;
     let lower = name.to_lowercase();
     if !valid_asset_name(&name)
         || ![".ttf", ".otf", ".woff", ".woff2", ".ttc"]
@@ -2944,7 +2980,7 @@ async fn delete_font(
     CurrentUser(me): CurrentUser,
     Path(name): Path<String>,
 ) -> ApiResult<StatusCode> {
-    require(matches!(me.role, Role::Admin | Role::Designer))?;
+    require(me.has(rights::SHARED))?;
     if !valid_asset_name(&name) {
         return Err(bad("invalid font name"));
     }
@@ -3001,10 +3037,12 @@ async fn put_asset(
     body: Bytes,
 ) -> ApiResult<Json<BTreeMap<&'static str, String>>> {
     // Operators upload pictures for image fields too.
-    require(me.role != Role::Viewer)?;
+    require(me.has(rights::UPLOAD))?;
     if !valid_asset_name(&name) {
         return Err(bad("invalid asset name"));
     }
+    // Remplacer un fichier commun change tous les projets qui s'en servent.
+    require(me.has(rights::SHARED) || !s.assets_dir().join(&name).exists())?;
     let n = body.len() as u64;
     crate::space::check(&s, n, n, crate::space::french(&me)).await?;
     crate::space::forget();
@@ -3032,7 +3070,7 @@ struct SystemInfo {
     data_dir: String,
     uptime_secs: u64,
     timezone: String,
-    /// Admins only.
+    /// For those who set the system or the cameras.
     config: Option<ServerConfig>,
 }
 
@@ -3043,7 +3081,7 @@ async fn get_system(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Js
         uptime_secs: s.started_at.elapsed().map(|d| d.as_secs()).unwrap_or(0),
         timezone: server_timezone(&s),
         // Re-read so the loaded projects are current; never its secrets.
-        config: me.is_admin().then(|| {
+        config: (me.is_admin() || me.has(rights::CAMERAS)).then(|| {
             let mut c = ServerConfig::load(&s.data_dir);
             c.hide_secrets();
             c
@@ -3057,12 +3095,20 @@ async fn put_system_config(
     CurrentUser(me): CurrentUser,
     Json(mut cfg): Json<ServerConfig>,
 ) -> ApiResult<StatusCode> {
-    require(me.is_admin())?;
+    require(me.is_admin() || me.has(rights::CAMERAS))?;
     // The video inputs are the sources the Core gives (its Access tab), whatever the page sent.
     crate::access::apply_known(&mut cfg);
     // The destinations of the Core are those it gives each picture, whatever the page sent.
     crate::dests::apply_known(&mut cfg);
     cfg.normalize();
+    let dir = s.data_dir.clone();
+    let before = ServerConfig::load(&dir);
+    // The cameras' passwords sent back hidden: those saved.
+    cfg.keep_secrets(&before);
+    // La page envoie tous les réglages : à chacun le droit de ce qu'il change.
+    let changed = cfg.changes(&before);
+    require(!changed.cameras || me.has(rights::CAMERAS))?;
+    require(!changed.others || me.is_admin())?;
     // A camera just added: the delay at the mixer it would need at first, set.
     crate::cameras::set_mixer(
         &mut cfg,
@@ -3076,10 +3122,6 @@ async fn put_system_config(
             c.project_id = ch.project_id.read().await.clone();
         }
     }
-    let dir = s.data_dir.clone();
-    let before = ServerConfig::load(&dir);
-    // The cameras' passwords sent back hidden: those saved.
-    cfg.keep_secrets(&before);
     // Channels removed: their programmed takes and their place in the users' scopes go.
     let removed: Vec<String> = before
         .channels
@@ -3208,11 +3250,11 @@ async fn list_sources(
     )
 }
 
-/// May `me` change this connector: a project's, its designers; a shared one, those who create projects.
+/// May `me` change this connector: those who manage the data sources (a project's: who see it).
 fn may_edit_source(me: &crate::auth::User, project: &Option<String>) -> ApiResult<()> {
     match project {
-        Some(p) => require(me.sees_project(p) && me.can_design(p)),
-        None => require(me.can_create_projects()),
+        Some(p) => require(me.may(rights::DATA, p)),
+        None => require(me.has(rights::DATA)),
     }
 }
 
@@ -3316,7 +3358,7 @@ async fn push_value(
     Path(id): Path<String>,
     body: Bytes,
 ) -> ApiResult<StatusCode> {
-    require(me.role != Role::Viewer)?;
+    require(me.can_feed_data())?;
     let src = visible_source(&s, &me, &id)?;
     let crate::datasources::Kind::Push { format } = src.kind else {
         return Err(bad(
@@ -3336,7 +3378,7 @@ async fn refresh_source(
 ) -> ApiResult<StatusCode> {
     visible_source(&s, &me, &id)?;
     // A fetch costs (paid services): not for viewers.
-    require(me.role != Role::Viewer)?;
+    require(me.can_feed_data())?;
     s.data.refresh(&id);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -3354,7 +3396,7 @@ async fn test_source(
     CurrentUser(me): CurrentUser,
     Json(src): Json<Source>,
 ) -> ApiResult<Json<TestResult>> {
-    require(me.can_create_projects())?;
+    require(me.has(rights::DATA))?;
     let res = tokio::task::spawn_blocking(move || crate::datasources::fetch(&src))
         .await
         .map_err(internal)?;
@@ -3780,7 +3822,7 @@ async fn ws_session_on(s: &Shared, socket: WebSocket, viewer: &Viewer, socket_id
                     }
                     Event::Presence { .. } => viewer.user.is_some(),
                     Event::ZoneLocks { channel_id, .. } | Event::Hand { channel_id, .. } => viewer.user.is_some() && viewer.sees_channel(channel_id),
-                    Event::AsRun { entry } => viewer.user.as_ref().is_some_and(|u| entry.project_id.is_empty() || u.sees_project(&entry.project_id)) && viewer.sees_channel(&entry.channel_id),
+                    Event::AsRun { entry } => viewer.user.as_ref().is_some_and(|u| u.has(rights::ASRUN) && (entry.project_id.is_empty() || u.sees_project(&entry.project_id))) && viewer.sees_channel(&entry.channel_id),
                     // Signed-in users (designer, operator, settings), not output pages.
                     Event::Data { .. } | Event::Folders { .. } => viewer.user.is_some(),
                     Event::Changed { what } => viewer.user.as_ref().is_some_and(|u| what.strip_prefix("media:").is_none_or(|p| u.sees_project(p))),
@@ -3855,7 +3897,7 @@ async fn ws_session_on(s: &Shared, socket: WebSocket, viewer: &Viewer, socket_id
                             match &now {
                                 Some(u) => {
                                     let actor = crate::antenna::Actor::user(u);
-                                    match authorize_air(&s, u, &actor, &viewer.station, &channel_id).await {
+                                    match authorize_air(&s, u, &actor, &viewer.station, &channel_id, rights::OPERATE).await {
                                         Ok(_) => s.command_on(&channel_id, command, buses, &actor).await.err(),
                                         Err((_, e)) => Some(e),
                                     }

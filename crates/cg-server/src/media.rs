@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
 use crate::api::{bad, internal, not_found, require, valid_asset_name, visible_project, ApiResult};
-use crate::auth::{CurrentUser, Role, User};
+use crate::auth::CurrentUser;
+use crate::rights;
 use crate::state::{Event, Shared};
 
 /// Largest upload (videos).
@@ -317,11 +318,6 @@ async fn remove(s: &Shared, dir: &FsPath, name: &str, lib: &str) -> ApiResult<St
     }
 }
 
-fn can_upload(me: &User) -> bool {
-    // Operators upload pictures for image fields too.
-    me.role != Role::Viewer
-}
-
 async fn list_shared(
     State(s): State<Shared>,
     CurrentUser(_): CurrentUser,
@@ -346,7 +342,7 @@ async fn put_shared(
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult<Json<MediaFile>> {
-    require(can_upload(&me))?;
+    require(me.has(rights::UPLOAD))?;
     // A file every project may use: replaced by those who see them all.
     if valid_asset_name(&name) && s.assets_dir().join(&name).is_file() && !me.can_edit_shared() {
         return Err((
@@ -389,7 +385,7 @@ async fn put_project(
     body: Body,
 ) -> ApiResult<Json<MediaFile>> {
     visible_project(&s, &me, &id).await?;
-    require(can_upload(&me))?;
+    require(me.has(rights::UPLOAD))?;
     let fr = crate::space::french(&me);
     let r = store(
         &s,
@@ -534,7 +530,8 @@ async fn put_sequence(
     Path((id, name)): Path<(String, String)>,
     body: axum::body::Bytes,
 ) -> ApiResult<Json<Sequence>> {
-    sequence(&s, &me, &id, &name, body).await
+    let may = me.has(rights::UPLOAD);
+    sequence(&s, &me, may, &id, &name, body).await
 }
 
 #[derive(Deserialize)]
@@ -564,19 +561,22 @@ async fn post_sequence_from(
     let body = tokio::fs::read(dir.join(&name))
         .await
         .map_err(|_| not_found("file"))?;
-    sequence(&s, &me, &id, &name, body.into()).await
+    // Un fichier déjà là, choisi dans le Designer : son geste aussi.
+    let may = me.has(rights::UPLOAD) || me.has(rights::DESIGN);
+    sequence(&s, &me, may, &id, &name, body.into()).await
 }
 
 async fn sequence(
     s: &Shared,
     me: &crate::auth::User,
+    may: bool,
     id: &str,
     name: &str,
     body: axum::body::Bytes,
 ) -> ApiResult<Json<Sequence>> {
     let (s, id, name) = (s.clone(), id.to_string(), name.to_string());
     visible_project(&s, me, &id).await?;
-    require(can_upload(me))?;
+    require(may)?;
     // The frames' base name: the file's, cleaned.
     let stem: String = name
         .rsplit_once('.')
@@ -657,7 +657,7 @@ async fn delete_project(
     Path((id, name)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     visible_project(&s, &me, &id).await?;
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     let r = remove(&s, &project_dir(&s, &id), &name, &id).await?;
     s.changed(format!("media:{id}"));
     Ok(r)
@@ -702,7 +702,7 @@ async fn put_folders(
     CurrentUser(me): CurrentUser,
     Json(mut f): Json<Folders>,
 ) -> ApiResult<Json<Folders>> {
-    require(me.can_create_projects())?;
+    require(me.has(rights::PROJECTS))?;
     let _guard = FOLDERS.lock().await;
     let mut names = Vec::new();
     for n in f.folders.iter().map(|n| n.trim()) {
@@ -865,7 +865,7 @@ async fn put_shared_folders(
     CurrentUser(me): CurrentUser,
     Json(f): Json<LibraryFolders>,
 ) -> ApiResult<Json<LibraryFolders>> {
-    require(can_upload(&me))?;
+    require(me.has(rights::UPLOAD))?;
     save_library_folders(&s, SHARED, f).await
 }
 
@@ -885,7 +885,7 @@ async fn put_project_folders(
     Json(f): Json<LibraryFolders>,
 ) -> ApiResult<Json<LibraryFolders>> {
     visible_project(&s, &me, &id).await?;
-    require(can_upload(&me))?;
+    require(me.has(rights::UPLOAD))?;
     save_library_folders(&s, &id, f).await
 }
 

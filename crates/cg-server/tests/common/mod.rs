@@ -17,10 +17,35 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 /// The rights Graphics declares to the Core.
-pub const RIGHT_ACCESS: &str = "graphics.access";
-pub const RIGHT_OPERATE: &str = "graphics.operate";
-pub const RIGHT_DESIGN: &str = "graphics.design";
-pub const RIGHT_ADMIN: &str = "graphics.admin";
+/// (`strata-app.toml`), by the roles of the tests: each has those of the one
+/// before (as the Core gives them to the groups it had).
+pub const RIGHTS: &[&str] = &[
+    // viewer
+    "graphics.access",
+    "graphics.asrun",
+    "graphics.export",
+    // operator
+    "graphics.operate",
+    "graphics.load",
+    "graphics.schedule",
+    "graphics.rundown",
+    "graphics.upload",
+    "graphics.render",
+    "graphics.social",
+    "graphics.social.rules",
+    // designer
+    "graphics.design",
+    "graphics.publish",
+    "graphics.projects",
+    "graphics.projects.delete",
+    "graphics.shared",
+    "graphics.data",
+    "graphics.social.accounts",
+    // admin
+    "graphics.cameras",
+    "graphics.keys",
+    "graphics.admin",
+];
 
 /// The cookie of the Core's own session, which the browser sends with every
 /// request and the Core passes on.
@@ -234,13 +259,13 @@ impl Person {
         }
     }
 
-    /// The rights of a role (`admin`, `designer`, `operator`, `viewer`).
+    /// The rights of a role of the tests (`admin`, `designer`, `operator`, `viewer`).
     pub fn rights_of(role: &str) -> &'static [&'static str] {
         match role {
-            "admin" => &[RIGHT_ACCESS, RIGHT_ADMIN],
-            "designer" => &[RIGHT_ACCESS, RIGHT_DESIGN],
-            "operator" => &[RIGHT_ACCESS, RIGHT_OPERATE],
-            "viewer" => &[RIGHT_ACCESS],
+            "admin" => RIGHTS,
+            "designer" => &RIGHTS[..18],
+            "operator" => &RIGHTS[..11],
+            "viewer" => &RIGHTS[..3],
             _ => panic!("no role {role}"),
         }
     }

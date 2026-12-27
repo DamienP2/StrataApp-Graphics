@@ -787,7 +787,7 @@ pub async fn sweep(
     UrlPath(id): UrlPath<String>,
     Json(body): Json<Body>,
 ) -> Response {
-    if !me.is_admin() {
+    if !me.has(crate::rights::CAMERAS) {
         return StatusCode::FORBIDDEN.into_response();
     }
     if let Act::Stop = body.act {

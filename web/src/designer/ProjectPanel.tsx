@@ -4,7 +4,7 @@ import { Dropdown } from '../ui/Dropdown';
 import { History, Link2, MoreHorizontal, Pencil, Plus, RotateCcw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Project } from '../engine/types';
-import { api, useApp } from '../store';
+import { api, has, useApp } from '../store';
 import { confirmDialog, promptDialog } from '../ui/dialogs';
 import { NumberField, Segmented } from '../ui/fields';
 import { useDesigner } from './designerStore';
@@ -232,6 +232,7 @@ function noteText(note: string): string {
 
 /** History of the project's versions, in the top bar: a button and its list. */
 export function ProjectHistory({ project, readOnly }: { project: Project; readOnly: boolean }) {
+  const publishes = useApp((s) => has(s.auth?.user, 'publish'));
   const toast = useApp((s) => s.toast);
   const [versions, setVersions] = useState<Version[] | null>(null);
   const [open, setOpen] = useState(false);
@@ -316,7 +317,7 @@ export function ProjectHistory({ project, readOnly }: { project: Project; readOn
                     {v.by} · {ago(v.at)}
                   </span>
                 </span>
-                {!readOnly && (
+                {!readOnly && publishes && (
                   <button className="pjp-restore" title={t('Restore this version (the current state is kept first)')} onClick={() => restore(v)}>
                     <RotateCcw size={12} /> {t('Restore')}
                   </button>

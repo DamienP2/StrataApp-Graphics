@@ -637,7 +637,15 @@ pub async fn create(
     UrlPath(id): UrlPath<String>,
     Json(input): Json<NewEntry>,
 ) -> ApiResult<(StatusCode, Json<Scheduled>)> {
-    crate::api::authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    crate::api::authorize_drive(
+        &s,
+        &me,
+        &actor,
+        station.drives(&s, &id),
+        &id,
+        crate::rights::SCHEDULE,
+    )
+    .await?;
     let ch = s.channel(&id).ok_or_else(|| not_found("channel"))?;
     let pid = match input.project_id {
         Some(p) => p,
@@ -712,7 +720,15 @@ pub async fn delete(
     station: crate::stations::OnStation,
     UrlPath((id, sid)): UrlPath<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    crate::api::authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    crate::api::authorize_drive(
+        &s,
+        &me,
+        &actor,
+        station.drives(&s, &id),
+        &id,
+        crate::rights::SCHEDULE,
+    )
+    .await?;
     let gone = s.schedule.edit(|items| {
         let before = items.len();
         // Not one of a project out of the user's scope (it does not show).
@@ -740,7 +756,15 @@ pub async fn patch(
     UrlPath((id, sid)): UrlPath<(String, String)>,
     Json(p): Json<Patch>,
 ) -> ApiResult<Json<Scheduled>> {
-    crate::api::authorize_drive(&s, &me, &actor, station.drives(&s, &id), &id).await?;
+    crate::api::authorize_drive(
+        &s,
+        &me,
+        &actor,
+        station.drives(&s, &id),
+        &id,
+        crate::rights::SCHEDULE,
+    )
+    .await?;
     let (tz, rate, now) = (s.tz(), s.rate_of(&id), now_ms());
     let entry = s.schedule.edit(|items| {
         let e = items

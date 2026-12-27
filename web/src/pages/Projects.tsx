@@ -2,7 +2,7 @@ import { FormatButtons } from '../designer/ProjectPanel';
 import { ArrowLeft, Check, CheckSquare, ChevronRight, Clock, Copy, Database, GraduationCap, Download, Folder, FolderInput, FolderOpen, FolderPlus, Library as LibraryIcon, Inbox, Layers, LayoutGrid, MonitorPlay, MoreHorizontal, PenTool, Pencil, Plus, Radio, Search, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FrameRate, ProjectSummary } from '../engine/types';
-import { api, can, useApp } from '../store';
+import { api, can, opens, useApp } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 import { navigate, projectPath, type ProjectPage } from '../router';
 import { confirmDialog, promptDialog } from '../ui/dialogs';
@@ -270,6 +270,12 @@ export function Projects() {
   const metrics = useMetrics();
   const user = auth?.user;
   const design = can.design(user);
+  const creates = can.projects(user);
+  const deletes = can.projectsDelete(user);
+  // Les projets se choisissent pour les ranger ou les supprimer.
+  const picks = creates || deletes;
+  // Les pages du menu d'un projet.
+  const pages = can.data(user) || opens.media(user);
   const [dialog, setDialog] = useState<{ from?: ProjectSummary } | null>(null);
   const [examples, setExamples] = useState(false);
   const [view, setView] = useState<View>({ kind: 'all' });
@@ -327,7 +333,7 @@ export function Projects() {
 
   // Esc empties the selection, Ctrl/Cmd+A takes every project shown.
   useEffect(() => {
-    if (!design) return;
+    if (!picks) return;
     const key = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable]');
       if (typing || document.querySelector('.modal-back')) return;
@@ -491,7 +497,7 @@ export function Projects() {
   // Drop target: a folder (name), or the top level (null). A selected project carries the whole selection.
   const drop = (target: string | null) => ({
     onDragOver: (e: React.DragEvent) => {
-      if (!design || !e.dataTransfer.types.includes('application/x-strata-project')) return;
+      if (!creates || !e.dataTransfer.types.includes('application/x-strata-project')) return;
       e.preventDefault();
       setDropOn(target ?? '');
     },
@@ -531,7 +537,7 @@ export function Projects() {
         {navItem('unfiled', { kind: 'unfiled' }, <Inbox size={15} />, t('Not in a folder'), count(null), null)}
         <NavSection
           actions={
-            design && (
+            creates && (
               <button className="icon-btn ghost" title={t('New folder')} onClick={newFolder}>
                 <FolderPlus size={14} />
               </button>
@@ -548,7 +554,7 @@ export function Projects() {
             f,
             count(f),
             f,
-            design && (
+            creates && (
               <span className="lib-nav-actions">
                 <button className="icon-btn ghost" title={t('Rename')} onClick={(e) => (e.stopPropagation(), renameFolder(f))}>
                   <Pencil size={12} />
@@ -571,7 +577,7 @@ export function Projects() {
               <p className="muted">{tn(shown.length, '{n} project', '{n} projects')}</p>
             </div>
             <div className="spacer" />
-            {design && (
+            {creates && (
               <>
                 <button className="btn" title={t('Ready-to-air graphics packages to start from')} onClick={() => setExamples(true)}>
                   <GraduationCap size={14} /> {t('Examples')}
@@ -598,7 +604,7 @@ export function Projects() {
                 </button>
               )}
               <div className="spacer" />
-              <div className="menu-wrap">
+              {creates && <div className="menu-wrap">
                 <button className="btn small" disabled={busy || !selected.size} onClick={() => setMenu(menu === '@bulk' ? null : '@bulk')}>
                   <FolderInput size={13} /> {t('Move to')}
                 </button>
@@ -618,15 +624,17 @@ export function Projects() {
                     </button>
                   </div>
                 )}
-              </div>
-              {selected.size > 0 && (
+              </div>}
+              {creates && selected.size > 0 && (
                 <button className="btn small" disabled={busy} onClick={() => void newFolderWithSelection()}>
                   <FolderPlus size={13} /> {t('New folder with them')}
                 </button>
               )}
-              <button className="btn small danger" disabled={busy || !selected.size} onClick={() => void removeAll(picked)}>
-                <Trash2 size={13} /> {busy ? t('Deleting…') : t('Delete')}
-              </button>
+              {deletes && (
+                <button className="btn small danger" disabled={busy || !selected.size} onClick={() => void removeAll(picked)}>
+                  <Trash2 size={13} /> {busy ? t('Deleting…') : t('Delete')}
+                </button>
+              )}
             </div>
           ) : (
             <div className="media-toolbar">
@@ -635,7 +643,7 @@ export function Projects() {
                 <input value={query} placeholder={t('Search projects')} onChange={(e) => setQuery(e.target.value)} />
               </label>
               <div className="spacer" />
-              {design && shown.length > 0 && (
+              {picks && shown.length > 0 && (
                 <button className="btn small ghost" title={t('Pick projects to delete or move them together (Ctrl+A: all)')} onClick={() => setPicking(true)}>
                   <CheckSquare size={13} /> {t('Select')}
                 </button>
@@ -681,7 +689,7 @@ export function Projects() {
                 <div
                   key={p.id}
                   className={`project-card ${isOn ? 'picked' : ''} ${menu === p.id ? 'ux3-menu-open' : ''}`}
-                  draggable={design}
+                  draggable={creates}
                   onDragStart={(e) => {
                     const ids = isOn ? [...selected] : [p.id];
                     e.dataTransfer.setData('application/x-strata-project', ids.join('\n'));
@@ -721,7 +729,7 @@ export function Projects() {
                       )
                     )}
                   </a>
-                  {design && (
+                  {picks && (
                     <button
                       className={`project-check ${isOn ? 'on' : ''}`}
                       title={isOn ? t('Unselect') : t('Select (Shift: all the projects between)')}
@@ -734,7 +742,7 @@ export function Projects() {
                   <div className="project-body">
                     <div className="project-head">
                       <strong>{p.name}</strong>
-                      <div className="menu-wrap" onPointerDown={(e) => e.stopPropagation()}>
+                      {(pages || picks || can.export(user)) && <div className="menu-wrap" onPointerDown={(e) => e.stopPropagation()}>
                         <button className={`icon-btn ghost ${menu === p.id ? 'on' : ''}`} title={t('More')} aria-expanded={menu === p.id} onClick={() => setMenu(menu === p.id ? null : p.id)}>
                           <MoreHorizontal size={16} />
                         </button>
@@ -756,16 +764,20 @@ export function Projects() {
                             </CardMenu>
                           ) : (
                             <CardMenu page={0}>
-                              {page('data', <Database size={13} />, t('Data'), design)}
-                              {page('media', <LibraryIcon size={13} />, t('Library'), can.operate(user))}
-                              <div className="menu-sep" />
-                              <a href={`/api/projects/${encodeURIComponent(p.id)}/export?full=true`} onClick={() => setMenu(null)}>
-                                <Download size={13} /> {t('Export')}
-                              </a>
-                              <a href={`/api/projects/${encodeURIComponent(p.id)}/export`} onClick={() => setMenu(null)}>
-                                <Download size={13} /> {t('Export without the pictures')}
-                              </a>
-                              {design && (
+                              {page('data', <Database size={13} />, t('Data'), can.data(user))}
+                              {page('media', <LibraryIcon size={13} />, t('Library'), opens.media(user))}
+                              {can.export(user) && (
+                                <>
+                                  {pages && <div className="menu-sep" />}
+                                  <a href={`/api/projects/${encodeURIComponent(p.id)}/export?full=true`} onClick={() => setMenu(null)}>
+                                    <Download size={13} /> {t('Export')}
+                                  </a>
+                                  <a href={`/api/projects/${encodeURIComponent(p.id)}/export`} onClick={() => setMenu(null)}>
+                                    <Download size={13} /> {t('Export without the pictures')}
+                                  </a>
+                                </>
+                              )}
+                              {creates && (
                                 <>
                                   <button onClick={() => (setDialog({ from: p }), setMenu(null))}>
                                     <Copy size={13} /> {t('Duplicate')}
@@ -774,7 +786,11 @@ export function Projects() {
                                     <FolderInput size={13} /> {t('Move…')}
                                     <ChevronRight size={13} className="ux3-sub-chev" />
                                   </button>
-                                  <div className="menu-sep" />
+                                </>
+                              )}
+                              {deletes && (
+                                <>
+                                  {(creates || can.export(user) || pages) && <div className="menu-sep" />}
                                   <button className="danger" onClick={() => (void removeAll([p]), setMenu(null))}>
                                     <Trash2 size={13} /> {t('Delete')}
                                   </button>
@@ -782,7 +798,7 @@ export function Projects() {
                               )}
                             </CardMenu>
                           ))}
-                      </div>
+                      </div>}
                     </div>
                     <p className="project-desc">{p.description || <span className="muted">{t('No description')}</span>}</p>
                     <div className="project-meta">
@@ -803,7 +819,7 @@ export function Projects() {
                   </div>
                   <div className="project-links ux3-two">
                     {link('designer', <PenTool size={15} />, t('Designer'), design)}
-                    {link('operator', <Radio size={15} />, t('Operator'), can.operate(user))}
+                    {link('operator', <Radio size={15} />, t('Operator'), opens.operator(user))}
                   </div>
                 </div>
               );

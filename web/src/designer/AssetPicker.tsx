@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link2, Search, Sparkles, Upload, X } from 'lucide-react';
-import { api, mediaUrl, uploadAsset, useApp, type MediaFile } from '../store';
+import { api, has, mediaUrl, uploadAsset, useApp, type MediaFile } from '../store';
 import { PictureLibrary } from './PictureLibrary';
 import { t } from '../i18n';
 
@@ -65,7 +65,7 @@ const KIND: Record<LibraryKind, { keep: (m: MediaFile) => boolean; accept: strin
 export function AssetLibrary({ title, value, onClose, onChoose, kind = 'image' }: { title: string; value: string; onClose: () => void; onChoose: (src: string) => void; kind?: LibraryKind }) {
   const projectId = useApp((s) => s.projectId);
   const toast = useApp((s) => s.toast);
-  const mayAdd = useApp((s) => s.auth?.user?.prepares !== false);
+  const mayAdd = useApp((s) => has(s.auth?.user, 'upload') && s.auth?.user?.prepares !== false);
   const [lists, setLists] = useState<Record<Tab, MediaFile[]>>({ project: [], shared: [], library: [] });
   const [tab, setTab] = useState<Tab>(projectId ? 'project' : 'shared');
   const [q, setQ] = useState('');

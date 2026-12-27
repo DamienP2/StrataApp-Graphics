@@ -21,7 +21,7 @@ import { CentreModeContext } from '../widgets/kit';
 import { Centre, OperatorBound, StartStatus } from '../widgets/centre';
 import { LiveTime, useTicker } from '../engine/LiveTime';
 import { formatFor, inFormat, projectFormats } from '../engine/formats';
-import { api, can, hasChannel, preparesChannel, thumbnailUrl, useApp, type Live } from '../store';
+import { api, can, has, hasChannel, preparesChannel, thumbnailUrl, useApp, type Live } from '../store';
 import { friendlyError } from '../ui/serverError';
 import { Placed, Program } from '../output/Program';
 import { ColorField, NumberField, Segmented, TextInput } from '../ui/fields';
@@ -323,9 +323,9 @@ export function Operator({ channelId }: { channelId: string | null }) {
   const driven = simulation ? simId : channelId;
   const liveState = useApp((s) => (driven ? s.live[driven] : undefined));
   const allLayers = liveState?.state.layers ?? {};
-  // Editing the rundown needs the rights, from a computer that prepares the channel; going on air needs an output.
+  // Editing the rundown needs its right, from a computer that prepares the channel; going on air needs an output.
   const prepares = useApp((s) => (channelId ? preparesChannel(s, channelId) : s.auth?.user?.prepares !== false)) || training;
-  const canEdit = mayOperate && prepares;
+  const canEdit = has(auth?.user, 'rundown') && prepares;
   const mayAir = mayOperate && !!driven;
   // Another station has the hand of the channel: nothing goes on air from here until it is taken.
   const held = useApp((s) => !simulation && !!channelId && !!s.hands[channelId] && s.hands[channelId].id !== s.handId);
@@ -760,7 +760,7 @@ export function Operator({ channelId }: { channelId: string | null }) {
                 lockedBy={lockOf(r)}
                 takeOver={lockOf(r) && channelId ? <TakeOver channelId={channelId} lock={lockOf(r)!} operate={operate} /> : undefined}
                 schedule={(editAt, onClose) => <ScheduleCell channelId={channelId} project={project} item={r} editAt={editAt} onClose={onClose} />}
-                canSchedule={!!channelId && mayAir && !simulation && !lockOf(r)}
+                canSchedule={!!channelId && can.schedule(auth?.user) && !simulation && !lockOf(r)}
                 editable={canEdit}
                 onSelect={() => setCued(r.id)}
                 onTake={() => takeItem(r)}
@@ -1990,7 +1990,7 @@ function DataBlock({ template, fields, item, draft, canEdit, onRead, onMode, chi
               {used.map((s) => (
                 <label key={s.id}>
                   <span className="muted small">{t('{name} checked every', { name: s.name })}</span>
-                  {can.design(auth?.user) && 'type' in s ? (
+                  {can.data(auth?.user) && 'type' in s ? (
                     <Dropdown
                       value={String(s.interval)}
                       title={t('How often the server reads the source (for every graphic using it)')}
@@ -2498,7 +2498,7 @@ function InControl({ channelId, mayTake }: { channelId: string; mayTake: boolean
 /** In the project's top bar: the output and its web page. */
 function TopControls({ channelId, onStation, mayTake }: { channelId: string | null; onStation: boolean; mayTake: boolean }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const mayOperate = useApp((s) => can.operate(s.auth?.user));
+  const mayPick = useApp((s) => can.operate(s.auth?.user) || can.load(s.auth?.user));
   const station = useApp((s) => s.station?.name);
   useEffect(() => setSlot(document.getElementById('topbar-slot')), []);
   if (!slot) return null;
@@ -2510,7 +2510,7 @@ function TopControls({ channelId, onStation, mayTake }: { channelId: string | nu
         </span>
       )}
       {/* Only a production station chooses the project's output (among its channels). */}
-      {onStation && mayOperate && <OutputSelect channelId={channelId} />}
+      {onStation && mayPick && <OutputSelect channelId={channelId} />}
       {onStation && channelId && <InControl channelId={channelId} mayTake={mayTake} />}
     </div>,
     slot,
@@ -2524,6 +2524,8 @@ const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: stri
   const channels = useApp(useShallow((s) => s.channels.filter((c) => hasChannel(s, c.id))));
   const prepared = useApp(useShallow((s) => channels.filter((c) => preparesChannel(s, c.id))));
   const drives = useApp((s) => s.stationChannels);
+  // Without the right to load: only the channels already on this project.
+  const loads = useApp((s) => can.load(s.auth?.user));
   // Read when asked, not followed: this list is not drawn again on each frame.
   const live = () => useApp.getState().live;
   const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name ?? t('another project');
@@ -2531,7 +2533,7 @@ const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: stri
     if (!project) return;
     if (!id) {
       // No output: the channel it had is unloaded (it shows its picture without project).
-      const cur = prepared.find((x) => x.id === channelId && x.projectId === project.id);
+      const cur = loads && prepared.find((x) => x.id === channelId && x.projectId === project.id);
       if (cur) {
         const onAir = Object.keys(live()[cur.id]?.state.layers ?? {}).length;
         if (onAir && !(await confirmDialog({ title: t('Unload {channel}?', { channel: cur.name }), message: tn(onAir, 'The {n} graphic on air on {channel} is cleared.', 'The {n} graphics on air on {channel} are cleared.', { channel: cur.name }), confirm: t('Unload'), danger: true }))) return;
@@ -2542,6 +2544,7 @@ const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: stri
     const c = channels.find((x) => x.id === id);
     if (!c) return;
     if (c.projectId !== project.id) {
+      if (!loads) return;
       const onAir = Object.keys(live()[c.id]?.state.layers ?? {}).length;
       if (
         c.projectId &&
@@ -2567,7 +2570,7 @@ const OutputSelect = memo(function OutputSelect({ channelId }: { channelId: stri
   const kinds = (c: ChannelInfo) => [...new Set(c.outputs.map((o) => o.split(' · ')[0]))].join(' · ') || t('No destination');
   // A channel whose camera is in trouble says so in the list.
   const alerts = useCameraAlerts(channels);
-  const item = (c: ChannelInfo, group: string, sub: string): DropOption<string> => ({ value: c.id, label: c.name, sub: alerts[c.id] ? `⚠ ${alerts[c.id]}` : sub, icon: dot(c), note: format(c), detail: format(c), group, disabled: c.projectId !== project?.id && airOf(c) > 0 && !drives.includes(c.id) });
+  const item = (c: ChannelInfo, group: string, sub: string): DropOption<string> => ({ value: c.id, label: c.name, sub: alerts[c.id] ? `⚠ ${alerts[c.id]}` : sub, icon: dot(c), note: format(c), detail: format(c), group, disabled: c.projectId !== project?.id && (!loads || (airOf(c) > 0 && !drives.includes(c.id))) });
   const options: DropOption<string>[] = [
     { value: '', label: t('No output'), sub: t('Preview only'), icon: dot() },
     ...channels.filter((c) => c.projectId === project?.id).map((c) => item(c, t('This project'), kinds(c))),

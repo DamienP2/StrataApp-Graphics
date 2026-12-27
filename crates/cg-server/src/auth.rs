@@ -6,16 +6,13 @@
 //! in `strata-app.toml`). The plugin listens on the machine only, behind
 //! the Core, so these headers come from the Core.
 //!
-//! The rights make the roles Graphics always had:
-//! - an admin of the servers, or `graphics.admin`: Admin (channels, API
-//!   keys, everything);
-//! - `graphics.design`: Designer (projects and templates);
-//! - `graphics.operate`: Operator (channels on air, rundowns);
-//! - the others: Viewer.
+//! Each right is one gesture (`crate::rights`): none holds another one. An
+//! admin of the servers has them all.
 //!
 //! Automation (Companion, a newsroom plugin, scripts) uses API keys
-//! (`pcg_…`, as `Authorization: Bearer` or `?key=`), made by an admin in
-//! Graphics, each with its role, on the paths the Core leaves public.
+//! (`pcg_…`, as `Authorization: Bearer` or `?key=`), made in Graphics
+//! (`graphics.keys`), each with its level (`KeyRole`), on the paths the Core
+//! leaves public.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,15 +23,13 @@ use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 
-/// The rights Graphics declares to the Core (`strata-app.toml`).
-pub const RIGHT_ADMIN: &str = "graphics.admin";
-pub const RIGHT_DESIGN: &str = "graphics.design";
-pub const RIGHT_OPERATE: &str = "graphics.operate";
-pub const RIGHT_ACCESS: &str = "graphics.access";
+use crate::rights;
 
+/// What an API key may do: one of the levels the keys always had (people
+/// have rights, one by one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Role {
+pub enum KeyRole {
     /// Everything: channels, API keys, the settings of Graphics.
     Admin,
     /// Creates and edits projects (templates); can operate channels.
@@ -45,6 +40,39 @@ pub enum Role {
     Viewer,
 }
 
+impl KeyRole {
+    /// Les droits du niveau : ce que ses clés ont toujours pu faire.
+    pub fn rights(self) -> Vec<String> {
+        const VIEWER: &[&str] = &[rights::ACCESS, rights::ASRUN, rights::EXPORT];
+        const OPERATOR: &[&str] = &[
+            rights::OPERATE,
+            rights::LOAD,
+            rights::SCHEDULE,
+            rights::RUNDOWN,
+            rights::UPLOAD,
+            rights::RENDER,
+            rights::SOCIAL,
+            rights::SOCIAL_RULES,
+        ];
+        const DESIGNER: &[&str] = &[
+            rights::DESIGN,
+            rights::PUBLISH,
+            rights::PROJECTS,
+            rights::PROJECTS_DELETE,
+            rights::SHARED,
+            rights::DATA,
+            rights::SOCIAL_ACCOUNTS,
+        ];
+        let lists: &[&[&str]] = match self {
+            KeyRole::Admin => return rights::all(),
+            KeyRole::Designer => &[VIEWER, OPERATOR, DESIGNER],
+            KeyRole::Operator => &[VIEWER, OPERATOR],
+            KeyRole::Viewer => &[VIEWER],
+        };
+        lists.concat().iter().map(|r| r.to_string()).collect()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct User {
@@ -52,7 +80,9 @@ pub struct User {
     pub username: String,
     #[serde(default)]
     pub display_name: String,
-    pub role: Role,
+    /// What they may do (`crate::rights`; an admin: all of them).
+    #[serde(default)]
+    pub rights: Vec<String>,
     /// Projects the user may access; `None` = all.
     #[serde(default)]
     pub projects: Option<Vec<String>>,
@@ -67,7 +97,7 @@ pub struct User {
     /// Colour theme of the interface ("dark", "light", "system"); empty = dark.
     #[serde(default)]
     pub theme: String,
-    /// May see Graphics at all (`graphics.access`, or a higher right).
+    /// May see Graphics at all (`graphics.access`).
     #[serde(default)]
     pub access: bool,
 }
@@ -79,14 +109,14 @@ pub struct PublicUser {
     pub id: String,
     pub username: String,
     pub display_name: String,
-    pub role: Role,
+    /// The pages show what these rights allow, gesture by gesture.
+    pub rights: Vec<String>,
     pub projects: Option<Vec<String>>,
     pub channels: Option<Vec<String>>,
     pub disabled: bool,
     pub lang: String,
     pub theme: String,
     pub sso: bool,
-    pub role_fixed: bool,
 }
 
 impl From<&User> for PublicUser {
@@ -95,14 +125,13 @@ impl From<&User> for PublicUser {
             id: u.id.clone(),
             username: u.username.clone(),
             display_name: u.display_name.clone(),
-            role: u.role,
+            rights: u.rights.clone(),
             projects: u.projects.clone(),
             channels: u.channels.clone(),
             disabled: u.disabled,
             lang: u.lang.clone(),
             theme: u.theme.clone(),
             sso: false,
-            role_fixed: false,
         }
     }
 }
@@ -134,24 +163,14 @@ fn header_of(h: &HeaderMap, k: &str) -> Option<String> {
     h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string)
 }
 
-/// The role the rights of the Core give (an admin of the servers: Admin).
-pub fn role_of(admin: bool, rights: Option<&[String]>) -> (Role, bool) {
-    let has = |r: &str| rights.is_some_and(|l| l.iter().any(|x| x == r));
-    if admin || has(RIGHT_ADMIN) {
-        (Role::Admin, true)
-    } else if has(RIGHT_DESIGN) {
-        (Role::Designer, true)
-    } else if has(RIGHT_OPERATE) {
-        (Role::Operator, true)
-    } else {
-        // A Core that does not say the rights: everyone may look.
-        (Role::Viewer, rights.is_none() || has(RIGHT_ACCESS))
-    }
-}
-
 impl User {
+    /// Whether they have this right (`crate::rights`).
+    pub fn has(&self, right: &str) -> bool {
+        self.rights.iter().any(|r| r == right)
+    }
+    /// Régler le système ; voit aussi les conducteurs personnels des autres.
     pub fn is_admin(&self) -> bool {
-        self.role == Role::Admin
+        self.has(rights::ADMIN)
     }
     pub fn sees_project(&self, id: &str) -> bool {
         self.is_admin() || in_scope(&self.projects, id)
@@ -159,28 +178,19 @@ impl User {
     pub fn sees_channel(&self, id: &str) -> bool {
         self.is_admin() || in_scope(&self.channels, id)
     }
-    /// What every project shares (palettes, shared files): designers who
-    /// see every project.
+    /// Whether they have this right on a project they see.
+    pub fn may(&self, right: &str, project: &str) -> bool {
+        self.has(right) && self.sees_project(project)
+    }
+    /// What every project shares (palettes, shared files): those who see
+    /// every project.
     pub fn can_edit_shared(&self) -> bool {
-        self.can_create_projects() && (self.is_admin() || self.projects.is_none())
+        self.has(rights::SHARED) && (self.is_admin() || self.projects.is_none())
     }
-    /// Create projects.
-    pub fn can_create_projects(&self) -> bool {
-        matches!(self.role, Role::Admin | Role::Designer)
-    }
-    /// Edit templates and project settings, delete the project.
-    pub fn can_design(&self, project: &str) -> bool {
-        matches!(self.role, Role::Admin | Role::Designer) && self.sees_project(project)
-    }
-    /// Edit the rundown (playlist and its data) of a project.
-    pub fn can_edit_rundown(&self, project: &str) -> bool {
-        matches!(self.role, Role::Admin | Role::Designer | Role::Operator)
-            && self.sees_project(project)
-    }
-    /// Take / continue / out / update and load projects on a channel.
-    pub fn can_operate(&self, channel: &str) -> bool {
-        matches!(self.role, Role::Admin | Role::Designer | Role::Operator)
-            && self.sees_channel(channel)
+    /// Envoyer ou relire la valeur d'une source : les textes du conducteur,
+    /// ou la gestion des sources.
+    pub fn can_feed_data(&self) -> bool {
+        self.has(rights::RUNDOWN) || self.has(rights::DATA)
     }
 
     /// The person the Core says (None: no headers, not through the Core).
@@ -190,19 +200,25 @@ impl User {
             header_of(h, "x-strata-admin").as_deref(),
             Some("1" | "true")
         );
-        let rights: Option<Vec<String>> = header_of(h, "x-strata-rights").map(|v| {
+        let given: Option<Vec<String>> = header_of(h, "x-strata-rights").map(|v| {
             v.split(',')
                 .map(str::trim)
                 .filter(|x| !x.is_empty())
                 .map(str::to_string)
                 .collect()
         });
-        let (role, access) = role_of(admin, rights.as_deref());
+        let rights = match given {
+            _ if admin => rights::all(),
+            Some(l) => l,
+            // A Core that does not say the rights: everyone may look.
+            None => KeyRole::Viewer.rights(),
+        };
+        let access = rights.iter().any(|r| r == rights::ACCESS);
         Some(User {
             id,
             username: decode(&header_of(h, "x-strata-user").unwrap_or_default()),
             display_name: decode(&header_of(h, "x-strata-user-name").unwrap_or_default()),
-            role,
+            rights,
             projects: None,
             channels: None,
             disabled: false,
@@ -220,7 +236,7 @@ impl User {
                 id: "dev".into(),
                 username: "dev".into(),
                 display_name: "Développement".into(),
-                role: Role::Admin,
+                rights: rights::all(),
                 projects: None,
                 channels: None,
                 disabled: false,
@@ -232,7 +248,7 @@ impl User {
 }
 
 /// An API key: a secret an automation sends instead of a person, acting with
-/// its role. Only a SHA-256 of it is kept: it is shown once, when made.
+/// its level. Only a SHA-256 of it is kept: it is shown once, when made.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiKey {
@@ -240,7 +256,7 @@ pub struct ApiKey {
     pub name: String,
     /// What it may do.
     #[serde(default = "operator")]
-    pub role: Role,
+    pub role: KeyRole,
     /// Who made it (an account of the Core).
     #[serde(default)]
     pub user_id: String,
@@ -250,8 +266,8 @@ pub struct ApiKey {
     hash: String,
 }
 
-fn operator() -> Role {
-    Role::Operator
+fn operator() -> KeyRole {
+    KeyRole::Operator
 }
 
 /// An API key as listed to clients (never the secret).
@@ -260,7 +276,7 @@ fn operator() -> Role {
 pub struct PublicApiKey {
     pub id: String,
     pub name: String,
-    pub role: Role,
+    pub role: KeyRole,
     pub user_id: String,
     pub prefix: String,
     pub created_at: i64,
@@ -340,7 +356,7 @@ impl Auth {
         &self,
         user_id: &str,
         name: &str,
-        role: Role,
+        role: KeyRole,
     ) -> Result<(String, PublicApiKey), String> {
         let name = name.trim();
         if name.is_empty() || name.len() > 80 {
@@ -410,7 +426,7 @@ impl Auth {
                 return Ok(k);
             }
         }
-        let (secret, _) = self.create_api_key("", "MOS plugin (Strata Core)", Role::Viewer)?;
+        let (secret, _) = self.create_api_key("", "MOS plugin (Strata Core)", KeyRole::Viewer)?;
         let tmp = path.with_extension("key.tmp");
         std::fs::write(&tmp, &secret).map_err(|e| e.to_string())?;
         #[cfg(unix)]
@@ -442,7 +458,7 @@ impl Auth {
             id: format!("key:{}", key.id),
             username: key.name.clone(),
             display_name: key.name.clone(),
-            role: key.role,
+            rights: key.role.rights(),
             projects: None,
             channels: None,
             disabled: false,
@@ -532,13 +548,13 @@ pub fn bearer(parts: &Parts) -> Option<String> {
 }
 
 /// An automation that drives the channels (the Core's API key, a surface
-/// let in without a key): an Operator.
+/// let in without a key): what an operator's key may do.
 pub fn automation(id: &str, name: &str) -> User {
     User {
         id: format!("api:{id}"),
         username: name.to_string(),
         display_name: name.to_string(),
-        role: Role::Operator,
+        rights: KeyRole::Operator.rights(),
         projects: None,
         channels: None,
         disabled: false,
@@ -613,40 +629,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_core_says_who_and_the_rights_make_the_role() {
+    fn the_core_says_who_and_their_rights() {
         let mut h = HeaderMap::new();
         assert!(User::from_headers(&h).is_none());
         h.insert("x-strata-user-id", "u1".parse().unwrap());
         h.insert("x-strata-user", "ann".parse().unwrap());
         h.insert("x-strata-user-name", "Ann%20L%C3%A9vy".parse().unwrap());
+        // No rights said (an older Core): they may look.
+        let u = User::from_headers(&h).unwrap();
+        assert!(u.access && u.has(rights::EXPORT) && !u.has(rights::OPERATE));
         h.insert(
             "x-strata-rights",
-            "graphics.access,graphics.operate".parse().unwrap(),
+            "graphics.access, graphics.operate".parse().unwrap(),
         );
         let u = User::from_headers(&h).unwrap();
-        assert_eq!(
-            (u.display_name.as_str(), u.role, u.access),
-            ("Ann Lévy", Role::Operator, true)
+        assert_eq!((u.display_name.as_str(), u.access), ("Ann Lévy", true));
+        assert!(u.has(rights::OPERATE) && !u.may(rights::DESIGN, "p"));
+        // No right gives another one, not even `graphics.admin`.
+        h.insert(
+            "x-strata-rights",
+            "graphics.access,graphics.design,graphics.admin"
+                .parse()
+                .unwrap(),
         );
-        assert!(u.can_operate("a") && !u.can_design("p"));
+        let u = User::from_headers(&h).unwrap();
+        assert!(u.may(rights::DESIGN, "p") && u.is_admin());
+        assert!(!u.has(rights::OPERATE) && !u.has(rights::PUBLISH) && !u.has(rights::KEYS));
         h.insert("x-strata-rights", "".parse().unwrap());
         let u = User::from_headers(&h).unwrap();
-        assert_eq!((u.role, u.access), (Role::Viewer, false));
+        assert_eq!((u.rights.len(), u.access), (0, false));
+        // An admin of the servers: all of them.
         h.insert("x-strata-admin", "1".parse().unwrap());
-        assert_eq!(User::from_headers(&h).unwrap().role, Role::Admin);
+        let u = User::from_headers(&h).unwrap();
+        assert!(u.access && rights::RIGHTS.iter().all(|(_, r)| u.has(r)));
     }
 
     #[test]
-    fn api_keys_act_with_their_role() {
+    fn api_keys_act_with_their_level() {
         let dir = std::env::temp_dir().join(format!("cg-auth-keys-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let auth = Auth::load(&dir);
         let (secret, key) = auth
-            .create_api_key("u1", "Companion", Role::Operator)
+            .create_api_key("u1", "Companion", KeyRole::Operator)
             .unwrap();
         assert!(secret.starts_with(API_KEY_PREFIX) && secret.starts_with(&key.prefix));
-        assert_eq!(auth.user_for_token(&secret).unwrap().role, Role::Operator);
+        let u = auth.user_for_token(&secret).unwrap();
+        assert!(u.has(rights::OPERATE) && u.has(rights::ASRUN) && !u.has(rights::DESIGN));
         assert!(auth.user_for_token("pcg_wrong").is_none());
         assert!(!std::fs::read_to_string(dir.join("api_keys.json"))
             .unwrap()
@@ -664,7 +693,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let auth = Auth::load(&dir);
         let k = auth.plugin_key().unwrap();
-        assert_eq!(auth.user_for_token(&k).unwrap().role, Role::Viewer);
+        assert!(!auth.user_for_token(&k).unwrap().has(rights::OPERATE));
         assert_eq!(Auth::load(&dir).plugin_key().unwrap(), k, "kept");
         assert_eq!(auth.api_keys().len(), 1);
         // Deleted by an admin: another one.

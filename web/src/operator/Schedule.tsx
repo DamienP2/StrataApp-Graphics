@@ -184,7 +184,7 @@ function ScheduleList({ channelId, project, entries, anchor }: { channelId: stri
   const ref = useRef<HTMLDivElement>(null);
   const tz = useApp((s) => s.timezone);
   const toast = useApp((s) => s.toast);
-  const mayEdit = useApp((s) => can.operate(s.auth?.user));
+  const mayEdit = useApp((s) => can.schedule(s.auth?.user));
   const loaded = useApp((s) => s.channels.find((c) => c.id === channelId)?.projectId);
   const now = useServerNow(4);
   useEffect(() => {

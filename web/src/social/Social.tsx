@@ -1,7 +1,9 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { t } from '../i18n';
+import { can, useApp } from '../store';
 import { promptDialog } from '../ui/dialogs';
+import { Locked } from '../ui/Locked';
 import { PlatformBadge } from './PlatformBadge';
 import { Connections } from './Connections';
 import { Hashtags } from './Hashtags';
@@ -30,6 +32,7 @@ function recall(): Sub {
 
 export function Social({ projectId }: { projectId: string }) {
   const desk = useDesk(projectId);
+  const rules = useApp((s) => can.socialRules(s.auth?.user));
   const [chosen, setSub] = useState<Sub | null>(null);
   // Nothing followed yet: the connections first.
   const sub: Sub = chosen ?? (desk && !desk.sources.length ? 'connections' : recall());
@@ -66,7 +69,7 @@ export function Social({ projectId }: { projectId: string }) {
         </div>
         <span className="spacer" />
         {desk && sub === 'moderation' && <Followed desk={desk} onConnections={() => pick('connections')} />}
-        {desk && sub === 'hashtags' && (
+        {desk && sub === 'hashtags' && rules && (
           <button className="btn" onClick={addTag}>
             <Plus size={14} /> {t('Hashtag')}
           </button>
@@ -79,7 +82,9 @@ export function Social({ projectId }: { projectId: string }) {
       ) : sub === 'moderation' ? (
         <Moderation projectId={projectId} desk={desk} onConnections={() => pick('connections')} />
       ) : sub === 'rules' ? (
-        <RulesPage projectId={projectId} desk={desk} />
+        <Locked when={!rules}>
+          <RulesPage projectId={projectId} desk={desk} />
+        </Locked>
       ) : (
         <Hashtags projectId={projectId} desk={desk} />
       )}

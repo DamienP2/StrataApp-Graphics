@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Hand } from 'lucide-react';
 import { create } from 'zustand';
-import { api, serverEvents, useApp, type ZoneLock } from '../store';
+import { api, can, serverEvents, useApp, type ZoneLock } from '../store';
 import type { Project } from '../engine/types';
 import { t, tc } from '../i18n';
 import { Avatar } from './Presence';
@@ -88,7 +88,7 @@ export function useZoneLocks(channelId: string | null, project: Project | null) 
 /** In the top bar: the zones and who holds them (a square per zone, the holders' faces); a click lists them, to take or free. */
 export function ZonesButton({ project, channelId, locks, operate }: { project: Project; channelId: string; locks: ZoneLock[]; operate: boolean }) {
   const me = useApp((s) => s.auth?.user?.id);
-  const admin = useApp((s) => s.auth?.user?.role === 'admin');
+  const admin = useApp((s) => can.admin(s.auth?.user));
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState<{ right: number; top: number } | null>(null);
   const pop = useRef<HTMLDivElement>(null);

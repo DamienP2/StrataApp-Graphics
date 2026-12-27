@@ -7,6 +7,8 @@ use cg_core::FrameRate;
 use cg_render::slate::{Slate, SlateStyle};
 use serde::{Deserialize, Serialize};
 
+use crate::inputs::InputKind;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputsConfig {
@@ -521,6 +523,15 @@ impl Default for MediaConfig {
     }
 }
 
+/// Les réglages changés d'un enregistrement (`ServerConfig::changes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Changes {
+    /// Les caméras suivies.
+    pub cameras: bool,
+    /// Tout le reste (canaux, sorties, contrôle…).
+    pub others: bool,
+}
+
 const FILE: &str = "config.json";
 
 impl ServerConfig {
@@ -596,6 +607,30 @@ impl ServerConfig {
                     .map(|b| b.visca.password.clone())
                     .unwrap_or_default();
             }
+        }
+    }
+
+    /// Ce qui change par rapport aux réglages enregistrés (`before`). Ni les
+    /// projets à l'antenne, ni les sources et destinations données par le
+    /// Core : les pages n'en décident pas.
+    pub fn changes(&self, before: &ServerConfig) -> Changes {
+        let cameras = |c: &ServerConfig| -> Vec<crate::inputs::InputConfig> {
+            let tracked = |i: &&crate::inputs::InputConfig| i.kind == InputKind::Tracking;
+            c.inputs.iter().filter(tracked).cloned().collect()
+        };
+        let others = |c: &ServerConfig| {
+            let mut c = c.clone();
+            crate::access::apply_known(&mut c);
+            crate::dests::apply_known(&mut c);
+            // Avant : une caméra retirée ne change pas les canaux.
+            c.inputs.retain(|i| i.kind == InputKind::Other);
+            c.normalize();
+            c.channels.iter_mut().for_each(|x| x.project_id = None);
+            c
+        };
+        Changes {
+            cameras: cameras(self) != cameras(before),
+            others: others(self) != others(before),
         }
     }
 

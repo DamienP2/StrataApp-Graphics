@@ -14,12 +14,13 @@ export interface CoreList<T> {
 }
 
 /** A list of the Core, polled every `every` ms while the page shows it. */
-function useCoreList<T>(path: string, field: string, every: number): CoreList<T> {
+function useCoreList<T>(path: string, field: string, every: number, on = true): CoreList<T> {
   const [list, setList] = useState<T[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((n) => n + 1), []);
   useEffect(() => {
+    if (!on) return;
     let alive = true;
     const load = () =>
       api<Record<string, T[]>>('GET', path)
@@ -35,12 +36,13 @@ function useCoreList<T>(path: string, field: string, every: number): CoreList<T>
       alive = false;
       clearInterval(h);
     };
-  }, [path, field, every, tick]);
+  }, [path, field, every, on, tick]);
   return { list, error, reload };
 }
 
 export const useCoreSources = () => useCoreList<CoreSource>('/api/core/sources', 'sources', 5000);
-export const useCoreDestinations = () => useCoreList<CoreDestination>('/api/core/destinations', 'destinations', 5000);
+/** `on` : seulement pour qui règle les sorties. */
+export const useCoreDestinations = (on: boolean) => useCoreList<CoreDestination>('/api/core/destinations', 'destinations', 5000, on);
 
 /** "NDI", "SDI", "Stream", "ST 2110"… */
 export const coreKindLabel = (kind: string) => {

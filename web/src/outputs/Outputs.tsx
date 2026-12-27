@@ -229,7 +229,7 @@ export function Outputs({ mode }: { mode: Mode }) {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [cfg, setCfg] = useState<ServerConfig | null>(null);
   const [status, setStatus] = useState<Record<string, Record<string, OutputState>>>({});
-  const coreDests = useCoreDestinations();
+  const coreDests = useCoreDestinations(can.admin(auth?.user));
   const coreSrcs = useCoreSources();
   const [current, setCurrent] = useState<string | null>(null);
   // The selected node ("": none, the channel's own settings in the inspector).
@@ -398,7 +398,7 @@ export function Outputs({ mode }: { mode: Mode }) {
   }, [cfg, dirty, nudge]);
   // Left with a change not saved yet (a text being typed).
   useEffect(() => () => void saveRef.current(), []);
-  if (!can.admin(auth?.user)) return <div className="loading">{t('Only administrators set up the outputs.')}</div>;
+  if (!(mode === 'cameras' ? can.cameras : can.admin)(auth?.user)) return <div className="loading">{t('Only administrators set up the outputs.')}</div>;
   if (!info || !cfg) return <div className="loading">{t('Loading outputs…')}</div>;
 
   const chIndex = Math.max(0, cfg.channels.findIndex((c) => c.id === current));

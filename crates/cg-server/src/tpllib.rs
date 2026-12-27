@@ -279,7 +279,12 @@ async fn save(
     CurrentUser(me): CurrentUser,
     Json(i): Json<SaveInput>,
 ) -> ApiResult<Json<Saved>> {
-    require(me.can_design(&i.project))?;
+    // Pour tous les projets : un élément commun ; gardé avec le sien : du projet.
+    require(if i.shared {
+        me.can_edit_shared() && me.sees_project(&i.project)
+    } else {
+        me.may(crate::rights::DESIGN, &i.project)
+    })?;
     let p = visible_project(&s, &me, &i.project).await?;
     let t = p
         .draft(&i.template)
@@ -370,7 +375,9 @@ async fn remove(
         .filter(|e| sees(&me, e))
         .ok_or_else(|| not_found("template"))?;
     require(
-        me.is_admin() || e.author == me.id || (!e.project.is_empty() && me.can_design(&e.project)),
+        me.is_admin()
+            || e.author == me.id
+            || (!e.project.is_empty() && me.may(crate::rights::DESIGN, &e.project)),
     )?;
     std::fs::remove_file(d.join(format!("{id}.json"))).map_err(internal)?;
     let _ = std::fs::remove_file(d.join(format!("{id}.png")));

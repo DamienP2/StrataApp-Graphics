@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { locale, t } from '../i18n';
 import { confirmDialog } from '../ui/dialogs';
 import { Segmented } from '../ui/fields';
-import { useApp } from '../store';
+import { can, useApp } from '../store';
 import { PlatformBadge, PLATFORMS, type Platform } from './PlatformBadge';
 import { act, save, type Desk, type Hashtag } from './socialStore';
 
@@ -26,6 +26,7 @@ export function Hashtags({ projectId, desk }: { projectId: string; desk: Desk })
   const [sel, setSel] = useState(0);
   const [span, setSpan] = useState<Span>('60');
   const project = useApp((s) => (s.project?.id === projectId ? s.project : null));
+  const user = useApp((s) => s.auth?.user);
   const list = desk.hashtags;
   const h = list[Math.min(sel, list.length - 1)];
   const put = (next: Hashtag[]) => void save(projectId, 'hashtags', next.map((x) => ({ tag: x.tag, running: x.running })));
@@ -39,14 +40,14 @@ export function Hashtags({ projectId, desk }: { projectId: string; desk: Desk })
             <div className="mod-hcard-head">
               <b>{x.tag}</b>
               <span className="spacer" />
-              <button className={`mod-chip ${x.running ? 'live' : ''}`} onClick={(e) => {
+              <button className={`mod-chip ${x.running ? 'live' : ''}`} disabled={!can.socialRules(user)} onClick={(e) => {
                 e.stopPropagation();
                 put(list.map((y) => (y.tag === x.tag ? { ...y, running: !y.running } : y)));
               }}>
                 {x.running ? <span className="mod-dot" /> : null}
                 {x.running ? t('Live') : t('Stopped')}
               </button>
-              <button
+              {can.socialRules(user) && <button
                 className="icon-btn ghost mod-hdel"
                 title={t('Remove')}
                 onClick={async (e) => {
@@ -55,7 +56,7 @@ export function Hashtags({ projectId, desk }: { projectId: string; desk: Desk })
                 }}
               >
                 <X size={13} />
-              </button>
+              </button>}
             </div>
             <div className="mod-hcount">
               <span className="mod-big">{num(x.count)}</span>
@@ -79,6 +80,7 @@ export function Hashtags({ projectId, desk }: { projectId: string; desk: Desk })
               {t('Since {time}', { time: hm(x.since) })} ·{' '}
               <button
                 className="mod-link"
+                disabled={!can.social(user)}
                 onClick={(e) => {
                   e.stopPropagation();
                   void act(projectId, 'reset', { tag: x.tag });

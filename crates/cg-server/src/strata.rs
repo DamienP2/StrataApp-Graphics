@@ -202,7 +202,7 @@ async fn live(State(s): State<Shared>) -> Json<Value> {
 /// from (the people the layers pass behind are found in it), chosen only in
 /// the Core (Flux › Gestion des flux). On air while graphics follow it.
 async fn inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
-    require(me.is_admin())?;
+    require(me.has(crate::rights::CAMERAS))?;
     let on_air = crate::camwatch::on_air(&s).await;
     let cfg = s.config.load_full();
     let l: Vec<Value> = cfg
@@ -242,7 +242,7 @@ async fn set_input(
     Path(id): Path<String>,
     Json(b): Json<InputPut>,
 ) -> ApiResult<StatusCode> {
-    require(me.is_admin())?;
+    require(me.has(crate::rights::CAMERAS))?;
     let err = |code: StatusCode, e: &str| (code, json!({ "error": e }).to_string());
     let dir = s.data_dir.clone();
     let before = tokio::task::spawn_blocking(move || ServerConfig::load(&dir))

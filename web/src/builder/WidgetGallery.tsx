@@ -51,14 +51,14 @@ export function WidgetGallery() {
   const [creating, setCreating] = useState<{ from?: WidgetDef } | null>(null);
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; e: Entry } | null>(null);
   const lang = useLang((s) => s.lang);
-  const canShared = can.design(user) && (can.admin(user) || !user?.projects);
+  const canShared = can.sharedAll(user);
 
   const entries = useMemo<Entry[]>(
     () => [
       ...shared.map((def) => ({ def, uses: uses[def.id] ?? 0, canEdit: canShared })),
-      ...projects.flatMap((p) => p.widgets.map((def) => ({ def, project: { id: p.id, name: p.name }, uses: p.uses[def.id] ?? 0, canEdit: p.canEdit }))),
+      ...projects.flatMap((p) => p.widgets.map((def) => ({ def, project: { id: p.id, name: p.name }, uses: p.uses[def.id] ?? 0, canEdit: p.canEdit && can.design(user) }))),
     ],
-    [shared, projects, uses, canShared],
+    [shared, projects, uses, canShared, user],
   );
   const q = query.trim().toLowerCase();
   const list = entries
@@ -93,7 +93,7 @@ export function WidgetGallery() {
     }
   };
   const date = (ms?: number) => (ms ? new Date(ms).toLocaleDateString(lang, { day: 'numeric', month: 'short' }) : '');
-  const canCreate = canShared || projects.some((p) => p.canEdit) || can.design(user);
+  const canCreate = canShared || can.design(user);
   const starters = shared.filter((d) => !neverPublished(d)).slice(0, 4);
   const projectOptions = projects.map((p) => ({ value: p.id, label: p.name }));
 

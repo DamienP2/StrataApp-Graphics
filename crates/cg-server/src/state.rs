@@ -1663,16 +1663,26 @@ mod tests {
         let operator = user("graphics.access,graphics.operate");
         let viewer = user("graphics.access");
         let actor = Actor::user(&operator);
-        assert!(
-            crate::api::authorize_drive(&s, &operator, &actor, true, &id)
-                .await
-                .is_ok()
-        );
-        assert!(
-            crate::api::authorize_drive(&s, &viewer, &Actor::user(&viewer), true, &id)
-                .await
-                .is_err()
-        );
+        assert!(crate::api::authorize_drive(
+            &s,
+            &operator,
+            &actor,
+            true,
+            &id,
+            crate::rights::OPERATE
+        )
+        .await
+        .is_ok());
+        assert!(crate::api::authorize_drive(
+            &s,
+            &viewer,
+            &Actor::user(&viewer),
+            true,
+            &id,
+            crate::rights::OPERATE
+        )
+        .await
+        .is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

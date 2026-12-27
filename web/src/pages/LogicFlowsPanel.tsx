@@ -49,7 +49,7 @@ function FlowCard({ f, canEdit, onRename, onDelete }: { f: LogicFlow; canEdit: b
   );
 }
 
-export function LogicFlowsPanel({ projectId, canEdit }: { projectId?: string; canEdit: boolean }) {
+export function LogicFlowsPanel({ projectId, canEdit, canEditShared }: { projectId?: string; canEdit: boolean; canEditShared: boolean }) {
   const shared = useLogicFlows((s) => s.shared);
   const loaded = useLogicFlows((s) => s.loaded);
   const own = useApp((s) => (projectId ? s.full[projectId]?.logicFlows : undefined)) ?? NONE;
@@ -70,7 +70,7 @@ export function LogicFlowsPanel({ projectId, canEdit }: { projectId?: string; ca
       {list.length ? (
         <div className="lf-grid">
           {list.map((f) => (
-            <FlowCard key={f.id} f={f} canEdit={canEdit} onRename={() => void rename(f, list, scope)} onDelete={() => void remove(f, list, scope)} />
+            <FlowCard key={f.id} f={f} canEdit={scope === 'shared' ? canEditShared : canEdit} onRename={() => void rename(f, list, scope)} onDelete={() => void remove(f, list, scope)} />
           ))}
         </div>
       ) : (

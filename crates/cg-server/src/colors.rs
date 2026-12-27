@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use crate::api::{bad, internal, require, visible_project, ApiResult};
 use crate::auth::CurrentUser;
+use crate::rights;
 use crate::state::Shared;
 
 fn file(s: &Shared) -> std::path::PathBuf {
@@ -86,7 +87,7 @@ pub async fn put_project(
     Path(id): Path<String>,
     Json(body): Json<ProjectColors>,
 ) -> ApiResult<StatusCode> {
-    require(me.can_design(&id))?;
+    require(me.may(rights::DESIGN, &id))?;
     check(&body.colors)?;
     let _edit = s.edits.lock().await;
     let mut p = (*visible_project(&s, &me, &id).await?).clone();

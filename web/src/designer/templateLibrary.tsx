@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { newId } from '../engine/evaluate';
 import type { Layer, Project, Template } from '../engine/types';
-import { api, useApp, useChanged } from '../store';
+import { api, can, useApp, useChanged } from '../store';
 import { Segmented } from '../ui/fields';
 import { confirmDialog } from '../ui/dialogs';
 import { t } from '../i18n';
@@ -114,7 +114,8 @@ export function LibraryGrid({ list, onPick, canRemove }: { list: LibTemplate[]; 
 export function SaveToLibrary({ project, template, onClose }: { project: Project; template: Template; onClose: () => void }) {
   const toast = useApp((s) => s.toast);
   const [name, setName] = useState(template.name);
-  const [where, setWhere] = useState<'shared' | 'project'>('shared');
+  const shares = useApp((s) => can.sharedAll(s.auth?.user));
+  const [where, setWhere] = useState<'shared' | 'project'>(shares ? 'shared' : 'project');
   const [busy, setBusy] = useState(false);
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -148,7 +149,7 @@ export function SaveToLibrary({ project, template, onClose }: { project: Project
             value={where}
             onChange={setWhere}
             options={[
-              { value: 'shared', label: t('Shared library') },
+              ...(shares ? [{ value: 'shared' as const, label: t('Shared library') }] : []),
               { value: 'project', label: t('This project') },
             ]}
           />

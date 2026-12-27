@@ -25,7 +25,9 @@ export function DataHome() {
   // The cameras' sources are set in Video inputs.
   const sources = useSources().filter((s) => !s.project && s.type !== 'tracking');
   const socials = useSocialSources();
-  const edit = can.design(useApp((s) => s.auth?.user));
+  const user = useApp((s) => s.auth?.user);
+  const edit = can.data(user);
+  const accounts = can.socialAccounts(user);
   const [pick, setPick] = useState<Pick>(null);
   useEffect(() => {
     if (!pick && sources.length) setPick({ source: sources[0].id });
@@ -54,7 +56,7 @@ export function DataHome() {
           <Database size={13} /> {t('No data source')}
         </div>
       )}
-      <NavSection actions={edit && <AddSourceMenu ghost onSocial={(platform) => setPick({ social: { platform } })} />}>{t('Social networks')}</NavSection>
+      <NavSection actions={accounts && <AddSourceMenu ghost onSocial={(platform) => setPick({ social: { platform } })} />}>{t('Social networks')}</NavSection>
       {socials.map((s) => {
         const dot = connectionState(s).dot;
         return <NavItem key={s.id} on={!!pick && 'social' in pick && 'id' in pick.social && pick.social.id === s.id} icon={<PlatformBadge platform={s.platform} size={15} />} label={s.name} status={dot === 'ok' ? 'ok' : dot === 'err' || dot === 'soc-warn' ? 'warn' : 'off'} onClick={() => setPick({ social: { id: s.id } })} />;
@@ -70,7 +72,7 @@ export function DataHome() {
   return (
     <SidePage nav={nav} className="data-home">
       {pick && 'social' in pick ? (
-        <SocialEditor key={'id' in pick.social ? pick.social.id : pick.social.platform} pick={pick.social} editable={edit} setup onSaved={(id) => setPick({ social: { id } })} onClose={() => setPick(null)} />
+        <SocialEditor key={'id' in pick.social ? pick.social.id : pick.social.platform} pick={pick.social} editable={accounts} setup onSaved={(id) => setPick({ social: { id } })} onClose={() => setPick(null)} />
       ) : pick && 'draft' in pick ? (
         <SetupEditor key="new" source={pick.draft} isNew editable={edit} onSaved={(id) => setPick({ source: id })} onCancel={() => setPick(null)} />
       ) : current ? (
@@ -163,7 +165,7 @@ function SourceFields({ s, isNew, editable, patch }: { s: DataSource; isNew?: bo
         <div className="push-help">
           <pre>{curl}</pre>
           <div className="row">
-            {me && me.role !== 'viewer' && !pushKey && (
+            {can.keys(me) && !pushKey && (
               <button className="btn small" onClick={newKey}>
                 <KeyRound size={13} /> {t('Create a key')}
               </button>

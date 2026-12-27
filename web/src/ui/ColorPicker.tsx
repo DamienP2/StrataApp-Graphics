@@ -5,7 +5,7 @@ import { namedOf, sameColor, useColors } from '../colors';
 import { newId, parseHex, toHex } from '../engine/evaluate';
 import type { Color, NamedColor } from '../engine/types';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { can, has, useApp } from '../store';
 import { Dropdown } from './Dropdown';
 
 /*
@@ -187,6 +187,8 @@ export function ColorPicker({ value, anchor, onChange, onClose }: { value: Color
         : (palettes.find((p) => p.id === source)?.colors ?? []);
   const named = namedOf(color, project);
   const hexNow = toHex(color, alpha < 1);
+  const user = useApp((s) => s.auth?.user);
+  const mayAdd = source === 'project' ? has(user, 'design') : source !== 'recent' && can.sharedAll(user);
   const add = () => {
     const c: NamedColor = { id: newId(), name: t('Colour {n}', { n: list.length + 1 }), value: hexNow };
     if (source === 'project' && project) void saveProject(project.id, [...(project.colors ?? []), c]);
@@ -294,7 +296,7 @@ export function ColorPicker({ value, anchor, onChange, onClose }: { value: Color
             <i style={{ background: c.value }} />
           </button>
         ))}
-        {source !== 'recent' && (
+        {mayAdd && (
           <button type="button" className="cp-sw cp-add" title={t('Add this colour')} onClick={add}>
             <Plus size={13} />
           </button>

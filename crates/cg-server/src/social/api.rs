@@ -13,6 +13,7 @@ use super::{webhooks, Message, Platform, SocialSource, SourceInfo};
 use crate::api::{bad, internal, not_found, require, ApiResult};
 use crate::auth::CurrentUser;
 use crate::library::valid_id;
+use crate::rights;
 use crate::state::{now_ms, Shared};
 
 pub fn router() -> Router<Shared> {
@@ -55,7 +56,7 @@ fn listed(s: &Shared) -> Vec<Listed> {
 /// change the connection).
 async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Json<Vec<Listed>> {
     let mut list = listed(&s);
-    if !me.can_create_projects() {
+    if !me.has(rights::SOCIAL_ACCOUNTS) {
         for l in &mut list {
             if let Some(t) = l.info.source.settings.get_mut("hookToken") {
                 *t = "••••".into();
@@ -70,14 +71,14 @@ fn has_hook(p: Platform) -> bool {
     matches!(p, Platform::Tiktok | Platform::Whatsapp | Platform::Sms)
 }
 
-/// Creates or replaces a connection (those who create projects).
+/// Creates or replaces a connection (`graphics.social.accounts`).
 async fn put_source(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
     Path(id): Path<String>,
     Json(mut src): Json<SocialSource>,
 ) -> ApiResult<Json<Listed>> {
-    require(me.can_create_projects())?;
+    require(me.has(rights::SOCIAL_ACCOUNTS))?;
     if !valid_id(&id) {
         return Err(bad("invalid id"));
     }
@@ -109,7 +110,7 @@ async fn delete_source(
     CurrentUser(me): CurrentUser,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    require(me.can_create_projects())?;
+    require(me.has(rights::SOCIAL_ACCOUNTS))?;
     if !s.social.delete(&id).map_err(internal)? {
         return Err(not_found("connection"));
     }
@@ -134,7 +135,7 @@ pub struct TestResult {
     pub took_ms: i64,
 }
 
-/// Reads the platform now, followed or not (those who create projects).
+/// Reads the platform now, followed or not (`graphics.social.accounts`).
 /// The connector runs for `TEST_WINDOW_MS`; the call answers as soon as it
 /// is connected, fails, or brings a message in, or after `TEST_WAIT`. A
 /// webhook connection (tiktok, whatsapp, sms) cannot be fetched: its state
@@ -144,7 +145,7 @@ async fn test_source(
     CurrentUser(me): CurrentUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<TestResult>> {
-    require(me.can_create_projects())?;
+    require(me.has(rights::SOCIAL_ACCOUNTS))?;
     let Some(src) = s.social.get(&id) else {
         return Err(not_found("connection"));
     };

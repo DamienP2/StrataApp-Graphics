@@ -2,7 +2,7 @@ import { ChevronDown, Keyboard, LayoutGrid, LogOut } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { t, tc } from '../i18n';
 import { openShortcuts } from '../operator/ShortcutsOverlay';
-import { cockpitUrl, useApp } from '../store';
+import { cockpitUrl, levelOf, useApp } from '../store';
 
 /**
  * The account in a top bar: the avatar (with the name when `named`), and its
@@ -50,7 +50,7 @@ export function UserMenu({ named }: { named?: boolean }) {
         className={`ux1-user-btn ${named ? 'named' : ''} ${open ? 'on' : ''}`}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={`${name} · ${tc('role', user.role)}`}
+        title={`${name} · ${tc('role', levelOf(user))}`}
         onClick={() => setOpen(!open)}
         onKeyDown={(e) => e.key === 'ArrowDown' && (e.preventDefault(), setOpen(true))}
       >
@@ -68,7 +68,7 @@ export function UserMenu({ named }: { named?: boolean }) {
             <span className="avatar">{initial}</span>
             <span>
               <b>{name}</b>
-              <small>{tc('role', user.role)}</small>
+              <small>{tc('role', levelOf(user))}</small>
             </span>
           </div>
           <div className="menu-sep" />

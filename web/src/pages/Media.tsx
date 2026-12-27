@@ -134,10 +134,11 @@ const nothing = (k: Kind | 'all') => (k === 'image' ? t('No image') : k === 'vid
 export function MediaLibrary({ projectId }: { projectId?: string }) {
   const { auth, toast } = useApp();
   const user = auth?.user;
-  const canUpload = can.prepare(user);
+  const canUpload = can.upload(user);
   const canDelete = can.design(user);
-  // What every project shares: designers who see them all.
-  const canShared = canDelete && (can.admin(user) || !user?.projects);
+  // What every project shares: who sees them all.
+  const canShared = can.sharedAll(user);
+  const canFonts = can.shared(user);
   const canRemoveFile = projectId ? canDelete : canShared;
   const [files, setFiles] = useState<MediaFile[] | null>(null);
   const [lib, setLib] = useState<LibraryFolders>(NO_FOLDERS);
@@ -451,7 +452,7 @@ export function MediaLibrary({ projectId }: { projectId?: string }) {
             <FolderPlus size={14} /> {t('Folder')}
           </button>
         )}
-        {!colors && !logic && !tpls && canUpload && (!fonts || canDelete) && (
+        {!colors && !logic && !tpls && (fonts ? canFonts : canUpload) && (
           <label className="btn primary">
             <Upload size={14} /> {fonts ? t('Add fonts') : t('Upload')}
             <input type="file" multiple hidden accept={fonts ? '.ttf,.otf,.woff,.woff2,.ttc' : undefined} onChange={(e) => e.target.files && void upload(e.target.files)} />
@@ -521,11 +522,11 @@ export function MediaLibrary({ projectId }: { projectId?: string }) {
       {tpls ? (
         <TemplatesPanel list={tlib} projectId={projectId} />
       ) : logic ? (
-        <LogicFlowsPanel projectId={projectId} canEdit={canDelete} />
+        <LogicFlowsPanel projectId={projectId} canEdit={canDelete} canEditShared={canFonts} />
       ) : colors ? (
         <ColorsPanel projectId={projectId} canEdit={canDelete} canEditShared={canShared} />
       ) : fonts ? (
-        <FontsPanel canEdit={canDelete} />
+        <FontsPanel canEdit={canFonts} />
       ) : emptyHere ? (
         <div className="lib-void">
           <Empty icon={open ? FolderOpen : KindIcon} text={open ? t('Empty folder') : nothing(mediaKind ?? 'all')}>
@@ -787,7 +788,7 @@ function TemplatesPanel({ list, projectId }: { list: LibTemplate[] | null; proje
   const shared = list.filter((e) => !e.project);
   const own = list.filter((e) => !!e.project);
   const shown = projectId && tab === 'project' ? own : shared;
-  const canRemove = (e: LibTemplate) => !!user && (user.role === 'admin' || e.author === user.id || (!!e.project && can.design(user)));
+  const canRemove = (e: LibTemplate) => !!user && (can.admin(user) || e.author === user.id || (!!e.project && can.design(user)));
   return (
     <>
       {projectId && (

@@ -2,7 +2,7 @@
 // colorize, fallback picture when the source is missing.
 // Same picture as crates/cg-render/src/wid/image.rs; geometry and actions mirror crates/cg-core/src/wid/image.rs.
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import { api, uploadAsset, useApp } from '../store';
+import { api, has, uploadAsset, useApp } from '../store';
 import { Film, Image, Pause, Play, Radio, RefreshCw, RotateCcw } from 'lucide-react';
 import { AssetLibrary } from '../designer/AssetPicker';
 import { inputMessage, useInputs, useLiveFrame } from '../engine/liveInputs';
@@ -798,6 +798,7 @@ export default defineWidget({
 function Sequence({ k, ed }: { k: ReturnType<typeof cfg>; ed: (fn: (l: ImgLayer) => void, key?: string) => void }) {
   const [busy, setBusy] = useState(false);
   const pid = useApp((s) => s.project?.id);
+  const mayAdd = useApp((s) => has(s.auth?.user, 'upload'));
   const toast = useApp((s) => s.toast);
   const importFile = async (f: File) => {
     if (!pid) return;
@@ -856,20 +857,20 @@ function Sequence({ k, ed }: { k: ReturnType<typeof cfg>; ed: (fn: (l: ImgLayer)
   return (
     <Section id="image-anim" title={n ? tn(n, 'Animation · {n} frame', 'Animation · {n} frames') : t('Animation')} closed={!n}>
       <Row label={t('Import')}>
-        <label className={`btn small ${busy ? 'disabled' : ''}`} title={t('Animated GIF or PNG (APNG), split into frames')}>
+        <label className={`btn small ${busy || !mayAdd ? 'disabled' : ''}`} title={t('Animated GIF or PNG (APNG), split into frames')}>
           {busy ? t('Splitting…') : t('Animated GIF / PNG…')}
-          <input type="file" accept="image/gif,image/png,image/apng" hidden disabled={busy} onChange={(e) => (e.target.files?.[0] && void importFile(e.target.files[0]), (e.target.value = ''))} />
+          <input type="file" accept="image/gif,image/png,image/apng" hidden disabled={busy || !mayAdd} onChange={(e) => (e.target.files?.[0] && void importFile(e.target.files[0]), (e.target.value = ''))} />
         </label>
       </Row>
       <Row label={t('PNG sequence')}>
         <label
-          className={`btn small ${busy ? 'disabled' : ''}`}
+          className={`btn small ${busy || !mayAdd ? 'disabled' : ''}`}
           title={t('Folder or zip of numbered PNG pictures')}
           onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => (e.preventDefault(), void dropped(e.dataTransfer.items))}
+          onDrop={(e) => (e.preventDefault(), void (mayAdd && dropped(e.dataTransfer.items)))}
         >
           {t('Folder or zip…')}
-          <input type="file" accept=".zip,image/png" multiple hidden disabled={busy} onChange={(e) => (void importPngs([...(e.target.files ?? [])]), (e.target.value = ''))} />
+          <input type="file" accept=".zip,image/png" multiple hidden disabled={busy || !mayAdd} onChange={(e) => (void importPngs([...(e.target.files ?? [])]), (e.target.value = ''))} />
         </label>
       </Row>
       {n > 0 && (
